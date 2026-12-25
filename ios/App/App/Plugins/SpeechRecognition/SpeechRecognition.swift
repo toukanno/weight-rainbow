@@ -12,7 +12,9 @@ public class SpeechRecognition: CAPPlugin {
     private var recognitionTask: SFSpeechRecognitionTask?
 
     @objc func available(_ call: CAPPluginCall) {
-        let available = SFSpeechRecognizer()?.isAvailable ?? false
+        let locale = Locale(identifier: call.getString("language") ?? Locale.current.identifier)
+        let candidate = SFSpeechRecognizer(locale: locale)
+        let available = candidate?.isAvailable == true && candidate?.supportsOnDeviceRecognition == true
         call.resolve(["available": available])
     }
 
@@ -64,6 +66,11 @@ public class SpeechRecognition: CAPPlugin {
 
         let inputNode = audioEngine.inputNode
         let recordingFormat = inputNode.outputFormat(forBus: 0)
+        guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
+            try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+            call.reject("Audio input unavailable.")
+            return
+        }
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { buffer, _ in
             recognitionRequest.append(buffer)
@@ -72,7 +79,7 @@ public class SpeechRecognition: CAPPlugin {
         var didRespond = false
 
         recognitionTask = recognizer.recognitionTask(with: recognitionRequest) { [weak self] result, error in
-            guard let self else { return }
+            guard let self, self.recognitionRequest === recognitionRequest else { return }
 
             if let result {
                 let matches = Array(result.transcriptions.prefix(maxResults)).map(\.formattedString)
@@ -143,6 +150,8 @@ public class SpeechRecognition: CAPPlugin {
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest = nil
+        audioEngine = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         notifyListeners("listeningState", data: ["status": "stopped"])
     }
 

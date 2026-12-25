@@ -748,23 +748,38 @@ var init_web = __esm({
 
 // src/reminder.js
 var notificationId = 90401;
-async function configureReminder(plugin, enabled, time, title, body) {
+async function configureReminder(plugin, enabled, time, title, body, options = {}) {
+  const slots = Array.from({ length: 48 }, (_, i) => ({ id: notificationId + 1 + i }));
   if (!enabled) {
-    await plugin.cancel({ notifications: [{ id: notificationId }] });
+    await plugin.cancel({ notifications: [{ id: notificationId }, ...slots] });
     return;
   }
   let permission = await plugin.checkPermissions();
+  if (options.background && permission.display !== "granted") return;
   if (permission.display === "prompt" || permission.display === "prompt-with-rationale") {
     permission = await plugin.requestPermissions();
   }
   if (permission.display !== "granted") throw new Error("denied");
   const [hour, minute] = time.split(":").map(Number);
+  if (options.skipRecorded) {
+    const now = options.now || /* @__PURE__ */ new Date();
+    const notifications = [];
+    for (const [index, slot] of slots.entries()) {
+      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + index, hour, minute);
+      if (at <= now || index === 0 && options.recorded) continue;
+      notifications.push({ ...slot, title, body, schedule: { at } });
+    }
+    await plugin.schedule({ notifications });
+    await plugin.cancel({ notifications: [{ id: notificationId }, ...notifications.length < slots.length ? [slots[0]] : []] });
+    return;
+  }
   await plugin.schedule({ notifications: [{
     id: notificationId,
     title,
     body,
     schedule: { on: { hour, minute }, repeats: true }
   }] });
+  await plugin.cancel({ notifications: slots });
 }
 
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
@@ -836,7 +851,7 @@ function isValidISODate(dateStr) {
   return Number.isFinite(parsed.getTime()) && localDateStr(parsed) === dateStr;
 }
 function normalizeNumericInput(value) {
-  return String(value ?? "").trim().replace(/[０-９]/g, (char) => String(char.charCodeAt(0) - 65296)).replace(/[．，]/g, ".").replace(/,/g, ".").replace(/\s+/g, "");
+  return String(value ?? "").trim().replace(/[０-９]/g, (char) => String(char.charCodeAt(0) - 65296)).replace(/[．，]/g, ".").replace(/,/g, ".").replace(/\s*\.\s*/g, ".");
 }
 function validateWeight(value) {
   const normalized = normalizeNumericInput(value);
@@ -893,7 +908,7 @@ function validateProfile(profile) {
 function calculateBMI(weightKg, heightCm) {
   const weight = Number(weightKg);
   const height = Number(heightCm);
-  if (!Number.isFinite(weight) || !Number.isFinite(height) || weight <= 0 || height <= 0) {
+  if (!Number.isFinite(weight) || !Number.isFinite(height) || weight <= 0 || height < HEIGHT_RANGE.min || height > HEIGHT_RANGE.max) {
     return null;
   }
   const bmi = weight / (height / 100) ** 2;
@@ -918,10 +933,22 @@ function getBMIStatus(bmi) {
   return "bmi.obese";
 }
 function extractWeightCandidates(text) {
-  const normalized = normalizeNumericInput(text).replace(/kg/gi, " ").replace(/キロ/g, " ").replace(/点/g, ".").replace(/[^\d.]/g, " ");
-  const matches = normalized.match(/\d{2,3}(?:\.\d{1,2})?/g) ?? [];
-  const candidates = matches.map((token) => Number(token)).filter((weight) => weight >= WEIGHT_RANGE.min && weight <= WEIGHT_RANGE.max);
-  return [...new Set(candidates)];
+  const input = String(text ?? "").normalize("NFKC").replace(/\s*(?:点|point)\s*|,/gi, ".");
+  const explicit = [], other = [];
+  for (const match of input.matchAll(/\d+(?:\.\d+)?/g)) {
+    const before = input.slice(0, match.index);
+    const after = input.slice(match.index + match[0].length);
+    if (/[-−]\s*$|[./:年月日]$/.test(before) || /^\s*(?:%|年|月|日|時|分|歳|cm|lb|pounds?|ポンド|[/:]|[.-]\d)/i.test(after) || /(?:体脂肪率?|body fat|bmi)\s*[:=]?\s*$/i.test(before)) continue;
+    const result = validateWeight(match[0]);
+    if (!result.valid) continue;
+    const labeled = /^\s*(?:kg|キロ)/i.test(after) || /(?:体重|weight)\s*[:=]?\s*$/i.test(before);
+    (labeled ? explicit : other).push(result.weight);
+  }
+  return [...new Set(explicit.length ? explicit : other)];
+}
+function pickerValue(value) {
+  const tenths = Math.round(value * 10);
+  return { weight: (tenths / 10).toFixed(1), pickerInt: Math.floor(tenths / 10), pickerDec: tenths % 10 };
 }
 function pickWeightCandidate(candidates, fallbackWeight = null) {
   if (!candidates.length) return null;
@@ -997,33 +1024,6 @@ function createDefaultSettings() {
     autoTheme: false
   };
 }
-function calcWeightComparison(records) {
-  if (records.length < 2) return null;
-  const latest = records[records.length - 1];
-  const result = {};
-  const findRecordNearDate = (targetDate) => {
-    const target = localDateStr(targetDate);
-    let closest = null;
-    for (const r of records) {
-      if (r.dt <= target) closest = r;
-    }
-    return closest;
-  };
-  const periods = [
-    { key: "week", days: 7 },
-    { key: "month", days: 30 },
-    { key: "quarter", days: 90 }
-  ];
-  for (const { key, days: days2 } of periods) {
-    const pastDate = new Date(Date.now() - days2 * 864e5);
-    const pastRecord = findRecordNearDate(pastDate);
-    if (pastRecord && pastRecord.dt !== latest.dt) {
-      const diff = Math.round((latest.wt - pastRecord.wt) * 10) / 10;
-      result[key] = { diff, from: pastRecord.wt, to: latest.wt, fromDate: pastRecord.dt };
-    }
-  }
-  return Object.keys(result).length ? result : null;
-}
 function calcDailyDiff(records) {
   if (records.length < 2) return null;
   const today = localDateStr();
@@ -1041,10 +1041,13 @@ function calcGoalProgress(records, goalWeight) {
   const firstWeight = records[0].wt;
   const latestWeight = records[records.length - 1].wt;
   const totalToLose = firstWeight - goalWeight;
-  if (totalToLose === 0) return { percent: 100, remaining: 0 };
+  if (totalToLose === 0) {
+    const delta = Math.round((latestWeight - goalWeight) * 100) / 100;
+    return { percent: delta === 0 ? 100 : 0, remaining: Math.abs(delta), delta };
+  }
   const lost = firstWeight - latestWeight;
   const percent = Math.max(0, Math.min(100, Math.round(lost / totalToLose * 100)));
-  const remaining = Math.round((latestWeight - goalWeight) * 10) / 10;
+  const remaining = Math.round(Math.sign(totalToLose) * (latestWeight - goalWeight) * 100) / 100;
   return { percent, remaining };
 }
 function calcGoalMilestones(records, goalWeight) {
@@ -1052,11 +1055,11 @@ function calcGoalMilestones(records, goalWeight) {
   const firstWeight = records[0].wt;
   const latestWeight = records[records.length - 1].wt;
   const totalToLose = firstWeight - goalWeight;
-  if (totalToLose <= 0) return null;
+  if (totalToLose === 0) return null;
   const checkpoints = [25, 50, 75, 100];
   return checkpoints.map((pct) => {
     const targetWeight = firstWeight - totalToLose * pct / 100;
-    const reached = latestWeight <= targetWeight;
+    const reached = totalToLose > 0 ? latestWeight <= targetWeight : latestWeight >= targetWeight;
     return { pct, targetWeight: Math.round(targetWeight * 10) / 10, reached };
   });
 }
@@ -1071,7 +1074,7 @@ function calcStreak(records) {
 }
 function calcWeightTrend(records, days2 = 7) {
   if (records.length < 2) return null;
-  const cutoff = daysAgoStr(days2);
+  const cutoff = daysAgoStr(days2 - 1);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 2) return null;
   const first = recent[0].wt;
@@ -1084,16 +1087,16 @@ function calcWeightTrend(records, days2 = 7) {
 function calcGoalPrediction(records, goalWeight) {
   if (!records.length || !Number.isFinite(goalWeight)) return null;
   const latestWeight = records[records.length - 1].wt;
-  if (latestWeight <= goalWeight) return { achieved: true, days: 0 };
-  const cutoff = daysAgoStr(14);
+  if (calcGoalProgress(records, goalWeight).remaining <= 0) return { achieved: true, days: 0 };
+  const cutoff = daysAgoStr(13);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 2) return { achieved: false, insufficient: true };
   const firstRecent = recent[0].wt;
   const lastRecent = recent[recent.length - 1].wt;
-  const daySpan = Math.max(1, (/* @__PURE__ */ new Date(recent[recent.length - 1].dt + "T00:00:00") - /* @__PURE__ */ new Date(recent[0].dt + "T00:00:00")) / 864e5);
+  const daySpan = Math.max(1, (Date.parse(recent.at(-1).dt) - Date.parse(recent[0].dt)) / 864e5);
   const dailyChange = (lastRecent - firstRecent) / daySpan;
-  if (dailyChange >= 0) return { achieved: false, noTrend: true };
-  const remaining = latestWeight - goalWeight;
+  if (dailyChange * (goalWeight - latestWeight) <= 0) return { achieved: false, noTrend: true };
+  const remaining = Math.abs(latestWeight - goalWeight);
   const days2 = Math.ceil(remaining / Math.abs(dailyChange));
   const pd = /* @__PURE__ */ new Date();
   pd.setDate(pd.getDate() + days2);
@@ -1118,7 +1121,7 @@ function calcWeeklyRate(records) {
   if (records.length < 2) return null;
   const first = records[0];
   const last = records[records.length - 1];
-  const daySpan = (/* @__PURE__ */ new Date(last.dt + "T00:00:00") - /* @__PURE__ */ new Date(first.dt + "T00:00:00")) / 864e5;
+  const daySpan = (Date.parse(last.dt) - Date.parse(first.dt)) / 864e5;
   if (daySpan < 7) return null;
   const totalChange = last.wt - first.wt;
   const weeklyRate = Math.round(totalChange / daySpan * 7 * 100) / 100;
@@ -1157,37 +1160,6 @@ function buildCalendarMonth(records, year, month) {
     label: `${year}-${String(month + 1).padStart(2, "0")}`
   };
 }
-function calcAchievements(records, streak, goalWeight) {
-  const achievements = [];
-  if (!records.length) return achievements;
-  const countMilestones = [1, 10, 30, 50, 100, 180];
-  for (const m of countMilestones) {
-    if (records.length >= m) {
-      achievements.push({ id: `records_${m}`, icon: "\u{1F4CA}", tier: m >= 100 ? "gold" : m >= 30 ? "silver" : "bronze" });
-    }
-  }
-  const streakMilestones = [3, 7, 14, 30, 60, 100];
-  for (const m of streakMilestones) {
-    if (streak >= m) {
-      achievements.push({ id: `streak_${m}`, icon: "\u{1F525}", tier: m >= 30 ? "gold" : m >= 7 ? "silver" : "bronze" });
-    }
-  }
-  if (records.length >= 2) {
-    const firstWt = records[0].wt;
-    const latestWt = records[records.length - 1].wt;
-    const lost = firstWt - latestWt;
-    const lossMilestones = [1, 3, 5, 10, 20];
-    for (const m of lossMilestones) {
-      if (lost >= m) {
-        achievements.push({ id: `loss_${m}`, icon: "\u2B07\uFE0F", tier: m >= 10 ? "gold" : m >= 5 ? "silver" : "bronze" });
-      }
-    }
-  }
-  if (Number.isFinite(goalWeight) && records[records.length - 1].wt <= goalWeight) {
-    achievements.push({ id: "goal_achieved", icon: "\u{1F3AF}", tier: "gold" });
-  }
-  return achievements;
-}
 function calcMonthlyStats(records) {
   if (!records.length) return [];
   const byMonth = {};
@@ -1207,40 +1179,15 @@ function calcMonthlyStats(records) {
     return { month: key, count: weights.length, avg, min, max, change };
   });
 }
-function calcInsight(records) {
-  if (records.length < 3) return null;
-  const dayCounts = [0, 0, 0, 0, 0, 0, 0];
-  for (const r of records) {
-    const dow = (/* @__PURE__ */ new Date(r.dt + "T00:00:00")).getDay();
-    dayCounts[dow]++;
-  }
-  const bestDay = dayCounts.indexOf(Math.max(...dayCounts));
-  const now = /* @__PURE__ */ new Date();
-  const thisWeekStart = new Date(now);
-  thisWeekStart.setDate(now.getDate() - now.getDay());
-  const lastWeekStart = new Date(thisWeekStart);
-  lastWeekStart.setDate(lastWeekStart.getDate() - 7);
-  const thisWeekStr = localDateStr(thisWeekStart);
-  const lastWeekStr = localDateStr(lastWeekStart);
-  const thisWeek = records.filter((r) => r.dt >= thisWeekStr);
-  const lastWeek = records.filter((r) => r.dt >= lastWeekStr && r.dt < thisWeekStr);
-  let weekComparison = null;
-  if (thisWeek.length && lastWeek.length) {
-    const thisAvg = thisWeek.reduce((s, r) => s + r.wt, 0) / thisWeek.length;
-    const lastAvg = lastWeek.reduce((s, r) => s + r.wt, 0) / lastWeek.length;
-    weekComparison = Math.round((thisAvg - lastAvg) * 10) / 10;
-  }
-  return { bestDay, weekComparison };
-}
 var NOTE_TAGS = ["exercise", "diet", "cheatday", "sick", "travel", "stress", "sleep", "alcohol"];
 function toggleNoteTag(note, tag) {
   const tagStr = `#${tag}`;
   const current = String(note || "").trim();
-  if (current.includes(tagStr)) {
-    return current.replace(tagStr, "").replace(/\s{2,}/g, " ").trim();
+  if (current.split(/\s+/).includes(tagStr)) {
+    return current.split(/\s+/).filter((part) => part !== tagStr).join(" ");
   }
   const combined = current ? `${current} ${tagStr}` : tagStr;
-  return combined.slice(0, 100);
+  return combined.length > 100 ? current.slice(0, 100) : combined;
 }
 function filterRecords(records, query) {
   if (!query || !query.trim()) return records;
@@ -1249,7 +1196,7 @@ function filterRecords(records, query) {
     if (r.dt.includes(q)) return true;
     if (r.note && r.note.toLowerCase().includes(q)) return true;
     if (r.source && r.source.toLowerCase().includes(q)) return true;
-    if (String(r.wt).includes(q)) return true;
+    if (String(r.wt).includes(q) || Number.isInteger(r.wt) && r.wt.toFixed(1).includes(q)) return true;
     return false;
   });
 }
@@ -1279,7 +1226,7 @@ function calcSourceBreakdown(records) {
 }
 function calcWeightStability(records, days2 = 7) {
   if (records.length < 3) return null;
-  const cutoff = daysAgoStr(days2);
+  const cutoff = daysAgoStr(days2 - 1);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 3) return null;
   const weights = recent.map((r) => r.wt);
@@ -1374,14 +1321,28 @@ function parseCSVImport(csvText) {
   }
   fields.push(field);
   allRows.push(fields);
-  if (allRows.length < 2) return { records: [], errors: ["No data rows found"] };
+  const names = allRows[0].map((v) => v.trim().toLowerCase().replace(/[\s_]/g, ""));
+  const aliases = [
+    ["date", "dt", "\u65E5\u4ED8"],
+    ["weight", "wt", "weight(kg)", "\u4F53\u91CD", "\u4F53\u91CD(kg)"],
+    ["bmi"],
+    ["bf", "bodyfat", "bodyfat(%)", "\u4F53\u8102\u80AA\u7387", "\u4F53\u8102\u80AA\u7387(%)"],
+    ["source", "\u5165\u529B\u65B9\u6CD5"],
+    ["note", "\u30E1\u30E2"]
+  ];
+  const header = aliases.map((group) => names.findIndex((v) => group.includes(v)));
+  const start = header.some((index) => index >= 0) && !/^\d{4}-/.test(names[0]) ? 1 : 0;
+  if (start && (header[0] < 0 || header[1] < 0 || aliases.some((group) => names.filter((v) => group.includes(v)).length > 1))) {
+    return { records: [], errors: ["Row 1: date / weight / duplicate column"] };
+  }
+  if (allRows.length <= start) return { records: [], errors: ["No data rows found"] };
   const records = [];
   const errors = [];
-  for (let i = 1; i < allRows.length; i++) {
-    const row = allRows[i];
-    if (row.length === 1 && !row[0].trim()) continue;
+  for (let i = start; i < allRows.length; i++) {
+    if (allRows[i].every((v) => !v.trim())) continue;
+    const row = start ? header.map((index) => allRows[i][index]) : allRows[i];
     const dt = row[0]?.trim();
-    const wt = Number(row[1]?.trim());
+    const wt = validateWeight(row[1]).weight;
     if (!dt || !isValidISODate(dt)) {
       errors.push(`Row ${i + 1}: invalid date "${row[0]}"`);
       continue;
@@ -1391,7 +1352,12 @@ function parseCSVImport(csvText) {
       continue;
     }
     const bmi = row[2]?.trim() ? Number(row[2]) : null;
-    const bf = row[3]?.trim() ? Number(row[3]) : null;
+    const fat = validateBodyFat(row[3]);
+    if (!fat.valid) {
+      errors.push(`Row ${i + 1}: bodyFat`);
+      continue;
+    }
+    const bf = fat.bodyFat;
     const note = row[5]?.trim() || "";
     const VALID_SOURCES = ["manual", "voice", "photo", "quick", "import"];
     const rawSource = row[4]?.trim().toLowerCase() || "";
@@ -1421,28 +1387,9 @@ function calcDaysSinceLastRecord(records) {
   const diffMs = today - last;
   return Math.max(0, Math.floor(diffMs / 864e5));
 }
-function calcLongestStreak(records) {
-  if (!records.length) return 0;
-  const dates = new Set(records.map((r) => r.dt));
-  const sorted = [...dates].sort((a, b) => a.localeCompare(b));
-  let longest = 1;
-  let current = 1;
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = /* @__PURE__ */ new Date(sorted[i - 1] + "T00:00:00");
-    const curr = /* @__PURE__ */ new Date(sorted[i] + "T00:00:00");
-    const diffDays = (curr - prev) / 864e5;
-    if (diffDays === 1) {
-      current++;
-      if (current > longest) longest = current;
-    } else {
-      current = 1;
-    }
-  }
-  return longest;
-}
 function calcTrendForecast(records, forecastDays = 14) {
   if (records.length < 7) return null;
-  const cutoff = daysAgoStr(14);
+  const cutoff = daysAgoStr(13);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 4) return null;
   const startDate = /* @__PURE__ */ new Date(recent[0].dt + "T00:00:00");
@@ -1468,23 +1415,6 @@ function calcTrendForecast(records, forecastDays = 14) {
     forecast.push({ dayOffset: d, weight });
   }
   return { slope: Math.round(slope * 100) / 100, forecast };
-}
-function calcSmoothedWeight(records, smoothing = 0.1) {
-  if (!records.length) return null;
-  if (records.length === 1) return { smoothed: records[0].wt, trend: 0 };
-  let ema = records[0].wt;
-  for (let i = 1; i < records.length; i++) {
-    ema = smoothing * records[i].wt + (1 - smoothing) * ema;
-  }
-  const smoothed = Math.round(ema * 10) / 10;
-  const lookback = Math.min(7, records.length - 1);
-  let emaOld = records[0].wt;
-  const targetIdx = records.length - 1 - lookback;
-  for (let i = 1; i <= targetIdx; i++) {
-    emaOld = smoothing * records[i].wt + (1 - smoothing) * emaOld;
-  }
-  const trend = lookback > 0 ? Math.round((smoothed - Math.round(emaOld * 10) / 10) * 10) / 10 : 0;
-  return { smoothed, trend };
 }
 function calcCalendarChangeMap(records) {
   if (records.length < 2) return {};
@@ -1618,10 +1548,11 @@ function calcTagImpact(records) {
   if (records.length < 5) return null;
   const tagData = {};
   for (let i = 1; i < records.length; i++) {
-    const note = records[i].note || "";
+    if (Date.parse(records[i].dt) - Date.parse(records[i - 1].dt) !== 864e5) continue;
+    const note = records[i - 1].note || "";
     const diff = Math.round((records[i].wt - records[i - 1].wt) * 10) / 10;
     for (const tag of NOTE_TAGS) {
-      if (note.includes(`#${tag}`)) {
+      if (note.split(/\s+/).includes(`#${tag}`)) {
         if (!tagData[tag]) tagData[tag] = { diffs: [], count: 0 };
         tagData[tag].diffs.push(diff);
         tagData[tag].count++;
@@ -1646,6 +1577,7 @@ function calcBestPeriod(records) {
     let bestChange = Infinity;
     let bestStart = 0;
     for (let i = 0; i <= records.length - window2; i++) {
+      if (Date.parse(records[i + window2 - 1].dt) - Date.parse(records[i].dt) !== (window2 - 1) * 864e5) continue;
       const change = records[i + window2 - 1].wt - records[i].wt;
       if (change < bestChange) {
         bestChange = change;
@@ -1654,6 +1586,7 @@ function calcBestPeriod(records) {
     }
     if (bestChange === Infinity) continue;
     result[window2] = {
+      count: window2,
       change: Math.round(bestChange * 10) / 10,
       from: records[bestStart].dt,
       to: records[bestStart + window2 - 1].dt,
@@ -1775,7 +1708,9 @@ function calcRecordGaps(records) {
     const curr = /* @__PURE__ */ new Date(records[i].dt + "T00:00:00");
     const days2 = Math.round((curr - prev) / 864e5);
     if (days2 > 1) {
-      gaps.push({ from: records[i - 1].dt, to: records[i].dt, days: days2 });
+      prev.setDate(prev.getDate() + 1);
+      curr.setDate(curr.getDate() - 1);
+      gaps.push({ from: localDateStr(prev), to: localDateStr(curr), days: days2 - 1 });
     }
   }
   gaps.sort((a, b) => b.days - a.days);
@@ -1909,7 +1844,6 @@ function calcNextMilestones(records, heightCm = null) {
     const currentBMI = latest / hm2;
     const boundaries = [
       { bmi: 25, label: "normalMax" },
-      { bmi: 18.5, label: "underMax" },
       { bmi: 30, label: "overMax" }
     ];
     for (const b of boundaries) {
@@ -1924,6 +1858,11 @@ function calcNextMilestones(records, heightCm = null) {
         });
       }
     }
+  }
+  if (heightCm) {
+    const floor = 18.5 * (heightCm / 100) ** 2;
+    const safe = milestones.filter((m) => m.target > floor);
+    return safe.length ? safe.sort((a, b) => a.remaining - b.remaining).slice(0, 3) : null;
   }
   milestones.sort((a, b) => a.remaining - b.remaining);
   return milestones.length ? milestones.slice(0, 3) : null;
@@ -1987,7 +1926,7 @@ function calcDayOfWeekChange(records) {
   for (let i = 1; i < records.length; i++) {
     const prev = /* @__PURE__ */ new Date(records[i - 1].dt + "T00:00:00");
     const curr = /* @__PURE__ */ new Date(records[i].dt + "T00:00:00");
-    const gap = (curr - prev) / 864e5;
+    const gap = Math.round((curr - prev) / 864e5);
     if (gap !== 1) continue;
     const dow = curr.getDay();
     const diff = records[i].wt - records[i - 1].wt;
@@ -1999,7 +1938,7 @@ function calcDayOfWeekChange(records) {
   if (valid.length < 3) return null;
   const worstDay = avgs.reduce((best, a, i) => a !== null && (best === null || a > avgs[best]) ? i : best, null);
   const bestDay = avgs.reduce((best, a, i) => a !== null && (best === null || a < avgs[best]) ? i : best, null);
-  return { avgs, counts, worstDay, bestDay };
+  return { avgs, counts, worstDay: avgs[worstDay] > 0 ? worstDay : null, bestDay: avgs[bestDay] < 0 ? bestDay : null };
 }
 function calcPersonalRecords(records) {
   if (records.length < 3) return null;
@@ -2247,8 +2186,7 @@ function calcGoalCountdown(records, goalWeight) {
   const remaining = Math.round((latest - goalWeight) * 10) / 10;
   const absRemaining = Math.abs(remaining);
   const first = sorted[0].wt;
-  const isLossGoal = first > goalWeight;
-  if (absRemaining < 0.1 || isLossGoal && latest <= goalWeight || !isLossGoal && latest >= goalWeight) {
+  if (calcGoalProgress(sorted, goalWeight).remaining <= 0) {
     return { reached: true, latest, goal: goalWeight, remaining: 0, pct: 100 };
   }
   const totalToLose = first - goalWeight;
@@ -2381,7 +2319,7 @@ function calcTrendSummary(records) {
   const latestDt = sorted[sorted.length - 1].dt;
   const latestDate = /* @__PURE__ */ new Date(latestDt + "T00:00:00");
   const cutoff = new Date(latestDate);
-  cutoff.setDate(cutoff.getDate() - 7);
+  cutoff.setDate(cutoff.getDate() - 6);
   const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
   const recent = sorted.filter((r) => r.dt >= cutoffStr);
   if (recent.length < 2) {
@@ -2501,8 +2439,8 @@ function calcPersonalBest(records) {
       highDt = r.dt;
     }
   }
-  const isNewLow = currentWt <= allTimeLow;
-  const isNewHigh = currentWt >= allTimeHigh;
+  const isNewLow = lowDt === sorted.at(-1).dt;
+  const isNewHigh = highDt === sorted.at(-1).dt;
   const distFromLow = Math.round((currentWt - allTimeLow) * 10) / 10;
   const distFromHigh = Math.round((allTimeHigh - currentWt) * 10) / 10;
   return { allTimeLow, allTimeHigh, currentWt, isNewLow, isNewHigh, distFromLow, distFromHigh, lowDt, highDt };
@@ -2514,22 +2452,27 @@ function chartWindow(records, period, today) {
   const { from, to } = recentRange(today, Number(period));
   return filterRecordsByDateRange(records, from, to);
 }
-function planImport(current, rows, today, parseErrors = 0) {
+function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map((r) => [r.dt, r]));
   const incoming = /* @__PURE__ */ new Map();
+  const bmiWarnings = [];
   let skipped = parseErrors;
   for (const row of rows) {
     const fat = validateBodyFat(row?.bf);
-    if (!row || typeof row.dt !== "string" || !isValidISODate(row.dt) || row.dt > today || !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || !fat.valid || row.note != null && typeof row.note !== "string") {
+    if (!row || typeof row.dt !== "string" || !isValidISODate(row.dt) || row.dt > today || !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || row.bf != null && !["string", "number"].includes(typeof row.bf) || !fat.valid || row.note != null && typeof row.note !== "string") {
       skipped++;
       continue;
     }
     if (incoming.has(row.dt)) skipped++;
+    const expected = calculateBMI(row.wt, heightCm);
+    const bmi = validBMI(row.wt, row.bmi);
+    const mismatch = row.bmi != null && (!bmi || expected && Math.abs(expected - bmi) > 0.11);
+    if (mismatch) bmiWarnings.push(row.dt);
     incoming.set(row.dt, {
       dt: row.dt,
       wt: row.wt,
       bf: fat.bodyFat,
-      bmi: Number.isFinite(row.bmi) && row.bmi > 0 ? row.bmi : null,
+      bmi: mismatch ? null : bmi,
       note: (row.note || "").slice(0, 100),
       source: ["manual", "voice", "quick", "photo"].includes(row.source) ? row.source : "import",
       imageName: typeof row.imageName === "string" ? row.imageName.slice(0, 255) : "",
@@ -2538,6 +2481,7 @@ function planImport(current, rows, today, parseErrors = 0) {
   }
   const duplicates = [...incoming.keys()].filter((date) => local.has(date)).length;
   return {
+    bmiWarnings,
     added: incoming.size - duplicates,
     duplicates,
     skipped,
@@ -2568,6 +2512,28 @@ function storeChanges(storage, changes) {
     }
     return false;
   }
+}
+function validBMI(weight, bmi) {
+  return Number.isFinite(bmi) && bmi >= calculateBMI(weight, 250) && bmi <= calculateBMI(weight, 80) ? bmi : null;
+}
+function inspectHistory(rows) {
+  const records = [], seen = /* @__PURE__ */ new Set();
+  let invalid = 0, duplicates = 0;
+  for (const row of rows) {
+    if (typeof row?.dt !== "string" || !isValidISODate(row.dt) || !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || !validateBodyFat(row.bf).valid || row.note != null && typeof row.note !== "string") {
+      invalid++;
+      continue;
+    }
+    if (seen.has(row.dt)) duplicates++;
+    seen.add(row.dt);
+    const clean = { ...row };
+    if (row.bmi != null) clean.bmi = validBMI(row.wt, row.bmi);
+    if (row.bf != null) clean.bf = validateBodyFat(row.bf).bodyFat;
+    if (row.source != null && typeof row.source !== "string") clean.source = "import";
+    records.push(clean);
+  }
+  records.sort((a, b) => a.dt.localeCompare(b.dt));
+  return { records, invalid, duplicates };
 }
 
 // src/app.js
@@ -2888,7 +2854,7 @@ var translations = {
     "entry.voiceStart": "\u97F3\u58F0\u5165\u529B\u3092\u958B\u59CB",
     "entry.voiceStop": "\u97F3\u58F0\u5165\u529B\u3092\u505C\u6B62",
     "entry.voiceHint": "\u30DE\u30A4\u30AF\u6A29\u9650\u3092\u4F7F\u3063\u3066\u4F53\u91CD\u3092\u805E\u304D\u53D6\u308A\u3001\u6570\u5024\u5019\u88DC\u3092\u5165\u529B\u6B04\u3078\u53CD\u6620\u3057\u307E\u3059\u3002",
-    "entry.voiceUnsupported": "\u3053\u306E\u30D6\u30E9\u30A6\u30B6\u3067\u306F\u97F3\u58F0\u5165\u529B\u306B\u672A\u5BFE\u5FDC\u3067\u3059\u3002",
+    "entry.voiceUnsupported": "\u7AEF\u672B\u5185\u3067\u306E\u8A8D\u8B58\u3092\u78BA\u8A8D\u3067\u304D\u306A\u3044\u305F\u3081\u97F3\u58F0\u5165\u529B\u306F\u4F7F\u3048\u307E\u305B\u3093\u3002",
     "entry.saved": "\u4F53\u91CD\u3092\u8A18\u9332\u3057\u307E\u3057\u305F",
     "entry.noWeight": "\u4F53\u91CD\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044",
     "entry.bmiReady": "\u4ECA\u56DE\u306E BMI",
@@ -2941,7 +2907,7 @@ var translations = {
     "settings.storage": "\u4FDD\u5B58\u65B9\u5F0F",
     "settings.storageValue": "localStorage / \u7AEF\u672B\u5185\u4FDD\u5B58",
     "settings.export": "\u30C7\u30FC\u30BF\u3092\u66F8\u304D\u51FA\u3059",
-    "settings.reset": "\u7AEF\u672B\u5185\u30C7\u30FC\u30BF\u3092\u524A\u9664",
+    "settings.reset": "\u8A18\u9332\u3068\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3092\u524A\u9664",
     "privacy.title": "\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC",
     "privacy.body": "\u5165\u529B\u3057\u305F\u500B\u4EBA\u60C5\u5831\u3068\u8A18\u9332\u306F localStorage \u306B\u4FDD\u5B58\u3057\u3001\u5916\u90E8\u30B5\u30FC\u30D0\u30FC\u3078\u9001\u4FE1\u3057\u306A\u3044\u69CB\u6210\u3067\u3059\u3002",
     "review.permissions": "\u5199\u771F\u3068\u97F3\u58F0\u306F\u5165\u529B\u88DC\u52A9\u306E\u305F\u3081\u3060\u3051\u306B\u4F7F\u3044\u3001\u7AEF\u672B\u5916\u3078\u9001\u4FE1\u3057\u307E\u305B\u3093\u3002",
@@ -2964,7 +2930,7 @@ var translations = {
     "status.photoNoDetection": "\u5199\u771F\u304B\u3089\u6570\u5024\u3092\u691C\u51FA\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u624B\u5165\u529B\u3067\u4F53\u91CD\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.voiceError": "\u97F3\u58F0\u5165\u529B\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u30DE\u30A4\u30AF\u6A29\u9650\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.exported": "\u7AEF\u672B\u5185\u30C7\u30FC\u30BF\u3092\u66F8\u304D\u51FA\u3057\u307E\u3057\u305F\u3002",
-    "status.reset": "\u7AEF\u672B\u5185\u30C7\u30FC\u30BF\u3092\u524A\u9664\u3057\u307E\u3057\u305F\u3002",
+    "status.reset": "\u8A18\u9332\u3068\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3092\u524A\u9664\u3057\u307E\u3057\u305F\u3002",
     "status.permissionDenied": "\u5FC5\u8981\u306A\u6A29\u9650\u304C\u8A31\u53EF\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002\u8A2D\u5B9A\u30A2\u30D7\u30EA\u304B\u3089\u5199\u771F\u307E\u305F\u306F\u30DE\u30A4\u30AF\u306E\u6A29\u9650\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "confirm.reset": "\u4FDD\u5B58\u6E08\u307F\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3068\u4F53\u91CD\u8A18\u9332\u3092\u3059\u3079\u3066\u524A\u9664\u3057\u307E\u3059\u3002\u3088\u308D\u3057\u3044\u3067\u3059\u304B\uFF1F",
     "confirm.deleteRecord": "\u3053\u306E\u8A18\u9332\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F",
@@ -2981,7 +2947,7 @@ var translations = {
     "records.empty": "\u307E\u3060\u8A18\u9332\u304C\u3042\u308A\u307E\u305B\u3093",
     "records.delete": "\u524A\u9664",
     "records.deleted": "\u8A18\u9332\u3092\u524A\u9664\u3057\u307E\u3057\u305F",
-    "records.showAll": "\u3059\u3079\u3066\u8868\u793A",
+    "records.showAll": "\u5C65\u6B74\u3092\u958B\u304F",
     "records.showLess": "\u9589\u3058\u308B",
     "records.total": "\u5168{count}\u4EF6",
     "records.noMatch": "\u8A72\u5F53\u3059\u308B\u8A18\u9332\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u691C\u7D22\u6761\u4EF6\u3092\u5909\u66F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
@@ -3031,7 +2997,7 @@ var translations = {
     "bmiDist.obese": "\u80A5\u6E80",
     "bmiDist.total": "BMI\u8A18\u9332\u6570: {count}\u4EF6",
     "percentile.title": "\u4F53\u91CD\u30D1\u30FC\u30BB\u30F3\u30BF\u30A4\u30EB",
-    "percentile.value": "\u5168\u8A18\u9332\u306E{pct}%\u3088\u308A\u8EFD\u3044",
+    "percentile.value": "\u4ECA\u56DE\u3088\u308A\u8EFD\u3044\u8A18\u9332\u306F\u5168\u4F53\u306E{pct}%",
     "percentile.rank": "{rank}\u4F4D / {total}\u4EF6\u4E2D\uFF08\u8EFD\u3044\u9806\uFF09",
     "percentile.best": "\u904E\u53BB\u6700\u8EFD\u91CF\u306B\u8FD1\u3044\uFF01",
     "entry.preview.vsLast": "\u524D\u56DE\u6BD4",
@@ -3152,7 +3118,7 @@ var translations = {
     "goal.predictionDays": "\u7D04{days}\u65E5\u5F8C",
     "goal.predictionAchieved": "\u9054\u6210\u6E08\u307F\uFF01",
     "goal.predictionInsufficient": "\u30C7\u30FC\u30BF\u4E0D\u8DB3",
-    "goal.predictionNoTrend": "\u6E1B\u5C11\u50BE\u5411\u304C\u5FC5\u8981\u3067\u3059",
+    "goal.predictionNoTrend": "\u76EE\u6A19\u306B\u5411\u304B\u3046\u50BE\u5411\u304C\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093",
     "motivation.streak3": "3\u65E5\u9023\u7D9A\u8A18\u9332\uFF01\u3053\u306E\u8ABF\u5B50\u3067\u7D9A\u3051\u307E\u3057\u3087\u3046",
     "motivation.streak7": "1\u9031\u9593\u9023\u7D9A\uFF01\u7D20\u6674\u3089\u3057\u3044\u7FD2\u6163\u3067\u3059",
     "motivation.streak14": "2\u9031\u9593\u9023\u7D9A\uFF01\u3042\u306A\u305F\u306E\u52AA\u529B\u306F\u78BA\u5B9F\u306B\u6210\u679C\u306B",
@@ -3540,7 +3506,7 @@ var translations = {
     "entry.voiceStart": "Start voice input",
     "entry.voiceStop": "Stop voice input",
     "entry.voiceHint": "Uses microphone permission only to capture your spoken weight and fill the input locally.",
-    "entry.voiceUnsupported": "Voice input is not supported in this browser.",
+    "entry.voiceUnsupported": "Voice input requires on-device recognition.",
     "entry.saved": "Weight saved",
     "entry.noWeight": "Enter a weight value",
     "entry.bmiReady": "BMI for this entry",
@@ -3595,7 +3561,7 @@ var translations = {
     "settings.storage": "Storage",
     "settings.storageValue": "localStorage / on-device",
     "settings.export": "Export data",
-    "settings.reset": "Delete on-device data",
+    "settings.reset": "Delete records and profile",
     "privacy.title": "Privacy",
     "privacy.body": "Your personal data and records are stored in localStorage and are not sent to external servers.",
     "review.permissions": "Photo and microphone access are used only for input assistance and do not leave the device.",
@@ -3635,7 +3601,7 @@ var translations = {
     "records.empty": "No records yet",
     "records.delete": "Delete",
     "records.deleted": "Record deleted",
-    "records.showAll": "Show all",
+    "records.showAll": "Browse history",
     "records.showLess": "Show less",
     "records.total": "{count} total",
     "records.noMatch": "No matches. Try changing your filters.",
@@ -3686,7 +3652,7 @@ var translations = {
     "bmiDist.obese": "Obese",
     "bmiDist.total": "BMI records: {count}",
     "percentile.title": "Weight Percentile",
-    "percentile.value": "Lighter than {pct}% of all records",
+    "percentile.value": "{pct}% of all entries are lighter",
     "percentile.rank": "Rank {rank} of {total} (lightest first)",
     "percentile.best": "Near your all-time lightest!",
     "entry.preview.vsLast": "vs last",
@@ -3806,7 +3772,7 @@ var translations = {
     "goal.predictionDays": "~{days} days",
     "goal.predictionAchieved": "Achieved!",
     "goal.predictionInsufficient": "Insufficient data",
-    "goal.predictionNoTrend": "Needs downward trend",
+    "goal.predictionNoTrend": "No trend toward your goal yet",
     "motivation.streak3": "3-day streak! Keep it going",
     "motivation.streak7": "1-week streak! Great habit",
     "motivation.streak14": "2-week streak! Your effort is paying off",
@@ -24634,7 +24600,7 @@ var version = XLSX.version;
 
 // src/app.js
 var app = document.getElementById("app");
-var APP_VERSION = "1.0.0";
+var APP_VERSION = "1.1.0";
 function escHtml(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -24654,13 +24620,22 @@ window.addEventListener("unhandledrejection", function(e) {
 });
 var isNativePlatform = Capacitor.isNativePlatform();
 var BrowserSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-var supportsSpeech = isNativePlatform || Boolean(BrowserSpeechRecognition);
+var supportsSpeech = isNativePlatform || Boolean(BrowserSpeechRecognition && "processLocally" in BrowserSpeechRecognition.prototype);
 var supportsTextDetection = "TextDetector" in window;
+var snapshot = /* @__PURE__ */ new Map();
+var blocked = 0;
+var conflict = false;
+var pageIndex = 0;
 var state = loadState();
+var profileDraft = { ...state.profile };
+function lang(ja, en) {
+  return state.settings.language === "ja" ? ja : en;
+}
 var t = createTranslator(state.settings.language);
 var recognition = null;
 var nativeSpeechListenersReady = false;
 var voiceActive = false;
+var weightSource = "manual";
 var voiceTranscript = "";
 var imagePreviewUrl = "";
 var detectedWeights = [];
@@ -24680,6 +24655,7 @@ var reminderTimer = null;
 var goalDraft = state.settings.goalWeight ?? "";
 var reminderDraft = { ...state.settings };
 var savingReminder = false;
+var reminderQueue = Promise.resolve();
 var calendarYear = (/* @__PURE__ */ new Date()).getFullYear();
 var calendarMonth = (/* @__PURE__ */ new Date()).getMonth();
 var showMonthlyStats = false;
@@ -24709,10 +24685,12 @@ try {
     <h2 style="color:#dc2626;">${t("error.init")}</h2>
     <p style="color:#666;margin:12px 0;">${escHtml(e.message)}</p>
     <button onclick="location.reload()" style="margin-top:16px;padding:8px 24px;border-radius:8px;border:none;background:#ff5f6d;color:#fff;font-size:1rem;">${t("error.reload")}</button>
-    <button onclick="localStorage.clear();location.reload()" style="margin-top:8px;padding:8px 24px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#333;font-size:1rem;">${t("error.resetData")}</button>
   </div>`;
 }
 initReminder();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshReminder();
+});
 function applySystemTheme() {
   if (!window.matchMedia) return;
   const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -24738,11 +24716,13 @@ if (window.matchMedia) {
   applySystemTheme();
 }
 function loadState() {
-  const rawRecords = safeParse(STORAGE_KEYS.records, []);
-  const records = Array.isArray(rawRecords) ? rawRecords.filter((r) => r && r.dt && Number.isFinite(r.wt)) : [];
+  const history = inspectHistory(safeParse(STORAGE_KEYS.records, []));
+  blocked += history.invalid + history.duplicates;
+  const profile = safeParse(STORAGE_KEYS.profile, {});
+  if (!validateProfile(profile).valid) profile.heightCm = profile.age = "";
   return {
-    records,
-    profile: { ...createDefaultProfile(), ...safeParse(STORAGE_KEYS.profile, {}) },
+    records: history.records,
+    profile: { ...createDefaultProfile(), ...profile },
     settings: { ...createDefaultSettings(), ...safeParse(STORAGE_KEYS.settings, {}) },
     form: {
       weight: "",
@@ -24757,28 +24737,109 @@ function loadState() {
 }
 function safeParse(key, fallback) {
   try {
-    return JSON.parse(window.localStorage.getItem(key) || JSON.stringify(fallback));
+    const raw = window.localStorage.getItem(key);
+    snapshot.set(key, raw);
+    if (raw === null) return fallback;
+    const value = JSON.parse(raw);
+    if (value && typeof value === "object" && Array.isArray(value) === Array.isArray(fallback)) return value;
   } catch {
-    return fallback;
   }
+  blocked++;
+  return fallback;
 }
-function persist(next = state, keys2 = ["records", "profile", "settings"]) {
+function persist(next = state, keys2 = ["settings"], recovery = false) {
+  if (blocked && !recovery || conflict) return false;
   try {
+    for (const [key, raw] of snapshot) {
+      if (window.localStorage.getItem(key) !== raw) {
+        conflict = true;
+        return false;
+      }
+    }
     const changes = Object.fromEntries(keys2.map((key) => [STORAGE_KEYS[key], next[key]]));
-    return storeChanges(window.localStorage, changes);
+    if (!storeChanges(window.localStorage, changes)) return false;
+    for (const [key, value] of Object.entries(changes)) snapshot.set(key, JSON.stringify(value));
+    return true;
   } catch {
     return false;
   }
 }
-function commitRecords(records, profile) {
-  const keys2 = profile ? ["records", "profile"] : ["records"];
-  if (!persist({ records, profile }, keys2)) {
+async function exportForRecovery() {
+  try {
+    await downloadFile(JSON.stringify(Object.fromEntries(snapshot)), "rainbow-original.json", "application/json");
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(t("export.error"), "error");
+    return;
+  }
+  if (conflict || snapshot.size !== 3) return;
+  const repairs = {};
+  const choices = [];
+  for (const key of ["profile", "settings", "records"]) {
+    const raw = snapshot.get(STORAGE_KEYS[key]);
+    if (raw === null) continue;
+    let value;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      value = null;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value) !== (key === "records")) {
+      repairs[key] = key === "records" ? [] : key === "profile" ? createDefaultProfile() : createDefaultSettings();
+      continue;
+    }
+    if (key !== "records") continue;
+    const { records, invalid, duplicates } = inspectHistory(value);
+    if (!invalid && !duplicates) continue;
+    repairs.records = records;
+    const groups = /* @__PURE__ */ new Map();
+    for (const [index, row] of records.entries()) {
+      if (!groups.has(row.dt)) groups.set(row.dt, []);
+      groups.get(row.dt).push(index);
+    }
+    for (const [date, indices] of groups) {
+      if (indices.length < 2) continue;
+      choices.push(`<fieldset><legend>${date} \xB7 ${lang("\u6B8B\u3059\u8A18\u9332\u3092\u9078\u629E", "Choose entry to keep")}</legend>
+        ${indices.map((i) => `<label class="replace-option"><input required type="radio" name="${date}" value="${i}">${records[i].wt}kg \xB7 ${records[i].bf ?? "\u2014"}% \xB7 ${escapeAttr(records[i].note || "")}</label>`).join("")}</fieldset>`);
+    }
+  }
+  const keys2 = Object.keys(repairs);
+  if (!keys2.length) return;
+  openSheet(lang("\u30C7\u30FC\u30BF\u306E\u4FEE\u5FA9", "Data recovery"), `
+    <p>${lang("\u4FEE\u5FA9\u5BFE\u8C61", "Affected")} \xB7 ${keys2.join(", ")}</p>
+    <p>${lang("\u8AAD\u307F\u8FBC\u3081\u306A\u3044\u9805\u76EE\u306F\u521D\u671F\u5316\u3057\u307E\u3059\u3002\u7121\u52B9\u306A\u884C\u3068\u9078\u3070\u306A\u304B\u3063\u305F\u91CD\u8907\u884C\u306F\u524A\u9664\u3055\u308C\u307E\u3059\u3002\u5143\u30C7\u30FC\u30BF\u306E\u4FDD\u5B58\u3092\u78BA\u8A8D\u3057\u3066\u304B\u3089\u9032\u3093\u3067\u304F\u3060\u3055\u3044\u3002", "Unreadable sections will reset. Invalid rows and unselected duplicates will be removed. Verify the original file was saved first.")}</p>
+    ${choices.join("")}
+    <label class="replace-option"><input required type="checkbox">${lang("\u5143\u30C7\u30FC\u30BF\u3092\u4FDD\u5B58\u3057\u307E\u3057\u305F", "I saved the original data")}</label>
+  `, lang("\u4FEE\u5FA9\u3057\u3066\u518D\u8AAD\u307F\u8FBC\u307F", "Repair and reload"), (fields) => {
+    const next = { ...repairs };
+    if (next.records) next.records = next.records.filter((row, i) => !fields.has(row.dt) || fields.get(row.dt) === String(i));
+    if (!persist(next, keys2, true)) return t("status.storageError");
+    location.reload();
+  });
+}
+function applyRestored(profile, settings) {
+  if (profile) {
+    state.profile = profile;
+    profileDraft = { ...profile };
+  }
+  if (settings) {
+    state.settings = settings;
+    goalDraft = settings.goalWeight ?? "";
+    reminderDraft = { ...settings };
+    t = createTranslator(settings.language);
+  }
+}
+function commitRecords(records, profile, settings) {
+  const keys2 = ["records"];
+  if (profile) keys2.push("profile");
+  if (settings) keys2.push("settings");
+  if (!persist({ records, profile, settings }, keys2)) {
     setStatus(t("status.storageError"), "error");
     return false;
   }
-  lastUndoState = { records: state.records, quickWeight, profile: profile ? state.profile : null };
+  lastUndoState = { records: state.records, quickWeight, settings: settings ? state.settings : null, profile: profile ? state.profile : null };
   state.records = records;
-  if (profile) state.profile = profile;
+  applyRestored(profile, settings);
+  refreshReminder();
   quickWeight = records.at(-1)?.wt ?? 65;
   return true;
 }
@@ -24800,9 +24861,9 @@ function showFirstLaunchModal() {
   app.querySelector("[data-lang]")?.focus();
   app.querySelectorAll("[data-lang]").forEach((button) => {
     button.addEventListener("click", () => {
-      const lang = button.dataset.lang;
-      state.settings.language = lang;
-      t = createTranslator(lang);
+      const lang2 = button.dataset.lang;
+      state.settings.language = lang2;
+      t = createTranslator(lang2);
       try {
         window.localStorage.setItem(STORAGE_KEYS.firstLaunchDone, "1");
       } catch {
@@ -24834,6 +24895,9 @@ function updateLanguage(language) {
 function todayLocal() {
   const d = /* @__PURE__ */ new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function recordCount(n) {
+  return lang(n + "\u4EF6", n + (n === 1 ? " record" : " records"));
 }
 function formatWeight(weight) {
   return `${Number(weight).toFixed(1)}kg`;
@@ -24876,7 +24940,6 @@ function render() {
     const chartStats = calcStats(plotted, state.profile);
     const stats = calcStats(state.records, state.profile);
     const dailyDiff = calcDailyDiff(state.records);
-    const weightComp = calcWeightComparison(state.records);
     const goalWeight = validateWeight(state.settings.goalWeight).weight;
     const goalProgress = calcGoalProgress(state.records, goalWeight);
     const goalPrediction = calcGoalPrediction(state.records, goalWeight);
@@ -24886,13 +24949,8 @@ function render() {
     const streak = calcStreak(state.records);
     const trend = calcWeightTrend(state.records);
     const weeklyRate = calcWeeklyRate(state.records);
-    const bmiStatus = stats?.latestBMI ? t(getBMIStatus(stats.latestBMI)) : t("bmi.unknown");
     const motivation = getMotivationalMessage(streak, trend, state.records, goalProgress);
-    const achievements = calcAchievements(state.records, streak, goalWeight);
-    const insight = calcInsight(state.records);
     const daysSinceLast = calcDaysSinceLastRecord(state.records);
-    const longestStreak = calcLongestStreak(state.records);
-    const smoothedWeight = calcSmoothedWeight(state.records);
     const previewWeightResult = validateWeight(state.form.weight);
     const currentBMI = previewWeightResult.valid && state.profile.heightCm ? buildRecord({
       date: state.form.date || todayLocal(),
@@ -24908,6 +24966,7 @@ function render() {
     const existingRecord = state.records.find((r) => r.dt === selectedDate);
     app.innerHTML = `
     <main class="app-shell tab-layout">
+      ${activeTab === "input" ? "" : `<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">${t("tab." + activeTab)}</h1>`}
       <!-- Tab Content -->
       ${activeTab === "input" ? `
       <div class="tab-page tab-input">
@@ -24965,14 +25024,14 @@ function render() {
               <input id="entryNote" name="note" type="text" maxlength="100" placeholder="${escapeAttr(t("entry.noteHint"))}" value="${escapeAttr(state.form.note)}" />
               <div class="note-tags-row" role="group" aria-label="${t("note.tags")}">
                 ${NOTE_TAGS.map((tag) => {
-      const active = (state.form.note || "").includes(`#${tag}`);
+      const active = (state.form.note || "").split(/\s+/).includes(`#${tag}`);
       return `<button type="button" class="note-tag${active ? " active" : ""}" data-note-tag="${tag}">${t("note.tag." + tag)}</button>`;
     }).join("")}
               </div>
             </div>
 
             <div class="voice-box ${activeEntryMode === "voice" ? "" : "hidden"}">
-              <h3>${t("entry.voice")}</h3>
+              <h2>${t("entry.voice")}</h2>
               <p>${supportsSpeech ? t("entry.voiceHint") : t("entry.voiceUnsupported")}</p>
               <div class="row" style="margin-top: 12px;">
                 <button type="button" class="btn secondary" data-action="toggle-voice" ${supportsSpeech ? "" : "disabled"}>
@@ -24980,14 +25039,15 @@ function render() {
                 </button>
                 ${voiceActive ? `<span class="voice-active-indicator">${t("status.listening")}</span>` : ""}
               </div>
-              <div class="voice-transcript">${voiceTranscript || t("entry.lastVoice")}</div>
+              <div class="voice-transcript">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
             </div>
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
-              <h3>${t("entry.photo")}</h3>
+              <h2>${t("entry.photo")}</h2>
               <p>${t("entry.photoHint")}</p>
               <div class="row" style="margin-top: 12px;">
-                ${isNativePlatform ? `<button type="button" class="btn secondary" data-action="pick-native-photo">${t("entry.photoSelect")}</button>` : `<label class="btn secondary" for="photoInput">${t("entry.photoSelect")}</label>
+                ${isNativePlatform ? `<button type="button" class="btn secondary" data-action="pick-native-photo">${t("camera.photo")}</button>
+                    <button type="button" class="btn secondary" data-action="take-photo">${t("camera.picture")}</button>` : `<label class="btn secondary" for="photoInput">${t("entry.photoSelect")}</label>
                 <input id="photoInput" type="file" accept="image/*" capture="environment" class="hidden" />`}
               </div>
               ${imagePreviewUrl ? `
@@ -25014,7 +25074,7 @@ function render() {
 
             <!-- Quick Record Section -->
             <div class="quick-section">
-              <h3>${t("quick.title")}</h3>
+              <h2>${t("quick.title")}</h2>
               <p class="helper">${t("quick.hint")}</p>
               <div class="quick-display" id="quickDisplay">${quickWeight.toFixed(1)} kg</div>
               <div class="quick-buttons" role="group" aria-label="${t("quick.title")}">
@@ -25037,10 +25097,10 @@ function render() {
         ${goalProgress ? `
         <div class="goal-mini">
           <div class="goal-mini-label">${t("goal.title")}: ${Number.isFinite(goalWeight) ? formatWeight(goalWeight) : ""}</div>
-          <div class="progress-bar-track" role="progressbar" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-bar-track" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -25062,7 +25122,7 @@ function render() {
             <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
             <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
           </div>
-          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` \u2014 ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${plotted.length} ${t("chart.records")}` : ""}"></canvas>
+          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` \u2014 ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${recordCount(plotted.length)}` : ""}"></canvas>
           <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
           ${plotted.length >= 3 ? `<div class="chart-legend">
             <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
@@ -25176,24 +25236,24 @@ function render() {
           <div class="input-grid">
             <div class="field">
               <label for="name">${t("profile.name")}</label>
-              <input id="name" name="name" maxlength="40" value="${escapeAttr(state.profile.name)}" />
+              <input id="name" name="name" maxlength="40" value="${escapeAttr(profileDraft.name)}" />
             </div>
             <div class="field">
               <label for="gender">${t("profile.gender")}</label>
               <select id="gender" name="gender">
-                ${renderOption("female", state.profile.gender, t("gender.female"))}
-                ${renderOption("male", state.profile.gender, t("gender.male"))}
-                ${renderOption("nonbinary", state.profile.gender, t("gender.nonbinary"))}
-                ${renderOption("unspecified", state.profile.gender, t("gender.unspecified"))}
+                ${renderOption("female", profileDraft.gender, t("gender.female"))}
+                ${renderOption("male", profileDraft.gender, t("gender.male"))}
+                ${renderOption("nonbinary", profileDraft.gender, t("gender.nonbinary"))}
+                ${renderOption("unspecified", profileDraft.gender, t("gender.unspecified"))}
               </select>
             </div>
             <div class="field">
               <label for="heightCm">${t("profile.height")}</label>
-              <input id="heightCm" name="heightCm" inputmode="decimal" value="${escapeAttr(state.profile.heightCm)}" />
+              <input id="heightCm" name="heightCm" inputmode="decimal" value="${escapeAttr(profileDraft.heightCm)}" />
             </div>
             <div class="field">
               <label for="age">${t("profile.age")}</label>
-              <input id="age" name="age" inputmode="numeric" value="${escapeAttr(state.profile.age)}" />
+              <input id="age" name="age" inputmode="numeric" value="${escapeAttr(profileDraft.age)}" />
             </div>
           </div>
         </section>
@@ -25210,13 +25270,13 @@ function render() {
           </div>
           ${goalProgress ? `
           <div class="goal-detail" style="margin-top:12px;">
-            <div class="progress-bar-track" role="progressbar" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar-track" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
               <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
               ${goalMilestones ? goalMilestones.filter((m) => m.pct < 100).map((m) => `<div class="goal-milestone-marker${m.reached ? " reached" : ""}" style="left:${m.pct}%" title="${t("goal.milestone").replace("{pct}", m.pct)}"></div>`).join("") : ""}
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
             ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${goalPrediction.achieved ? t("goal.predictionAchieved") : goalPrediction.insufficient ? t("goal.predictionInsufficient") : goalPrediction.noTrend ? t("goal.predictionNoTrend") : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`}</div>` : ""}
           </div>
@@ -25271,6 +25331,7 @@ function render() {
             <div><h2>${t("reminder.title")}</h2></div>
           </div>
           <p class="helper">${t(isNativePlatform ? "reminder.ios" : "reminder.web")}</p>
+          ${isNativePlatform ? `<label class="replace-option"><input id="skipRecorded" type="checkbox" ${reminderDraft.skipRecorded ? "checked" : ""}>${lang("\u8A18\u9332\u6E08\u307F\u306E\u65E5\u306F\u901A\u77E5\u3057\u306A\u3044\uFF08\u8D77\u52D5\u304B\u308948\u65E5\u5206\u3092\u4E88\u7D04\uFF09", "Skip recorded days (48 days scheduled on launch)")}</label>` : ""}
           <div class="reminder-grid">
             <div class="field">
               <label for="reminderEnabled">${t("reminder.enable")}</label>
@@ -25296,6 +25357,7 @@ function render() {
             <label class="btn secondary" for="importInput">${t("import.button")}</label>
             <input id="importInput" type="file" accept=".json" class="hidden" />
             <button type="button" class="btn ghost" data-action="reset-data">${t("settings.reset")}</button>
+            <button type="button" class="btn ghost" data-action="reset-all">${lang("\u901A\u77E5\u30FB\u8A2D\u5B9A\u3092\u542B\u3081\u3066\u5168\u6D88\u53BB", "Erase all including reminders and settings")}</button>
           </div>
         </section>
       </div>
@@ -25379,6 +25441,17 @@ function render() {
     </div>
     ` : ""}
   `;
+    if (blocked || conflict) {
+      const notice = document.createElement("aside");
+      notice.className = "panel";
+      notice.setAttribute("role", "alert");
+      notice.innerHTML = `<p>${conflict ? lang("\u5225\u753B\u9762\u3067\u66F4\u65B0\u3055\u308C\u307E\u3057\u305F\u3002\u518D\u8AAD\u307F\u8FBC\u307F\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Changed elsewhere. Reload before saving.") : lang("\u7834\u640D\u30FB\u91CD\u8907\u304C " + blocked + " \u4EF6\u3042\u308A\u307E\u3059\u3002\u5143\u30C7\u30FC\u30BF\u3092\u4FDD\u8B77\u3059\u308B\u305F\u3081\u8AAD\u307F\u53D6\u308A\u5C02\u7528\u3067\u3059\u3002", "Invalid or duplicate entries: " + blocked + ". Read-only to preserve your data.")}</p>
+      <button class="btn secondary">${t("error.reload")}</button> <button class="btn secondary">${lang("\u5143\u30C7\u30FC\u30BF\u3092\u9000\u907F", "Export original data")}</button>`;
+      notice.firstElementChild.nextElementSibling.onclick = () => location.reload();
+      notice.lastElementChild.onclick = exportForRecovery;
+      if (!conflict) notice.lastElementChild.textContent = lang("\u5143\u30C7\u30FC\u30BF\u3092\u9000\u907F\u3057\u3066\u4FEE\u5FA9", "Export original and repair");
+      app.prepend(notice);
+    }
     bindEvents();
     drawChart(plotted);
     if (rainbowVisible) {
@@ -25483,7 +25556,7 @@ function renderCalendar() {
       const intensity = d.intensity !== null ? d.intensity : 0;
       bg = `background: color-mix(in srgb, var(--accent) ${Math.round(20 + intensity * 60)}%, transparent)`;
     }
-    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day}${t("calendar.dayUnit")} ${d.wt}kg${changeLabel}"` : ""}>
+    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day} ${d.wt}kg${changeLabel}"` : ""}>
       <span class="calendar-day">${d.day}</span>
       ${hasRecord ? `<span class="calendar-wt">${d.wt}</span>` : ""}
     </button>`;
@@ -25519,7 +25592,7 @@ function renderRecord(record, prevRecord, badge) {
       <div class="record-row">
         <div class="tag tag-${escapeAttr(record.source || "manual")}">${escapeAttr(t(`entry.source.${record.source || "manual"}`))}${badgeHtml}</div>
         <div>
-          <div class="record-weight">${formatWeight(record.wt)} ${diffHtml}</div>
+          <div class="record-weight">${Number.isInteger(record.wt * 10) ? formatWeight(record.wt) : record.wt + "kg"} ${diffHtml}</div>
           <div class="helper">${escapeAttr(record.dt)} (${t("day." + (/* @__PURE__ */ new Date(record.dt + "T00:00:00")).getDay())})${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
         </div>
         <div class="helper">${t("bmi.title")}: ${bmiText}${record.bf ? ` / ${t("bodyFat.label")}: ${Number(record.bf).toFixed(1)}%` : ""}</div>
@@ -25539,7 +25612,7 @@ function renderSourceBreakdown() {
   const entries = Object.entries(breakdown).sort((a, b) => b[1] - a[1]);
   return `
     <div class="source-breakdown">
-      <div class="helper">${t("source.breakdown")}</div>
+      <div class="helper">${t("source.breakdown")} \xB7 ${lang("\u5168\u671F\u9593\u30FB\u5168\u8A18\u9332", "All dates and records")}</div>
       <div class="source-breakdown-row">
         ${entries.map(([src, count]) => {
     const icon = sourceIcons[src] || "\u{1F4CA}";
@@ -25561,13 +25634,13 @@ function renderWeekdayWeekend() {
         <div class="wdwe-col">
           <div class="wdwe-label">${t("wdwe.weekday")}</div>
           <div class="wdwe-value">${wdwe.weekdayAvg.toFixed(1)}kg</div>
-          <div class="hint-small">${wdwe.weekdayCount} ${t("chart.records")}</div>
+          <div class="hint-small">${recordCount(wdwe.weekdayCount)}</div>
         </div>
         <div class="wdwe-vs">vs</div>
         <div class="wdwe-col">
           <div class="wdwe-label">${t("wdwe.weekend")}</div>
           <div class="wdwe-value">${wdwe.weekendAvg.toFixed(1)}kg</div>
-          <div class="hint-small">${wdwe.weekendCount} ${t("chart.records")}</div>
+          <div class="hint-small">${recordCount(wdwe.weekendCount)}</div>
         </div>
         <div class="wdwe-col">
           <div class="wdwe-label">${t("wdwe.diff")}</div>
@@ -25628,7 +25701,7 @@ function renderBestPeriod() {
     if (!data || data.change >= 0) return "";
     return `
       <div class="best-period-row">
-        <div class="best-period-label">${t("bestPeriod." + key)}</div>
+        <div class="best-period-label">${t("bestPeriod." + key)} \xB7 n=${data.count}</div>
         <div class="best-period-change">${t("bestPeriod.change").replace("{change}", data.change.toFixed(1))}</div>
         <div class="hint-small">${t("bestPeriod.range").replace("{from}", data.from).replace("{to}", data.to)}</div>
         <div class="hint-small">${t("bestPeriod.weight").replace("{start}", data.startWeight.toFixed(1)).replace("{end}", data.endWeight.toFixed(1))}</div>
@@ -25787,6 +25860,7 @@ function renderMomentumScore() {
   `;
 }
 function renderNextMilestones() {
+  if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -26024,7 +26098,7 @@ function renderStability() {
         <div class="stability-details">
           <div class="stability-label ${level}">${t("stability." + level)}</div>
           <div class="helper">${t("stability.stddev")}: ${stability.stdDev.toFixed(2)}kg</div>
-          <div class="helper">${t("chart.avg")}: ${stability.avg.toFixed(1)}kg (${stability.count} ${t("chart.records")})</div>
+          <div class="helper">${t("chart.avg")}: ${stability.avg.toFixed(1)}kg (${recordCount(stability.count)})</div>
         </div>
       </div>
     </div>
@@ -26261,7 +26335,7 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
-  const icons = { losing_fast: "\u{1F525}", losing: "\u{1F4C9}", stable: "\u2696\uFE0F", gaining: "\u{1F4C8}", gaining_fast: "\u26A0\uFE0F", insufficient: "\u{1F4CA}" };
+  const icons = { losing_fast: "\u{1F4C9}", losing: "\u{1F4C9}", stable: "\u2696\uFE0F", gaining: "\u{1F4C8}", gaining_fast: "\u{1F4C8}", insufficient: "\u{1F4CA}" };
   const icon = icons[data.status] || "";
   const msg = t(`trs.${data.status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
@@ -26282,7 +26356,7 @@ function renderTrackingAnniversary() {
   const data = calcTrackingAnniversary(state.records);
   if (!data || !data.milestone) return "";
   const badge = t(`tka.m${data.milestone}`);
-  const nextText = data.nextMilestoneDays != null ? `${t("tka.next")} ${data.nextMilestoneDays}${t("tka.days")}` : "";
+  const nextText = data.nextMilestoneDays != null ? `${t("tka.next")} ${data.nextMilestoneDays}${lang("\u65E5", data.nextMilestoneDays === 1 ? " day" : " days")}` : "";
   return `
     <div class="tka-section">
       <div class="helper">${t("tka.title")}</div>
@@ -26344,7 +26418,7 @@ function renderDataCompleteness() {
   const color = data.grade === "A" ? "var(--accent)" : data.grade === "B" ? "var(--accent)" : data.grade === "C" ? "var(--warning, orange)" : "var(--danger, #ef4444)";
   return `
     <div class="dcp-section">
-      <div class="helper">${t("dcp.title")}</div>
+      <div class="helper">${t("dcp.title")} \xB7 ${lang("\u6700\u7D42\u8A18\u9332\u65E5\u307E\u3067", "Through")} ${state.records.at(-1).dt}</div>
       <div class="dcp-card">
         <div class="dcp-grade" style="color:${color}">${data.grade}</div>
         <div class="dcp-info">
@@ -26393,7 +26467,9 @@ function updateRecordList() {
     list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
     return;
   }
-  const displayed = showAllRecords || hasFilter ? reversed : reversed.slice(0, 5);
+  const size = showAllRecords || hasFilter ? 50 : 5;
+  pageIndex = Math.min(pageIndex, Math.floor((reversed.length - 1) / size));
+  const displayed = reversed.slice(pageIndex * size, (pageIndex + 1) * size);
   let minDt = null;
   let maxDt = null;
   if (state.records.length >= 3) {
@@ -26419,6 +26495,16 @@ function updateRecordList() {
     else if (record.dt === maxDt) badge = { type: "highest", icon: "\u{1F4CD}", label: t("records.highest") };
     return renderRecord(record, prevRecord, badge);
   }).join("");
+  if (size === 50 && reversed.length > size) {
+    const pages = Math.ceil(reversed.length / size);
+    list.insertAdjacentHTML("beforeend", `<div class="row"><button class="btn secondary" data-page="-1" ${pageIndex ? "" : "disabled"}>${lang("\u524D\u3078", "Previous")}</button>
+      <span>${pageIndex + 1} / ${pages}</span><button class="btn secondary" data-page="1" ${pageIndex + 1 < pages ? "" : "disabled"}>${lang("\u6B21\u3078", "Next")}</button></div>`);
+    list.querySelectorAll("[data-page]").forEach((button) => button.onclick = () => {
+      pageIndex += Number(button.dataset.page);
+      updateRecordList();
+      list.scrollIntoView({ block: "start" });
+    });
+  }
 }
 function renderPickerIntOptions(selected) {
   let html = "";
@@ -26435,13 +26521,17 @@ function renderPickerDecOptions(selected) {
   return html;
 }
 function bindEvents() {
+  app.querySelector("#skipRecorded")?.addEventListener("change", (e) => {
+    reminderDraft.skipRecorded = e.target.checked;
+  });
+  app.querySelector('[data-action="reset-all"]')?.addEventListener("click", () => resetData(true));
   app.querySelector(".calendar-grid")?.addEventListener("click", (event) => {
     const date = event.target.closest("[data-day]")?.dataset.day;
     if (!date || date > todayLocal()) return;
     if (state.records.some((r) => r.dt === date)) return editRecord(date);
     state.form.date = date;
     activeTab = "input";
-    activeEntryMode = "manual";
+    activeEntryMode = weightSource = "manual";
     render();
     window.scrollTo(0, 0);
   });
@@ -26457,7 +26547,20 @@ function bindEvents() {
       window.scrollTo(0, 0);
     });
   });
-  app.querySelectorAll("[data-mode]").forEach((button) => {
+  app.querySelectorAll("[data-mode]").forEach((button, index, buttons) => {
+    button.addEventListener("keydown", (event) => {
+      const keys2 = {
+        ArrowLeft: (index + buttons.length - 1) % buttons.length,
+        ArrowRight: (index + 1) % buttons.length,
+        Home: 0,
+        End: buttons.length - 1
+      };
+      if (!Object.hasOwn(keys2, event.key)) return;
+      event.preventDefault();
+      const next = buttons[keys2[event.key]];
+      next.click();
+      app.querySelector(`[data-mode="${next.dataset.mode}"]`)?.focus();
+    });
     button.addEventListener("click", () => {
       activeEntryMode = button.dataset.mode;
       render();
@@ -26468,13 +26571,15 @@ function bindEvents() {
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecordFromPicker);
   app.querySelector('[data-action="export-data"]')?.addEventListener("click", exportData);
   app.querySelector('[data-action="reset-data"]')?.addEventListener("click", resetData);
-  app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", pickNativePhoto);
+  app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Photos));
+  app.querySelector('[data-action="take-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Camera));
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
   app.querySelector("#importInput")?.addEventListener("change", (event) => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
   app.querySelector('[data-action="toggle-records"]')?.addEventListener("click", () => {
     showAllRecords = !showAllRecords;
+    pageIndex = 0;
     render();
   });
   app.querySelector('[data-action="toggle-monthly"]')?.addEventListener("click", () => {
@@ -26502,9 +26607,11 @@ function bindEvents() {
   });
   app.querySelector("#recordSearch")?.addEventListener("input", (e) => {
     recordSearchQuery = e.target.value;
+    pageIndex = 0;
     updateRecordList();
   });
   function applyRange(from, to) {
+    pageIndex = 0;
     recordDateFrom = from;
     recordDateTo = to;
     app.querySelector("#dateRangeFrom").value = from;
@@ -26581,8 +26688,8 @@ function bindEvents() {
   app.querySelectorAll("[data-pick-weight]").forEach((button) => {
     button.addEventListener("click", () => {
       const w = parseFloat(button.dataset.pickWeight);
-      state.form.pickerInt = Math.floor(w);
-      state.form.pickerDec = Math.round((w - Math.floor(w)) * 10);
+      weightSource = "photo";
+      Object.assign(state.form, pickerValue(w));
       render();
     });
   });
@@ -26622,14 +26729,22 @@ function bindEvents() {
   });
   app.querySelectorAll("[data-theme-pick]").forEach((button) => {
     button.addEventListener("click", () => {
-      state.settings.theme = button.dataset.themePick;
-      persist();
+      if (blocked || conflict) return setStatus(t("status.storageError"), "error");
+      const theme = button.dataset.themePick;
+      const settings = { ...JSON.parse(snapshot.get(STORAGE_KEYS.settings) || "{}"), theme };
+      if (!persist({ settings })) return setStatus(t("status.storageError"), "error");
+      state.settings.theme = theme;
       render();
     });
   });
   app.querySelectorAll("[data-note-tag]").forEach((button) => {
     button.addEventListener("click", () => {
-      state.form.note = toggleNoteTag(state.form.note, button.dataset.noteTag);
+      const next = toggleNoteTag(state.form.note, button.dataset.noteTag);
+      if (next === state.form.note.trim()) {
+        const left = 100 - state.form.note.length;
+        return setStatus(lang("\u30BF\u30B0\u304C\u5165\u308A\u307E\u305B\u3093\u3002\u6B8B\u308A" + left + "\u6587\u5B57\u3067\u3059\u3002", "Tag does not fit. Characters left: " + left), "error");
+      }
+      state.form.note = next;
       render();
     });
   });
@@ -26651,8 +26766,12 @@ function bindEvents() {
 function handleFieldInput(event) {
   const { name, value } = event.target;
   if (["name", "heightCm", "age", "gender"].includes(name)) {
-    state.profile = { ...state.profile, [name]: value };
+    profileDraft[name] = value;
     return;
+  }
+  if (name === "pickerInt" || name === "pickerDec") {
+    weightSource = "manual";
+    voiceTranscript = "";
   }
   if (name === "pickerInt") {
     state.form.pickerInt = parseInt(value, 10);
@@ -26710,20 +26829,21 @@ function handleFieldInput(event) {
   }
 }
 function saveProfile() {
-  const result = validateProfile(state.profile);
+  const result = validateProfile(profileDraft);
   if (!result.valid) {
     setStatus(t(result.error), "error");
     return;
   }
-  state.profile = {
+  const profile = {
     ...result.profile,
     heightCm: result.profile.heightCm ?? "",
     age: result.profile.age ?? ""
   };
-  if (!persist()) {
+  if (!persist({ profile }, ["profile"])) {
     setStatus(t("status.storageError"), "error");
     return;
   }
+  applyRestored(profile);
   setStatus(t("profile.saved"));
 }
 function saveSettings() {
@@ -26735,11 +26855,13 @@ function saveSettings() {
   setStatus(t("settings.saved"));
 }
 function checkRainbow(newWeight, previous) {
+  const goal = validateWeight(state.settings.goalWeight).weight;
+  if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
   const lastRecord = previous.at(-1);
-  if (lastRecord && newWeight < lastRecord.wt) {
+  if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
-    rainbowDetail = `-${diff.toFixed(1)}kg (${lastRecord.wt.toFixed(1)} \u2192 ${newWeight.toFixed(1)})`;
-    const milestone = detectMilestone(previous, newWeight, state.profile.heightCm);
+    rainbowDetail = `${diff < 0 ? "+" : "-"}${Math.abs(diff).toFixed(1)}kg (${lastRecord.wt.toFixed(1)} \u2192 ${newWeight.toFixed(1)})`;
+    const milestone = diff > 0 && detectMilestone(previous, newWeight, state.profile.heightCm);
     if (milestone) {
       if (milestone.type === "allTimeLow") {
         rainbowDetail += ` \u2B50 ${t("milestone.allTimeLow").replace("{diff}", milestone.diff.toFixed(1))}`;
@@ -26755,12 +26877,16 @@ function checkRainbow(newWeight, previous) {
 function saveRecordFromPicker() {
   const weight = state.form.pickerInt + state.form.pickerDec / 10;
   state.form.weight = weight.toFixed(1);
-  saveRecordWithWeight(weight, activeEntryMode);
+  saveRecordWithWeight(weight, weightSource);
 }
 function quickSaveRecord() {
   saveRecordWithWeight(quickWeight, "quick");
 }
 function saveRecordWithWeight(weight, source) {
+  if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
+    setStatus(lang("kg\u5358\u4F4D\u3067\u518D\u5165\u529B\u3059\u308B\u304B\u3001\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Retry in kilograms or switch to manual entry."), "error");
+    return;
+  }
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -26780,7 +26906,8 @@ function saveRecordWithWeight(weight, source) {
     ...profileResult.profile,
     heightCm: profileResult.profile.heightCm ?? "",
     age: profileResult.profile.age ?? ""
-  } : state.profile;
+  } : createDefaultProfile();
+  if (!state.records.length && weight === 65 && !window.confirm(lang("\u521D\u671F\u5024\u306E65.0kg\u3067\u8A18\u9332\u3057\u307E\u3059\u304B\uFF1F", "Save the default value of 65.0 kg?"))) return;
   const existing = state.records.find((r) => r.dt === state.form.date);
   if (existing && !window.confirm(t("entry.replace").replace("{date}", existing.dt).replace("{weight}", existing.wt.toFixed(1)))) return;
   const previous = state.records;
@@ -26798,13 +26925,12 @@ function saveRecordWithWeight(weight, source) {
   if (!existing && record.dt > (previous.at(-1)?.dt ?? "")) checkRainbow(weightResult.weight, previous);
   imagePreviewUrl = "";
   detectedWeights = [];
-  activeEntryMode = "manual";
+  activeEntryMode = weightSource = "manual";
+  voiceTranscript = "";
   state.form = {
     ...state.form,
-    weight: weightResult.weight.toFixed(1),
     date: todayLocal(),
-    pickerInt: Math.floor(weightResult.weight),
-    pickerDec: Math.round((weightResult.weight - Math.floor(weightResult.weight)) * 10),
+    ...pickerValue(weightResult.weight),
     imageName: "",
     bodyFat: "",
     note: ""
@@ -26831,13 +26957,14 @@ function showUndoSnackbar(message) {
 }
 function undoLastSave() {
   if (!lastUndoState) return;
-  const { records, profile, quickWeight: oldWeight } = lastUndoState;
-  if (!persist({ records, profile }, profile ? ["records", "profile"] : ["records"])) {
+  const { records, profile, settings, quickWeight: oldWeight } = lastUndoState;
+  if (!persist({ records, profile, settings }, ["records", ...profile ? ["profile"] : [], ...settings ? ["settings"] : []])) {
     setStatus(t("status.storageError"), "error");
     return;
   }
   state.records = records;
-  if (profile) state.profile = profile;
+  applyRestored(profile, settings);
+  refreshReminder();
   quickWeight = oldWeight;
   lastUndoState = null;
   clearTimeout(undoTimer);
@@ -26905,9 +27032,8 @@ async function handlePhotoSelection(event) {
   detectedWeights = candidates;
   const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt ?? null);
   if (picked) {
-    state.form.weight = picked.toFixed(1);
-    state.form.pickerInt = Math.floor(picked);
-    state.form.pickerDec = Math.round((picked - Math.floor(picked)) * 10);
+    weightSource = "photo";
+    Object.assign(state.form, pickerValue(picked));
   }
   if (candidates.length > 0) {
     setStatus(t("status.photoReady"));
@@ -26918,19 +27044,11 @@ async function handlePhotoSelection(event) {
   }
   render();
 }
-async function pickNativePhoto() {
+async function pickNativePhoto(source) {
   try {
-    const permissions = await Camera2.checkPermissions();
-    if (permissions.photos === "denied" || permissions.camera === "denied") {
-      const requested = await Camera2.requestPermissions({ permissions: ["photos", "camera"] });
-      if (requested.photos === "denied" || requested.camera === "denied") {
-        setStatus(t("status.permissionDenied"), "error");
-        return;
-      }
-    }
     const photo = await Camera2.getPhoto({
       resultType: CameraResultType.Uri,
-      source: CameraSource.Prompt,
+      source,
       quality: 92,
       correctOrientation: true,
       promptLabelHeader: t("entry.photo"),
@@ -26949,9 +27067,8 @@ async function pickNativePhoto() {
         detectedWeights = candidates;
         const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt ?? null);
         if (picked) {
-          state.form.weight = picked.toFixed(1);
-          state.form.pickerInt = Math.floor(picked);
-          state.form.pickerDec = Math.round((picked - Math.floor(picked)) * 10);
+          weightSource = "photo";
+          Object.assign(state.form, pickerValue(picked));
         }
       } catch {
         detectedWeights = [];
@@ -26982,6 +27099,7 @@ async function toggleVoiceInput() {
     return;
   }
   recognition = new BrowserSpeechRecognition();
+  recognition.processLocally = true;
   recognition.lang = state.settings.language === "ja" ? "ja-JP" : "en-US";
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
@@ -26994,9 +27112,8 @@ async function toggleVoiceInput() {
     voiceTranscript = Array.from(event.results).map((result) => result[0]?.transcript || "").join(" ");
     const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
     if (weight) {
-      state.form.weight = weight.toFixed(1);
-      state.form.pickerInt = Math.floor(weight);
-      state.form.pickerDec = Math.round((weight - Math.floor(weight)) * 10);
+      weightSource = "voice";
+      Object.assign(state.form, pickerValue(weight));
     }
     render();
   };
@@ -27008,19 +27125,23 @@ async function toggleVoiceInput() {
     voiceActive = false;
     render();
   };
-  recognition.start();
+  try {
+    recognition.start();
+  } catch {
+    setStatus(t("status.voiceError"), "error");
+  }
 }
 async function toggleNativeVoiceInput() {
   try {
-    const available = await NativeSpeechRecognition.available();
-    if (!available.available) {
-      setStatus(t("entry.voiceUnsupported"), "error");
-      return;
-    }
     if (voiceActive) {
       await NativeSpeechRecognition.stop();
       voiceActive = false;
       render();
+      return;
+    }
+    const available = await NativeSpeechRecognition.available({ language: state.settings.language === "ja" ? "ja-JP" : "en-US" });
+    if (!available.available) {
+      setStatus(t("entry.voiceUnsupported"), "error");
       return;
     }
     const permissions = await NativeSpeechRecognition.requestPermissions();
@@ -27031,12 +27152,12 @@ async function toggleNativeVoiceInput() {
     if (!nativeSpeechListenersReady) {
       await NativeSpeechRecognition.removeAllListeners();
       await NativeSpeechRecognition.addListener("partialResults", ({ matches }) => {
-        voiceTranscript = matches?.join(" ") || "";
-        const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
+        const choice = matches?.find((text) => parseVoiceWeight(text, state.records.at(-1)?.wt));
+        voiceTranscript = choice || matches?.[0] || "";
+        const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
         if (weight) {
-          state.form.weight = weight.toFixed(1);
-          state.form.pickerInt = Math.floor(weight);
-          state.form.pickerDec = Math.round((weight - Math.floor(weight)) * 10);
+          weightSource = "voice";
+          Object.assign(state.form, pickerValue(weight));
         }
         render();
       });
@@ -27165,27 +27286,42 @@ function editRecord(date) {
     showUndoSnackbar(t("records.updated"));
   });
 }
-function previewImport(rows, errors = [], profile) {
-  const plan = planImport(state.records, rows, todayLocal(), errors.length);
-  if (!plan.added && !plan.duplicates) return setStatus(t("import.empty"), "error");
+function previewImport(rows, errors = [], profile, settings) {
+  const validated = profile && typeof profile === "object" && !Array.isArray(profile) ? validateProfile(profile) : null;
+  const restored = validated?.valid ? { ...validated.profile, heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? "" } : null;
+  const plan = planImport(state.records, rows, todayLocal(), errors.length, restored?.heightCm || state.profile.heightCm);
+  const options = {};
+  if (settings && typeof settings === "object") {
+    if (settings.goalWeight === null || validateWeight(settings.goalWeight).valid) options.goalWeight = validateWeight(settings.goalWeight).weight ?? null;
+    if (THEME_LIST.some((item) => item.id === settings.theme)) options.theme = settings.theme;
+    if (["ja", "en"].includes(settings.language)) options.language = settings.language;
+    if (["compact", "detailed"].includes(settings.chartStyle)) options.chartStyle = settings.chartStyle;
+  }
+  const labels = { goalWeight: t("goal.title"), theme: t("settings.theme"), language: t("settings.language"), chartStyle: t("settings.chartStyle") };
+  const choice = (key, label) => `<label class="replace-option"><input type="checkbox" name="${key}">${escapeAttr(label)}</label>`;
+  const warning = errors.slice(0, 5).map((error) => error.split(' "')[0]).join(" \xB7 ");
+  if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length)
+    return setStatus(t("import.empty") + " " + warning, "error");
   const summary = t("import.preview").replace("{new}", plan.added).replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
   openSheet(t("import.button"), `
     <p>${summary}</p>
-    ${plan.skipped ? `<p class="helper">${t("import.skipped")}</p>` : ""}
-    ${plan.duplicates ? `<label class="replace-option"><input type="checkbox" name="replace">${t("import.replace")}</label>` : ""}
+    ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
+    ${plan.bmiWarnings.length ? `<p>${lang("BMI\u4E0D\u6574\u5408\u306E\u305F\u3081\u7A7A\u6B04\u306B\u3057\u307E\u3059", "Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0, 5).join(", ")}</p>` : ""}
+    ${plan.duplicates ? choice("replace", t("import.replace")) : ""}
+    ${restored ? choice("profile", lang("\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3092\u5FA9\u5143 ", "Restore profile ") + [restored.name, restored.heightCm && restored.heightCm + "cm", restored.age].filter(Boolean).join(" \xB7 ")) : ""}
+    ${Object.keys(options).map((key) => choice(key, labels[key] + " \u2192 " + (options[key] ?? "\u2014"))).join("")}
+    ${settings ? `<p class="helper">${lang("\u901A\u77E5\u8A2D\u5B9A\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002", "Notification settings stay unchanged.")}</p>` : ""}
   `, t("import.button"), (fields) => {
     const replace = fields.has("replace");
     const count = plan.added + (replace ? plan.duplicates : 0);
-    if (!count) return t("import.empty");
-    const validated = profile && !state.profile.name && !state.profile.heightCm && !state.profile.age && state.profile.gender === "unspecified" ? validateProfile(profile) : null;
-    const restored = validated?.valid ? {
-      ...validated.profile,
-      heightCm: validated.profile.heightCm ?? "",
-      age: validated.profile.age ?? ""
-    } : null;
-    if (!commitRecords(plan.merge(replace), restored)) return t("status.storageError");
+    const selected = Object.entries(options).filter(([key]) => fields.has(key));
+    const next = selected.length ? { ...state.settings, ...Object.fromEntries(selected) } : null;
+    const chosen = fields.has("profile") ? restored : null;
+    if (!count && !chosen && !next) return t("import.empty");
+    if (!commitRecords(plan.merge(replace), chosen, next)) return t("status.storageError");
     recordDateFrom = recordDateTo = recordSearchQuery = "";
-    showUndoSnackbar(t("import.csv.success").replace("{count}", count));
+    pageIndex = 0;
+    showUndoSnackbar(count ? t("import.csv.success").replace("{count}", count) : t("settings.saved"));
   });
 }
 async function readImport(event, csv) {
@@ -27195,8 +27331,9 @@ async function readImport(event, csv) {
   try {
     const text = await file.text();
     const data = csv ? parseCSVImport(text) : JSON.parse(text);
+    if (!csv && data?.profile && data.records === void 0) data.records = [];
     if (!Array.isArray(data?.records)) return setStatus(t("import.invalid"), "error");
-    previewImport(data.records, csv ? data.errors : [], csv ? void 0 : data.profile);
+    previewImport(data.records, csv ? data.errors : [], csv ? void 0 : data.profile, csv ? void 0 : data.settings);
   } catch {
     setStatus(t("import.invalid"), "error");
   }
@@ -27324,10 +27461,26 @@ async function exportData() {
     if (error.name !== "AbortError") setStatus(t("export.error"), "error");
   }
 }
-function resetData() {
+async function resetData(all = false) {
   const msg = state.records.length ? `${t("confirm.reset")}
 
-(${state.records.length} ${t("chart.records")})` : t("confirm.reset");
+(${recordCount(state.records.length)})` : t("confirm.reset");
+  if (all === true) {
+    if (!window.confirm(lang("\u8A18\u9332\u3001\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3001\u76EE\u6A19\u3001\u901A\u77E5\u3001\u8A2D\u5B9A\u3092\u3059\u3079\u3066\u6D88\u53BB\u3057\u307E\u3059\u3002\u5143\u306B\u623B\u305B\u307E\u305B\u3093\u3002", "Erase all records, profile, goals, reminders and settings? This cannot be undone."))) return;
+    if (blocked || conflict || savingReminder) return setStatus(t("status.storageError"), "error");
+    try {
+      if (isNativePlatform) await queueReminder(false);
+      if (!persist({ records: [], profile: createDefaultProfile(), settings: createDefaultSettings() }, ["records", "profile", "settings"])) {
+        if (isNativePlatform && state.settings.reminderEnabled) await queueReminder(true, state.settings.reminderTime, state.settings.skipRecorded, true);
+        return setStatus(t("status.storageError"), "error");
+      }
+      localStorage.removeItem(STORAGE_KEYS.firstLaunchDone);
+      location.reload();
+    } catch {
+      setStatus(t("reminder.failed"), "error");
+    }
+    return;
+  }
   if (!window.confirm(msg)) return;
   if (!persist({ records: [], profile: createDefaultProfile() }, ["records", "profile"])) {
     setStatus(t("status.storageError"), "error");
@@ -27350,11 +27503,13 @@ function resetData() {
     bodyFat: "",
     note: ""
   };
+  profileDraft = { ...state.profile };
+  refreshReminder();
   quickWeight = 65;
   voiceTranscript = "";
   detectedWeights = [];
   imagePreviewUrl = "";
-  activeEntryMode = "manual";
+  activeEntryMode = weightSource = "manual";
   showAllRecords = false;
   showMonthlyStats = false;
   showAdvancedAnalytics = false;
@@ -27388,12 +27543,15 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     return;
   }
   const weights = chartRecords.map((record) => record.wt);
+  const trendForecast = calcTrendForecast(chartRecords);
+  const forecastWidth = trendForecast?.forecast.length > 1 ? (width - 80) * 0.24 : 0;
+  if (forecastWidth) weights.push(...trendForecast.forecast.map((p) => p.weight));
   const min = Math.min(...weights) - 1;
   const max = Math.max(...weights) + 1;
   const range = max - min || 2;
   const padX = 40;
   const padY = 28;
-  const toX = (index) => padX + index / Math.max(chartRecords.length - 1, 1) * (width - padX * 2);
+  const toX = (index) => padX + index / Math.max(chartRecords.length - 1, 1) * (width - padX * 2 - forecastWidth);
   const toY = (weight) => height - padY - (weight - min) / range * (height - padY * 2);
   const gradient = context.createLinearGradient(0, 0, width, height);
   gradient.addColorStop(0, cs.getPropertyValue("--accent").trim() || "#ff5f6d");
@@ -27522,7 +27680,6 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.fillText(`${t("goal.title")} ${goalWeight.toFixed(1)}`, padX + 4, goalY - 6);
     context.restore();
   }
-  const trendForecast = calcTrendForecast(chartRecords);
   if (trendForecast && trendForecast.forecast.length >= 2) {
     context.save();
     context.setLineDash([3, 5]);
@@ -27665,25 +27822,40 @@ function saveGoal() {
   goalDraft = goalWeight ?? "";
   setStatus(t("goal.saved"));
 }
+function queueReminder(enabled, time, skipRecorded, background = false) {
+  const run = () => configureReminder(LocalNotifications, enabled, time, t("app.title"), t("reminder.body"), {
+    skipRecorded,
+    background,
+    recorded: state.records.some((r) => r.dt === todayLocal())
+  });
+  reminderQueue = reminderQueue.then(run, run);
+  return reminderQueue;
+}
+function refreshReminder() {
+  if (!blocked && !conflict && !savingReminder && isNativePlatform && state.settings.reminderEnabled && state.settings.skipRecorded)
+    queueReminder(true, state.settings.reminderTime, true, true).catch(() => setStatus(t("reminder.failed"), "error"));
+}
 async function saveReminder() {
   if (savingReminder) return;
+  if (reminderDraft.reminderEnabled && !reminderDraft.reminderTime)
+    return setStatus(lang("\u901A\u77E5\u6642\u523B\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Choose a reminder time."), "error");
   savingReminder = true;
   const button = app.querySelector('[data-action="save-reminder"]');
   if (button) button.disabled = true;
   const enabled = reminderDraft.reminderEnabled;
   const time = reminderDraft.reminderTime || "21:00";
-  const apply = (on, at) => configureReminder(LocalNotifications, on, at, t("app.title"), t("reminder.body"));
+  const skipRecorded = Boolean(reminderDraft.skipRecorded);
   try {
     if (isNativePlatform) {
-      await apply(enabled, time);
+      await queueReminder(enabled, time, skipRecorded);
     } else if (enabled) {
       if (!("Notification" in window)) throw new Error("unsupported");
       const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
       if (permission !== "granted") throw new Error("denied");
     }
-    const settings = { ...state.settings, reminderEnabled: enabled, reminderTime: time };
+    const settings = { ...state.settings, reminderEnabled: enabled, reminderTime: time, skipRecorded };
     if (!persist({ settings }, ["settings"])) {
-      if (isNativePlatform) await apply(state.settings.reminderEnabled, state.settings.reminderTime);
+      if (isNativePlatform) await queueReminder(state.settings.reminderEnabled, state.settings.reminderTime, state.settings.skipRecorded);
       setStatus(t("status.storageError"), "error");
       return;
     }
@@ -27700,7 +27872,7 @@ async function saveReminder() {
   }
 }
 function initReminder() {
-  if (isNativePlatform) return;
+  if (isNativePlatform) return refreshReminder();
   if (reminderTimer) {
     clearInterval(reminderTimer);
     reminderTimer = null;

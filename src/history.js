@@ -1,4 +1,4 @@
-import { filterRecordsByDateRange, recentRange, validateWeight, validateBodyFat, isValidISODate } from "./logic.js";
+import { calculateBMI, filterRecordsByDateRange, recentRange, validateWeight, validateBodyFat, isValidISODate } from "./logic.js";
 
 export function chartWindow(records, period, today) {
   if (period === "all") return records;
@@ -7,22 +7,27 @@ export function chartWindow(records, period, today) {
 }
 
 // The last valid row wins within one file. Replacing local records is opt-in.
-export function planImport(current, rows, today, parseErrors = 0) {
+export function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map(r => [r.dt, r]));
   const incoming = new Map();
+  const bmiWarnings = [];
   let skipped = parseErrors;
   for (const row of rows) {
     const fat = validateBodyFat(row?.bf);
     if (!row || typeof row.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ||
-        !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || !fat.valid ||
+        !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || (row.bf != null && !["string","number"].includes(typeof row.bf)) || !fat.valid ||
         (row.note != null && typeof row.note !== "string")) {
       skipped++;
       continue;
     }
     if (incoming.has(row.dt)) skipped++;
+    const expected = calculateBMI(row.wt, heightCm);
+    const bmi = validBMI(row.wt, row.bmi);
+    const mismatch = row.bmi != null && (!bmi || (expected && Math.abs(expected - bmi) > 0.11));
+    if (mismatch) bmiWarnings.push(row.dt);
     incoming.set(row.dt, {
       dt: row.dt, wt: row.wt, bf: fat.bodyFat,
-      bmi: Number.isFinite(row.bmi) && row.bmi > 0 ? row.bmi : null,
+      bmi: mismatch ? null : bmi,
       note: (row.note || "").slice(0, 100),
       source: ["manual", "voice", "quick", "photo"].includes(row.source) ? row.source : "import",
       imageName: typeof row.imageName === "string" ? row.imageName.slice(0, 255) : "",
@@ -32,6 +37,7 @@ export function planImport(current, rows, today, parseErrors = 0) {
   }
   const duplicates = [...incoming.keys()].filter(date => local.has(date)).length;
   return {
+    bmiWarnings,
     added: incoming.size - duplicates, duplicates, skipped,
     merge(replace) {
       const result = new Map(local);
@@ -62,4 +68,32 @@ export function storeChanges(storage, changes) {
     }
     return false;
   }
+}
+
+function validBMI(weight, bmi) {
+  return Number.isFinite(bmi) && bmi >= calculateBMI(weight, 250) && bmi <= calculateBMI(weight, 80)
+    ? bmi : null;
+}
+
+// Keep the original storage untouched until ambiguous rows can be reviewed.
+export function inspectHistory(rows) {
+  const records = [], seen = new Set();
+  let invalid = 0, duplicates = 0;
+  for (const row of rows) {
+    if (typeof row?.dt !== "string" || !isValidISODate(row.dt) || !Number.isFinite(row.wt)
+        || !validateWeight(row.wt).valid || !validateBodyFat(row.bf).valid
+        || (row.note != null && typeof row.note !== "string")) {
+      invalid++;
+      continue;
+    }
+    if (seen.has(row.dt)) duplicates++;
+    seen.add(row.dt);
+    const clean = {...row};
+    if (row.bmi != null) clean.bmi = validBMI(row.wt, row.bmi);
+    if (row.bf != null) clean.bf = validateBodyFat(row.bf).bodyFat;
+    if (row.source != null && typeof row.source !== "string") clean.source = "import";
+    records.push(clean);
+  }
+  records.sort((a,b) => a.dt.localeCompare(b.dt));
+  return { records, invalid, duplicates };
 }

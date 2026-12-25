@@ -1,6 +1,6 @@
 import { configureReminder } from "./reminder.js";
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { chartWindow, planImport, storeChanges } from "./history.js";
+import { inspectHistory, chartWindow, planImport, storeChanges } from "./history.js";
 import { Capacitor } from "@capacitor/core";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
@@ -9,7 +9,6 @@ import {
   buildRecord,
   calcStats,
   calcDailyDiff,
-  calcWeightComparison,
   calcGoalProgress,
   calcGoalPrediction,
   calcPeriodSummary,
@@ -28,7 +27,7 @@ import {
   validateBodyFat,
   validateWeight,
   normalizeNumericInput,
-  THEME_LIST,
+  THEME_LIST, pickerValue,
   buildCalendarMonth,
   calcWeeklyRate,
   calcMonthlyStats,
@@ -96,7 +95,7 @@ import { NativeSpeechRecognition } from "./native-speech.js";
 import * as XLSX from "xlsx";
 
 const app = document.getElementById("app");
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.1.0";
 
 // Inline HTML escape for error handlers (escapeAttr may not be available yet)
 function escHtml(s) { return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
@@ -118,15 +117,21 @@ window.addEventListener("unhandledrejection", function(e) {
 });
 const isNativePlatform = Capacitor.isNativePlatform();
 const BrowserSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const supportsSpeech = isNativePlatform || Boolean(BrowserSpeechRecognition);
+const supportsSpeech = isNativePlatform || Boolean(BrowserSpeechRecognition && "processLocally" in BrowserSpeechRecognition.prototype);
 const supportsTextDetection = "TextDetector" in window;
 // supportsTextDetection controls OCR availability
 
+const snapshot = new Map();
+let blocked = 0, conflict = false;
+let pageIndex = 0;
 let state = loadState();
+let profileDraft = {...state.profile};
+function lang(ja, en) { return state.settings.language === "ja" ? ja : en; }
 let t = createTranslator(state.settings.language);
 let recognition = null;
 let nativeSpeechListenersReady = false;
 let voiceActive = false;
+let weightSource = "manual";
 let voiceTranscript = "";
 let imagePreviewUrl = "";
 let detectedWeights = [];
@@ -146,6 +151,7 @@ let reminderTimer = null;
 let goalDraft = state.settings.goalWeight ?? "";
 let reminderDraft = { ...state.settings };
 let savingReminder = false;
+let reminderQueue = Promise.resolve();
 let calendarYear = new Date().getFullYear();
 let calendarMonth = new Date().getMonth();
 let showMonthlyStats = false;
@@ -180,12 +186,14 @@ try {
     <h2 style="color:#dc2626;">${t("error.init")}</h2>
     <p style="color:#666;margin:12px 0;">${escHtml(e.message)}</p>
     <button onclick="location.reload()" style="margin-top:16px;padding:8px 24px;border-radius:8px;border:none;background:#ff5f6d;color:#fff;font-size:1rem;">${t("error.reload")}</button>
-    <button onclick="localStorage.clear();location.reload()" style="margin-top:8px;padding:8px 24px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#333;font-size:1rem;">${t("error.resetData")}</button>
   </div>`;
 }
 
 // Initialize reminder system
 initReminder();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshReminder();
+});
 
 // Auto dark mode: listen for system theme changes
 function applySystemTheme() {
@@ -212,13 +220,13 @@ if (window.matchMedia) {
 }
 
 function loadState() {
-  const rawRecords = safeParse(STORAGE_KEYS.records, []);
-  const records = Array.isArray(rawRecords)
-    ? rawRecords.filter((r) => r && r.dt && Number.isFinite(r.wt))
-    : [];
+  const history = inspectHistory(safeParse(STORAGE_KEYS.records, []));
+  blocked += history.invalid + history.duplicates;
+  const profile = safeParse(STORAGE_KEYS.profile, {});
+  if (!validateProfile(profile).valid) profile.heightCm = profile.age = "";
   return {
-    records,
-    profile: { ...createDefaultProfile(), ...safeParse(STORAGE_KEYS.profile, {}) },
+    records: history.records,
+    profile: { ...createDefaultProfile(), ...profile },
     settings: { ...createDefaultSettings(), ...safeParse(STORAGE_KEYS.settings, {}) },
     form: {
       weight: "",
@@ -234,30 +242,108 @@ function loadState() {
 
 function safeParse(key, fallback) {
   try {
-    return JSON.parse(window.localStorage.getItem(key) || JSON.stringify(fallback));
-  } catch {
-    return fallback;
-  }
+    const raw = window.localStorage.getItem(key);
+    snapshot.set(key, raw);
+    if (raw === null) return fallback;
+    const value = JSON.parse(raw);
+    if (value && typeof value === "object" && Array.isArray(value) === Array.isArray(fallback)) return value;
+  } catch { /* Preserve malformed data for recovery. */ }
+  blocked++;
+  return fallback;
 }
 
-function persist(next = state, keys = ["records", "profile", "settings"]) {
+function persist(next = state, keys = ["settings"], recovery = false) {
+  if ((blocked && !recovery) || conflict) return false;
   try {
+    for (const [key, raw] of snapshot) {
+      if (window.localStorage.getItem(key) !== raw) {
+        conflict = true;
+        return false;
+      }
+    }
     const changes = Object.fromEntries(keys.map(key => [STORAGE_KEYS[key], next[key]]));
-    return storeChanges(window.localStorage, changes);
+    if (!storeChanges(window.localStorage, changes)) return false;
+    for (const [key, value] of Object.entries(changes)) snapshot.set(key, JSON.stringify(value));
+    return true;
   } catch {
     return false;
   }
 }
 
-function commitRecords(records, profile) {
-  const keys = profile ? ["records", "profile"] : ["records"];
-  if (!persist({ records, profile }, keys)) {
+async function exportForRecovery() {
+  try {
+    await downloadFile(JSON.stringify(Object.fromEntries(snapshot)), "rainbow-original.json", "application/json");
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(t("export.error"), "error");
+    return;
+  }
+  if (conflict || snapshot.size !== 3) return;
+  const repairs = {};
+  const choices = [];
+  for (const key of ["profile", "settings", "records"]) {
+    const raw = snapshot.get(STORAGE_KEYS[key]);
+    if (raw === null) continue;
+    let value;
+    try { value = JSON.parse(raw); } catch { value = null; }
+    if (!value || typeof value !== "object" || Array.isArray(value) !== (key === "records")) {
+      repairs[key] = key === "records" ? [] : key === "profile" ? createDefaultProfile() : createDefaultSettings();
+      continue;
+    }
+    if (key !== "records") continue;
+    const {records, invalid, duplicates} = inspectHistory(value);
+    if (!invalid && !duplicates) continue;
+    repairs.records = records;
+    const groups = new Map();
+    for (const [index, row] of records.entries()) {
+      if (!groups.has(row.dt)) groups.set(row.dt, []);
+      groups.get(row.dt).push(index);
+    }
+    for (const [date, indices] of groups) {
+      if (indices.length < 2) continue;
+      choices.push(`<fieldset><legend>${date} · ${lang("残す記録を選択","Choose entry to keep")}</legend>
+        ${indices.map(i => `<label class="replace-option"><input required type="radio" name="${date}" value="${i}">${records[i].wt}kg · ${records[i].bf ?? "—"}% · ${escapeAttr(records[i].note || "")}</label>`).join("")}</fieldset>`);
+    }
+  }
+  const keys = Object.keys(repairs);
+  if (!keys.length) return;
+  openSheet(lang("データの修復","Data recovery"), `
+    <p>${lang("修復対象","Affected")} · ${keys.join(", ")}</p>
+    <p>${lang("読み込めない項目は初期化します。無効な行と選ばなかった重複行は削除されます。元データの保存を確認してから進んでください。","Unreadable sections will reset. Invalid rows and unselected duplicates will be removed. Verify the original file was saved first.")}</p>
+    ${choices.join("")}
+    <label class="replace-option"><input required type="checkbox">${lang("元データを保存しました","I saved the original data")}</label>
+  `, lang("修復して再読み込み","Repair and reload"), fields => {
+    const next = {...repairs};
+    if (next.records) next.records = next.records.filter((row,i) => !fields.has(row.dt) || fields.get(row.dt) === String(i));
+    if (!persist(next, keys, true)) return t("status.storageError");
+    location.reload();
+  });
+}
+
+function applyRestored(profile, settings) {
+  if (profile) {
+    state.profile = profile;
+    profileDraft = {...profile};
+  }
+  if (settings) {
+    state.settings = settings;
+    goalDraft = settings.goalWeight ?? "";
+    reminderDraft = {...settings};
+    t = createTranslator(settings.language);
+  }
+}
+
+function commitRecords(records, profile, settings) {
+  const keys = ["records"];
+  if (profile) keys.push("profile");
+  if (settings) keys.push("settings");
+  if (!persist({ records, profile, settings }, keys)) {
     setStatus(t("status.storageError"), "error");
     return false;
   }
-  lastUndoState = { records: state.records, quickWeight, profile: profile ? state.profile : null };
+  lastUndoState = { records: state.records, quickWeight, settings: settings ? state.settings : null, profile: profile ? state.profile : null };
   state.records = records;
-  if (profile) state.profile = profile;
+  applyRestored(profile, settings);
+  refreshReminder();
   quickWeight = records.at(-1)?.wt ?? 65;
   return true;
 }
@@ -318,6 +404,10 @@ function todayLocal() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function recordCount(n) {
+  return lang(n + "件", n + (n === 1 ? " record" : " records"));
+}
+
 function formatWeight(weight) {
   return `${Number(weight).toFixed(1)}kg`;
 }
@@ -365,7 +455,6 @@ function render() {
   const chartStats = calcStats(plotted, state.profile);
   const stats = calcStats(state.records, state.profile);
   const dailyDiff = calcDailyDiff(state.records);
-  const weightComp = calcWeightComparison(state.records);
   const goalWeight = validateWeight(state.settings.goalWeight).weight;
   const goalProgress = calcGoalProgress(state.records, goalWeight);
   const goalPrediction = calcGoalPrediction(state.records, goalWeight);
@@ -375,13 +464,8 @@ function render() {
   const streak = calcStreak(state.records);
   const trend = calcWeightTrend(state.records);
   const weeklyRate = calcWeeklyRate(state.records);
-  const bmiStatus = stats?.latestBMI ? t(getBMIStatus(stats.latestBMI)) : t("bmi.unknown");
   const motivation = getMotivationalMessage(streak, trend, state.records, goalProgress);
-  const achievements = calcAchievements(state.records, streak, goalWeight);
-  const insight = calcInsight(state.records);
   const daysSinceLast = calcDaysSinceLastRecord(state.records);
-  const longestStreak = calcLongestStreak(state.records);
-  const smoothedWeight = calcSmoothedWeight(state.records);
   const previewWeightResult = validateWeight(state.form.weight);
   const currentBMI = previewWeightResult.valid && state.profile.heightCm
     ? buildRecord({
@@ -406,6 +490,7 @@ function render() {
 
   app.innerHTML = `
     <main class="app-shell tab-layout">
+      ${activeTab === "input" ? "" : `<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">${t("tab." + activeTab)}</h1>`}
       <!-- Tab Content -->
       ${activeTab === "input" ? `
       <div class="tab-page tab-input">
@@ -463,14 +548,14 @@ function render() {
               <input id="entryNote" name="note" type="text" maxlength="100" placeholder="${escapeAttr(t("entry.noteHint"))}" value="${escapeAttr(state.form.note)}" />
               <div class="note-tags-row" role="group" aria-label="${t("note.tags")}">
                 ${NOTE_TAGS.map((tag) => {
-                  const active = (state.form.note || "").includes(`#${tag}`);
+                  const active = (state.form.note || "").split(/\s+/).includes(`#${tag}`);
                   return `<button type="button" class="note-tag${active ? " active" : ""}" data-note-tag="${tag}">${t("note.tag." + tag)}</button>`;
                 }).join("")}
               </div>
             </div>
 
             <div class="voice-box ${activeEntryMode === "voice" ? "" : "hidden"}">
-              <h3>${t("entry.voice")}</h3>
+              <h2>${t("entry.voice")}</h2>
               <p>${supportsSpeech ? t("entry.voiceHint") : t("entry.voiceUnsupported")}</p>
               <div class="row" style="margin-top: 12px;">
                 <button type="button" class="btn secondary" data-action="toggle-voice" ${supportsSpeech ? "" : "disabled"}>
@@ -478,15 +563,16 @@ function render() {
                 </button>
                 ${voiceActive ? `<span class="voice-active-indicator">${t("status.listening")}</span>` : ""}
               </div>
-              <div class="voice-transcript">${voiceTranscript || t("entry.lastVoice")}</div>
+              <div class="voice-transcript">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
             </div>
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
-              <h3>${t("entry.photo")}</h3>
+              <h2>${t("entry.photo")}</h2>
               <p>${t("entry.photoHint")}</p>
               <div class="row" style="margin-top: 12px;">
                 ${isNativePlatform
-                  ? `<button type="button" class="btn secondary" data-action="pick-native-photo">${t("entry.photoSelect")}</button>`
+                  ? `<button type="button" class="btn secondary" data-action="pick-native-photo">${t("camera.photo")}</button>
+                    <button type="button" class="btn secondary" data-action="take-photo">${t("camera.picture")}</button>`
                   : `<label class="btn secondary" for="photoInput">${t("entry.photoSelect")}</label>
                 <input id="photoInput" type="file" accept="image/*" capture="environment" class="hidden" />`}
               </div>
@@ -514,7 +600,7 @@ function render() {
 
             <!-- Quick Record Section -->
             <div class="quick-section">
-              <h3>${t("quick.title")}</h3>
+              <h2>${t("quick.title")}</h2>
               <p class="helper">${t("quick.hint")}</p>
               <div class="quick-display" id="quickDisplay">${quickWeight.toFixed(1)} kg</div>
               <div class="quick-buttons" role="group" aria-label="${t("quick.title")}">
@@ -537,10 +623,10 @@ function render() {
         ${goalProgress ? `
         <div class="goal-mini">
           <div class="goal-mini-label">${t("goal.title")}: ${Number.isFinite(goalWeight) ? formatWeight(goalWeight) : ""}</div>
-          <div class="progress-bar-track" role="progressbar" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-bar-track" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -562,7 +648,7 @@ function render() {
             <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
             <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
           </div>
-          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` — ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${plotted.length} ${t("chart.records")}` : ""}"></canvas>
+          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` — ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${recordCount(plotted.length)}` : ""}"></canvas>
           <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
           ${plotted.length >= 3 ? `<div class="chart-legend">
             <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
@@ -680,24 +766,24 @@ function render() {
           <div class="input-grid">
             <div class="field">
               <label for="name">${t("profile.name")}</label>
-              <input id="name" name="name" maxlength="40" value="${escapeAttr(state.profile.name)}" />
+              <input id="name" name="name" maxlength="40" value="${escapeAttr(profileDraft.name)}" />
             </div>
             <div class="field">
               <label for="gender">${t("profile.gender")}</label>
               <select id="gender" name="gender">
-                ${renderOption("female", state.profile.gender, t("gender.female"))}
-                ${renderOption("male", state.profile.gender, t("gender.male"))}
-                ${renderOption("nonbinary", state.profile.gender, t("gender.nonbinary"))}
-                ${renderOption("unspecified", state.profile.gender, t("gender.unspecified"))}
+                ${renderOption("female", profileDraft.gender, t("gender.female"))}
+                ${renderOption("male", profileDraft.gender, t("gender.male"))}
+                ${renderOption("nonbinary", profileDraft.gender, t("gender.nonbinary"))}
+                ${renderOption("unspecified", profileDraft.gender, t("gender.unspecified"))}
               </select>
             </div>
             <div class="field">
               <label for="heightCm">${t("profile.height")}</label>
-              <input id="heightCm" name="heightCm" inputmode="decimal" value="${escapeAttr(state.profile.heightCm)}" />
+              <input id="heightCm" name="heightCm" inputmode="decimal" value="${escapeAttr(profileDraft.heightCm)}" />
             </div>
             <div class="field">
               <label for="age">${t("profile.age")}</label>
-              <input id="age" name="age" inputmode="numeric" value="${escapeAttr(state.profile.age)}" />
+              <input id="age" name="age" inputmode="numeric" value="${escapeAttr(profileDraft.age)}" />
             </div>
           </div>
         </section>
@@ -714,13 +800,13 @@ function render() {
           </div>
           ${goalProgress ? `
           <div class="goal-detail" style="margin-top:12px;">
-            <div class="progress-bar-track" role="progressbar" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar-track" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
               <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
               ${goalMilestones ? goalMilestones.filter((m) => m.pct < 100).map((m) => `<div class="goal-milestone-marker${m.reached ? " reached" : ""}" style="left:${m.pct}%" title="${t("goal.milestone").replace("{pct}", m.pct)}"></div>`).join("") : ""}
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
             ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${
               goalPrediction.achieved ? t("goal.predictionAchieved")
@@ -780,6 +866,7 @@ function render() {
             <div><h2>${t("reminder.title")}</h2></div>
           </div>
           <p class="helper">${t(isNativePlatform ? "reminder.ios" : "reminder.web")}</p>
+          ${isNativePlatform ? `<label class="replace-option"><input id="skipRecorded" type="checkbox" ${reminderDraft.skipRecorded ? "checked" : ""}>${lang("記録済みの日は通知しない（起動から48日分を予約）","Skip recorded days (48 days scheduled on launch)")}</label>` : ""}
           <div class="reminder-grid">
             <div class="field">
               <label for="reminderEnabled">${t("reminder.enable")}</label>
@@ -805,6 +892,7 @@ function render() {
             <label class="btn secondary" for="importInput">${t("import.button")}</label>
             <input id="importInput" type="file" accept=".json" class="hidden" />
             <button type="button" class="btn ghost" data-action="reset-data">${t("settings.reset")}</button>
+            <button type="button" class="btn ghost" data-action="reset-all">${lang("通知・設定を含めて全消去","Erase all including reminders and settings")}</button>
           </div>
         </section>
       </div>
@@ -889,6 +977,18 @@ function render() {
     ` : ""}
   `;
 
+  if (blocked || conflict) {
+    const notice = document.createElement("aside");
+    notice.className = "panel";
+    notice.setAttribute("role", "alert");
+    notice.innerHTML = `<p>${conflict ? lang("別画面で更新されました。再読み込みしてください。","Changed elsewhere. Reload before saving.")
+      : lang("破損・重複が " + blocked + " 件あります。元データを保護するため読み取り専用です。","Invalid or duplicate entries: " + blocked + ". Read-only to preserve your data.")}</p>
+      <button class="btn secondary">${t("error.reload")}</button> <button class="btn secondary">${lang("元データを退避","Export original data")}</button>`;
+    notice.firstElementChild.nextElementSibling.onclick = () => location.reload();
+    notice.lastElementChild.onclick = exportForRecovery;
+    if (!conflict) notice.lastElementChild.textContent = lang("元データを退避して修復","Export original and repair");
+    app.prepend(notice);
+  }
   bindEvents();
   drawChart(plotted);
 
@@ -1001,7 +1101,7 @@ function renderCalendar() {
       const intensity = d.intensity !== null ? d.intensity : 0;
       bg = `background: color-mix(in srgb, var(--accent) ${Math.round(20 + intensity * 60)}%, transparent)`;
     }
-    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day}${t("calendar.dayUnit")} ${d.wt}kg${changeLabel}"` : ""}>
+    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day} ${d.wt}kg${changeLabel}"` : ""}>
       <span class="calendar-day">${d.day}</span>
       ${hasRecord ? `<span class="calendar-wt">${d.wt}</span>` : ""}
     </button>`;
@@ -1041,7 +1141,7 @@ function renderRecord(record, prevRecord, badge) {
       <div class="record-row">
         <div class="tag tag-${escapeAttr(record.source || "manual")}">${escapeAttr(t(`entry.source.${record.source || "manual"}`))}${badgeHtml}</div>
         <div>
-          <div class="record-weight">${formatWeight(record.wt)} ${diffHtml}</div>
+          <div class="record-weight">${Number.isInteger(record.wt * 10) ? formatWeight(record.wt) : record.wt + "kg"} ${diffHtml}</div>
           <div class="helper">${escapeAttr(record.dt)} (${t("day." + new Date(record.dt + "T00:00:00").getDay())})${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
         </div>
         <div class="helper">${t("bmi.title")}: ${bmiText}${record.bf ? ` / ${t("bodyFat.label")}: ${Number(record.bf).toFixed(1)}%` : ""}</div>
@@ -1062,7 +1162,7 @@ function renderSourceBreakdown() {
   const entries = Object.entries(breakdown).sort((a, b) => b[1] - a[1]);
   return `
     <div class="source-breakdown">
-      <div class="helper">${t("source.breakdown")}</div>
+      <div class="helper">${t("source.breakdown")} · ${lang("全期間・全記録","All dates and records")}</div>
       <div class="source-breakdown-row">
         ${entries.map(([src, count]) => {
           const icon = sourceIcons[src] || "📊";
@@ -1085,13 +1185,13 @@ function renderWeekdayWeekend() {
         <div class="wdwe-col">
           <div class="wdwe-label">${t("wdwe.weekday")}</div>
           <div class="wdwe-value">${wdwe.weekdayAvg.toFixed(1)}kg</div>
-          <div class="hint-small">${wdwe.weekdayCount} ${t("chart.records")}</div>
+          <div class="hint-small">${recordCount(wdwe.weekdayCount)}</div>
         </div>
         <div class="wdwe-vs">vs</div>
         <div class="wdwe-col">
           <div class="wdwe-label">${t("wdwe.weekend")}</div>
           <div class="wdwe-value">${wdwe.weekendAvg.toFixed(1)}kg</div>
-          <div class="hint-small">${wdwe.weekendCount} ${t("chart.records")}</div>
+          <div class="hint-small">${recordCount(wdwe.weekendCount)}</div>
         </div>
         <div class="wdwe-col">
           <div class="wdwe-label">${t("wdwe.diff")}</div>
@@ -1181,7 +1281,7 @@ function renderBestPeriod() {
     if (!data || data.change >= 0) return "";
     return `
       <div class="best-period-row">
-        <div class="best-period-label">${t("bestPeriod." + key)}</div>
+        <div class="best-period-label">${t("bestPeriod." + key)} · n=${data.count}</div>
         <div class="best-period-change">${t("bestPeriod.change").replace("{change}", data.change.toFixed(1))}</div>
         <div class="hint-small">${t("bestPeriod.range").replace("{from}", data.from).replace("{to}", data.to)}</div>
         <div class="hint-small">${t("bestPeriod.weight").replace("{start}", data.startWeight.toFixed(1)).replace("{end}", data.endWeight.toFixed(1))}</div>
@@ -1350,6 +1450,7 @@ function renderMomentumScore() {
 }
 
 function renderNextMilestones() {
+  if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -1620,7 +1721,7 @@ function renderStability() {
         <div class="stability-details">
           <div class="stability-label ${level}">${t("stability." + level)}</div>
           <div class="helper">${t("stability.stddev")}: ${stability.stdDev.toFixed(2)}kg</div>
-          <div class="helper">${t("chart.avg")}: ${stability.avg.toFixed(1)}kg (${stability.count} ${t("chart.records")})</div>
+          <div class="helper">${t("chart.avg")}: ${stability.avg.toFixed(1)}kg (${recordCount(stability.count)})</div>
         </div>
       </div>
     </div>
@@ -1881,7 +1982,7 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
-  const icons = { losing_fast: "🔥", losing: "📉", stable: "⚖️", gaining: "📈", gaining_fast: "⚠️", insufficient: "📊" };
+  const icons = { losing_fast: "📉", losing: "📉", stable: "⚖️", gaining: "📈", gaining_fast: "📈", insufficient: "📊" };
   const icon = icons[data.status] || "";
   const msg = t(`trs.${data.status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
@@ -1903,7 +2004,7 @@ function renderTrackingAnniversary() {
   const data = calcTrackingAnniversary(state.records);
   if (!data || !data.milestone) return "";
   const badge = t(`tka.m${data.milestone}`);
-  const nextText = data.nextMilestoneDays != null ? `${t("tka.next")} ${data.nextMilestoneDays}${t("tka.days")}` : "";
+  const nextText = data.nextMilestoneDays != null ? `${t("tka.next")} ${data.nextMilestoneDays}${lang("日", data.nextMilestoneDays === 1 ? " day" : " days")}` : "";
   return `
     <div class="tka-section">
       <div class="helper">${t("tka.title")}</div>
@@ -1969,7 +2070,7 @@ function renderDataCompleteness() {
   const color = data.grade === "A" ? "var(--accent)" : data.grade === "B" ? "var(--accent)" : data.grade === "C" ? "var(--warning, orange)" : "var(--danger, #ef4444)";
   return `
     <div class="dcp-section">
-      <div class="helper">${t("dcp.title")}</div>
+      <div class="helper">${t("dcp.title")} · ${lang("最終記録日まで","Through")} ${state.records.at(-1).dt}</div>
       <div class="dcp-card">
         <div class="dcp-grade" style="color:${color}">${data.grade}</div>
         <div class="dcp-info">
@@ -2021,7 +2122,9 @@ function updateRecordList() {
     list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
     return;
   }
-  const displayed = showAllRecords || hasFilter ? reversed : reversed.slice(0, 5);
+  const size = showAllRecords || hasFilter ? 50 : 5;
+  pageIndex = Math.min(pageIndex, Math.floor((reversed.length - 1) / size));
+  const displayed = reversed.slice(pageIndex * size, (pageIndex + 1) * size);
 
   // Find all-time min/max for badge display (only when 3+ records)
   let minDt = null;
@@ -2045,6 +2148,16 @@ function updateRecordList() {
     else if (record.dt === maxDt) badge = { type: "highest", icon: "📍", label: t("records.highest") };
     return renderRecord(record, prevRecord, badge);
   }).join("");
+  if (size === 50 && reversed.length > size) {
+    const pages = Math.ceil(reversed.length / size);
+    list.insertAdjacentHTML("beforeend", `<div class="row"><button class="btn secondary" data-page="-1" ${pageIndex ? "" : "disabled"}>${lang("前へ","Previous")}</button>
+      <span>${pageIndex + 1} / ${pages}</span><button class="btn secondary" data-page="1" ${pageIndex + 1 < pages ? "" : "disabled"}>${lang("次へ","Next")}</button></div>`);
+    list.querySelectorAll("[data-page]").forEach(button => button.onclick = () => {
+      pageIndex += Number(button.dataset.page);
+      updateRecordList();
+      list.scrollIntoView({block:"start"});
+    });
+  }
 }
 
 function renderPickerIntOptions(selected) {
@@ -2064,13 +2177,15 @@ function renderPickerDecOptions(selected) {
 }
 
 function bindEvents() {
+  app.querySelector("#skipRecorded")?.addEventListener("change", e => { reminderDraft.skipRecorded = e.target.checked; });
+  app.querySelector('[data-action="reset-all"]')?.addEventListener("click", () => resetData(true));
   app.querySelector(".calendar-grid")?.addEventListener("click", event => {
     const date = event.target.closest("[data-day]")?.dataset.day;
     if (!date || date > todayLocal()) return;
     if (state.records.some(r => r.dt === date)) return editRecord(date);
     state.form.date = date;
     activeTab = "input";
-    activeEntryMode = "manual";
+    activeEntryMode = weightSource = "manual";
     render();
     window.scrollTo(0, 0);
   });
@@ -2088,7 +2203,16 @@ function bindEvents() {
     });
   });
 
-  app.querySelectorAll("[data-mode]").forEach((button) => {
+  app.querySelectorAll("[data-mode]").forEach((button, index, buttons) => {
+    button.addEventListener("keydown", event => {
+      const keys = {ArrowLeft: (index + buttons.length - 1) % buttons.length,
+        ArrowRight: (index + 1) % buttons.length, Home: 0, End: buttons.length - 1};
+      if (!Object.hasOwn(keys, event.key)) return;
+      event.preventDefault();
+      const next = buttons[keys[event.key]];
+      next.click();
+      app.querySelector(`[data-mode="${next.dataset.mode}"]`)?.focus();
+    });
     button.addEventListener("click", () => {
       activeEntryMode = button.dataset.mode;
       render();
@@ -2100,13 +2224,15 @@ function bindEvents() {
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecordFromPicker);
   app.querySelector('[data-action="export-data"]')?.addEventListener("click", exportData);
   app.querySelector('[data-action="reset-data"]')?.addEventListener("click", resetData);
-  app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", pickNativePhoto);
+  app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Photos));
+  app.querySelector('[data-action="take-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Camera));
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
   app.querySelector("#importInput")?.addEventListener("change", event => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
   app.querySelector('[data-action="toggle-records"]')?.addEventListener("click", () => {
     showAllRecords = !showAllRecords;
+    pageIndex = 0;
     render();
   });
   app.querySelector('[data-action="toggle-monthly"]')?.addEventListener("click", () => {
@@ -2133,9 +2259,11 @@ function bindEvents() {
   });
   app.querySelector("#recordSearch")?.addEventListener("input", (e) => {
     recordSearchQuery = e.target.value;
+    pageIndex = 0;
     updateRecordList();
   });
   function applyRange(from, to) {
+    pageIndex = 0;
     recordDateFrom = from;
     recordDateTo = to;
     app.querySelector("#dateRangeFrom").value = from;
@@ -2209,8 +2337,8 @@ function bindEvents() {
   app.querySelectorAll("[data-pick-weight]").forEach((button) => {
     button.addEventListener("click", () => {
       const w = parseFloat(button.dataset.pickWeight);
-      state.form.pickerInt = Math.floor(w);
-      state.form.pickerDec = Math.round((w - Math.floor(w)) * 10);
+      weightSource = "photo";
+      Object.assign(state.form, pickerValue(w));
       render();
     });
   });
@@ -2257,15 +2385,23 @@ function bindEvents() {
 
   app.querySelectorAll("[data-theme-pick]").forEach((button) => {
     button.addEventListener("click", () => {
-      state.settings.theme = button.dataset.themePick;
-      persist();
+      if (blocked || conflict) return setStatus(t("status.storageError"), "error");
+      const theme = button.dataset.themePick;
+      const settings = {...JSON.parse(snapshot.get(STORAGE_KEYS.settings) || "{}"), theme};
+      if (!persist({settings})) return setStatus(t("status.storageError"), "error");
+      state.settings.theme = theme;
       render();
     });
   });
 
   app.querySelectorAll("[data-note-tag]").forEach((button) => {
     button.addEventListener("click", () => {
-      state.form.note = toggleNoteTag(state.form.note, button.dataset.noteTag);
+      const next = toggleNoteTag(state.form.note, button.dataset.noteTag);
+      if (next === state.form.note.trim()) {
+        const left = 100 - state.form.note.length;
+        return setStatus(lang("タグが入りません。残り" + left + "文字です。", "Tag does not fit. Characters left: " + left), "error");
+      }
+      state.form.note = next;
       render();
     });
   });
@@ -2287,10 +2423,14 @@ function handleFieldInput(event) {
   const { name, value } = event.target;
 
   if (["name", "heightCm", "age", "gender"].includes(name)) {
-    state.profile = { ...state.profile, [name]: value };
+    profileDraft[name] = value;
     return;
   }
 
+  if (name === "pickerInt" || name === "pickerDec") {
+    weightSource = "manual";
+    voiceTranscript = "";
+  }
   if (name === "pickerInt") {
     state.form.pickerInt = parseInt(value, 10);
     state.form.weight = `${state.form.pickerInt}.${state.form.pickerDec}`;
@@ -2357,21 +2497,22 @@ function handleFieldInput(event) {
 }
 
 function saveProfile() {
-  const result = validateProfile(state.profile);
+  const result = validateProfile(profileDraft);
   if (!result.valid) {
     setStatus(t(result.error), "error");
     return;
   }
 
-  state.profile = {
+  const profile = {
     ...result.profile,
     heightCm: result.profile.heightCm ?? "",
     age: result.profile.age ?? "",
   };
-  if (!persist()) {
+  if (!persist({profile}, ["profile"])) {
     setStatus(t("status.storageError"), "error");
     return;
   }
+  applyRestored(profile);
   setStatus(t("profile.saved"));
 }
 
@@ -2385,12 +2526,14 @@ function saveSettings() {
 }
 
 function checkRainbow(newWeight, previous) {
+  const goal = validateWeight(state.settings.goalWeight).weight;
+  if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
   const lastRecord = previous.at(-1);
-  if (lastRecord && newWeight < lastRecord.wt) {
+  if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
-    rainbowDetail = `-${diff.toFixed(1)}kg (${lastRecord.wt.toFixed(1)} → ${newWeight.toFixed(1)})`;
+    rainbowDetail = `${diff < 0 ? "+" : "-"}${Math.abs(diff).toFixed(1)}kg (${lastRecord.wt.toFixed(1)} → ${newWeight.toFixed(1)})`;
     // Check for special milestones
-    const milestone = detectMilestone(previous, newWeight, state.profile.heightCm);
+    const milestone = diff > 0 && detectMilestone(previous, newWeight, state.profile.heightCm);
     if (milestone) {
       if (milestone.type === "allTimeLow") {
         rainbowDetail += ` ⭐ ${t("milestone.allTimeLow").replace("{diff}", milestone.diff.toFixed(1))}`;
@@ -2407,7 +2550,7 @@ function checkRainbow(newWeight, previous) {
 function saveRecordFromPicker() {
   const weight = state.form.pickerInt + state.form.pickerDec / 10;
   state.form.weight = weight.toFixed(1);
-  saveRecordWithWeight(weight, activeEntryMode);
+  saveRecordWithWeight(weight, weightSource);
 }
 
 function quickSaveRecord() {
@@ -2417,6 +2560,10 @@ function quickSaveRecord() {
 
 
 function saveRecordWithWeight(weight, source) {
+  if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
+    setStatus(lang("kg単位で再入力するか、手入力に切り替えてください。","Retry in kilograms or switch to manual entry."), "error");
+    return;
+  }
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -2439,8 +2586,9 @@ function saveRecordWithWeight(weight, source) {
     ...profileResult.profile,
     heightCm: profileResult.profile.heightCm ?? "",
     age: profileResult.profile.age ?? "",
-  } : state.profile;
+  } : createDefaultProfile();
 
+  if (!state.records.length && weight === 65 && !window.confirm(lang("初期値の65.0kgで記録しますか？","Save the default value of 65.0 kg?"))) return;
   const existing = state.records.find(r => r.dt === state.form.date);
   if (existing && !window.confirm(t("entry.replace").replace("{date}", existing.dt)
       .replace("{weight}", existing.wt.toFixed(1)))) return;
@@ -2461,13 +2609,12 @@ function saveRecordWithWeight(weight, source) {
   if (!existing && record.dt > (previous.at(-1)?.dt ?? "")) checkRainbow(weightResult.weight, previous);
   imagePreviewUrl = "";
   detectedWeights = [];
-  activeEntryMode = "manual";
+  activeEntryMode = weightSource = "manual";
+  voiceTranscript = "";
   state.form = {
     ...state.form,
-    weight: weightResult.weight.toFixed(1),
     date: todayLocal(),
-    pickerInt: Math.floor(weightResult.weight),
-    pickerDec: Math.round((weightResult.weight - Math.floor(weightResult.weight)) * 10),
+    ...pickerValue(weightResult.weight),
     imageName: "",
     bodyFat: "",
     note: "",
@@ -2496,13 +2643,14 @@ function showUndoSnackbar(message) {
 
 function undoLastSave() {
   if (!lastUndoState) return;
-  const {records, profile, quickWeight: oldWeight} = lastUndoState;
-  if (!persist({records, profile}, profile ? ["records", "profile"] : ["records"])) {
+  const {records, profile, settings, quickWeight: oldWeight} = lastUndoState;
+  if (!persist({records, profile, settings}, ["records", ...(profile ? ["profile"] : []), ...(settings ? ["settings"] : [])])) {
     setStatus(t("status.storageError"), "error");
     return;
   }
   state.records = records;
-  if (profile) state.profile = profile;
+  applyRestored(profile, settings);
+  refreshReminder();
   quickWeight = oldWeight;
   lastUndoState = null;
   clearTimeout(undoTimer);
@@ -2585,9 +2733,8 @@ async function handlePhotoSelection(event) {
   detectedWeights = candidates;
   const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt ?? null);
   if (picked) {
-    state.form.weight = picked.toFixed(1);
-    state.form.pickerInt = Math.floor(picked);
-    state.form.pickerDec = Math.round((picked - Math.floor(picked)) * 10);
+    weightSource = "photo";
+    Object.assign(state.form, pickerValue(picked));
   }
 
   if (candidates.length > 0) {
@@ -2600,20 +2747,11 @@ async function handlePhotoSelection(event) {
   render();
 }
 
-async function pickNativePhoto() {
+async function pickNativePhoto(source) {
   try {
-    const permissions = await Camera.checkPermissions();
-    if (permissions.photos === "denied" || permissions.camera === "denied") {
-      const requested = await Camera.requestPermissions({ permissions: ["photos", "camera"] });
-      if (requested.photos === "denied" || requested.camera === "denied") {
-        setStatus(t("status.permissionDenied"), "error");
-        return;
-      }
-    }
-
     const photo = await Camera.getPhoto({
       resultType: CameraResultType.Uri,
-      source: CameraSource.Prompt,
+      source,
       quality: 92,
       correctOrientation: true,
       promptLabelHeader: t("entry.photo"),
@@ -2634,9 +2772,8 @@ async function pickNativePhoto() {
         detectedWeights = candidates;
         const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt ?? null);
         if (picked) {
-          state.form.weight = picked.toFixed(1);
-          state.form.pickerInt = Math.floor(picked);
-          state.form.pickerDec = Math.round((picked - Math.floor(picked)) * 10);
+          weightSource = "photo";
+          Object.assign(state.form, pickerValue(picked));
         }
       } catch {
         detectedWeights = [];
@@ -2673,6 +2810,7 @@ async function toggleVoiceInput() {
   }
 
   recognition = new BrowserSpeechRecognition();
+  recognition.processLocally = true;
   recognition.lang = state.settings.language === "ja" ? "ja-JP" : "en-US";
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
@@ -2690,9 +2828,8 @@ async function toggleVoiceInput() {
 
     const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
     if (weight) {
-      state.form.weight = weight.toFixed(1);
-      state.form.pickerInt = Math.floor(weight);
-      state.form.pickerDec = Math.round((weight - Math.floor(weight)) * 10);
+      weightSource = "voice";
+      Object.assign(state.form, pickerValue(weight));
     }
     render();
   };
@@ -2707,21 +2844,22 @@ async function toggleVoiceInput() {
     render();
   };
 
-  recognition.start();
+  try { recognition.start(); }
+  catch { setStatus(t("status.voiceError"), "error"); }
 }
 
 async function toggleNativeVoiceInput() {
   try {
-    const available = await NativeSpeechRecognition.available();
-    if (!available.available) {
-      setStatus(t("entry.voiceUnsupported"), "error");
-      return;
-    }
-
     if (voiceActive) {
       await NativeSpeechRecognition.stop();
       voiceActive = false;
       render();
+      return;
+    }
+
+    const available = await NativeSpeechRecognition.available({language: state.settings.language === "ja" ? "ja-JP" : "en-US"});
+    if (!available.available) {
+      setStatus(t("entry.voiceUnsupported"), "error");
       return;
     }
 
@@ -2737,12 +2875,12 @@ async function toggleNativeVoiceInput() {
     if (!nativeSpeechListenersReady) {
       await NativeSpeechRecognition.removeAllListeners();
       await NativeSpeechRecognition.addListener("partialResults", ({ matches }) => {
-        voiceTranscript = matches?.join(" ") || "";
-        const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
+        const choice = matches?.find(text => parseVoiceWeight(text, state.records.at(-1)?.wt));
+        voiceTranscript = choice || matches?.[0] || "";
+        const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
         if (weight) {
-          state.form.weight = weight.toFixed(1);
-          state.form.pickerInt = Math.floor(weight);
-          state.form.pickerDec = Math.round((weight - Math.floor(weight)) * 10);
+          weightSource = "voice";
+          Object.assign(state.form, pickerValue(weight));
         }
         render();
       });
@@ -2868,26 +3006,43 @@ function editRecord(date) {
   });
 }
 
-function previewImport(rows, errors = [], profile) {
-  const plan = planImport(state.records, rows, todayLocal(), errors.length);
-  if (!plan.added && !plan.duplicates) return setStatus(t("import.empty"), "error");
+function previewImport(rows, errors = [], profile, settings) {
+  const validated = profile && typeof profile === "object" && !Array.isArray(profile) ? validateProfile(profile) : null;
+  const restored = validated?.valid ? {...validated.profile, heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? ""} : null;
+  const plan = planImport(state.records, rows, todayLocal(), errors.length, restored?.heightCm || state.profile.heightCm);
+  const options = {};
+  if (settings && typeof settings === "object") {
+    if (settings.goalWeight === null || validateWeight(settings.goalWeight).valid) options.goalWeight = validateWeight(settings.goalWeight).weight ?? null;
+    if (THEME_LIST.some(item => item.id === settings.theme)) options.theme = settings.theme;
+    if (["ja","en"].includes(settings.language)) options.language = settings.language;
+    if (["compact","detailed"].includes(settings.chartStyle)) options.chartStyle = settings.chartStyle;
+  }
+  const labels = {goalWeight:t("goal.title"), theme:t("settings.theme"), language:t("settings.language"), chartStyle:t("settings.chartStyle")};
+  const choice = (key, label) => `<label class="replace-option"><input type="checkbox" name="${key}">${escapeAttr(label)}</label>`;
+  const warning = errors.slice(0, 5).map(error => error.split(' "')[0]).join(" · ");
+  if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length)
+    return setStatus(t("import.empty") + " " + warning, "error");
   const summary = t("import.preview").replace("{new}", plan.added)
     .replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
   openSheet(t("import.button"), `
     <p>${summary}</p>
-    ${plan.skipped ? `<p class="helper">${t("import.skipped")}</p>` : ""}
-    ${plan.duplicates ? `<label class="replace-option"><input type="checkbox" name="replace">${t("import.replace")}</label>` : ""}
+    ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
+    ${plan.bmiWarnings.length ? `<p>${lang("BMI不整合のため空欄にします","Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0,5).join(", ")}</p>` : ""}
+    ${plan.duplicates ? choice("replace", t("import.replace")) : ""}
+    ${restored ? choice("profile", lang("プロフィールを復元 ", "Restore profile ") + [restored.name,restored.heightCm && restored.heightCm+"cm",restored.age].filter(Boolean).join(" · ")) : ""}
+    ${Object.keys(options).map(key => choice(key, labels[key] + " → " + (options[key] ?? "—"))).join("")}
+    ${settings ? `<p class="helper">${lang("通知設定は変更しません。","Notification settings stay unchanged.")}</p>` : ""}
   `, t("import.button"), fields => {
     const replace = fields.has("replace");
     const count = plan.added + (replace ? plan.duplicates : 0);
-    if (!count) return t("import.empty");
-    const validated = profile && !state.profile.name && !state.profile.heightCm && !state.profile.age
-      && state.profile.gender === "unspecified" ? validateProfile(profile) : null;
-    const restored = validated?.valid ? {...validated.profile,
-      heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? ""} : null;
-    if (!commitRecords(plan.merge(replace), restored)) return t("status.storageError");
+    const selected = Object.entries(options).filter(([key]) => fields.has(key));
+    const next = selected.length ? {...state.settings, ...Object.fromEntries(selected)} : null;
+    const chosen = fields.has("profile") ? restored : null;
+    if (!count && !chosen && !next) return t("import.empty");
+    if (!commitRecords(plan.merge(replace), chosen, next)) return t("status.storageError");
     recordDateFrom = recordDateTo = recordSearchQuery = "";
-    showUndoSnackbar(t("import.csv.success").replace("{count}", count));
+    pageIndex = 0;
+    showUndoSnackbar(count ? t("import.csv.success").replace("{count}", count) : t("settings.saved"));
   });
 }
 
@@ -2898,8 +3053,9 @@ async function readImport(event, csv) {
   try {
     const text = await file.text();
     const data = csv ? parseCSVImport(text) : JSON.parse(text);
+    if (!csv && data?.profile && data.records === undefined) data.records = [];
     if (!Array.isArray(data?.records)) return setStatus(t("import.invalid"), "error");
-    previewImport(data.records, csv ? data.errors : [], csv ? undefined : data.profile);
+    previewImport(data.records, csv ? data.errors : [], csv ? undefined : data.profile, csv ? undefined : data.settings);
   } catch {
     setStatus(t("import.invalid"), "error");
   }
@@ -3028,10 +3184,24 @@ async function exportData() {
   }
 }
 
-function resetData() {
+async function resetData(all = false) {
   const msg = state.records.length
-    ? `${t("confirm.reset")}\n\n(${state.records.length} ${t("chart.records")})`
+    ? `${t("confirm.reset")}\n\n(${recordCount(state.records.length)})`
     : t("confirm.reset");
+  if (all === true) {
+    if (!window.confirm(lang("記録、プロフィール、目標、通知、設定をすべて消去します。元に戻せません。","Erase all records, profile, goals, reminders and settings? This cannot be undone."))) return;
+    if (blocked || conflict || savingReminder) return setStatus(t("status.storageError"), "error");
+    try {
+      if (isNativePlatform) await queueReminder(false);
+      if (!persist({records:[], profile:createDefaultProfile(), settings:createDefaultSettings()}, ["records","profile","settings"])) {
+        if (isNativePlatform && state.settings.reminderEnabled) await queueReminder(true, state.settings.reminderTime, state.settings.skipRecorded, true);
+        return setStatus(t("status.storageError"), "error");
+      }
+      localStorage.removeItem(STORAGE_KEYS.firstLaunchDone);
+      location.reload();
+    } catch { setStatus(t("reminder.failed"), "error"); }
+    return;
+  }
   if (!window.confirm(msg)) return;
 
   if (!persist({records: [], profile: createDefaultProfile()}, ["records", "profile"])) {
@@ -3055,11 +3225,13 @@ function resetData() {
     bodyFat: "",
     note: "",
   };
+  profileDraft = {...state.profile};
+  refreshReminder();
   quickWeight = 65.0;
   voiceTranscript = "";
   detectedWeights = [];
   imagePreviewUrl = "";
-  activeEntryMode = "manual";
+  activeEntryMode = weightSource = "manual";
   showAllRecords = false;
   showMonthlyStats = false;
   showAdvancedAnalytics = false;
@@ -3101,13 +3273,16 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   }
 
   const weights = chartRecords.map((record) => record.wt);
+  const trendForecast = calcTrendForecast(chartRecords);
+  const forecastWidth = trendForecast?.forecast.length > 1 ? (width - 80) * 0.24 : 0;
+  if (forecastWidth) weights.push(...trendForecast.forecast.map(p => p.weight));
   const min = Math.min(...weights) - 1;
   const max = Math.max(...weights) + 1;
   const range = max - min || 2;
   const padX = 40;
   const padY = 28;
 
-  const toX = (index) => padX + (index / Math.max(chartRecords.length - 1, 1)) * (width - padX * 2);
+  const toX = (index) => padX + (index / Math.max(chartRecords.length - 1, 1)) * (width - padX * 2 - forecastWidth);
   const toY = (weight) => height - padY - ((weight - min) / range) * (height - padY * 2);
 
   const gradient = context.createLinearGradient(0, 0, width, height);
@@ -3258,7 +3433,6 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   }
 
   // Trend forecast line
-  const trendForecast = calcTrendForecast(chartRecords);
   if (trendForecast && trendForecast.forecast.length >= 2) {
     context.save();
     context.setLineDash([3, 5]);
@@ -3416,26 +3590,41 @@ function saveGoal() {
   setStatus(t("goal.saved"));
 }
 
+function queueReminder(enabled, time, skipRecorded, background = false) {
+  const run = () => configureReminder(LocalNotifications, enabled, time, t("app.title"), t("reminder.body"), {
+    skipRecorded, background, recorded: state.records.some(r => r.dt === todayLocal()),
+  });
+  reminderQueue = reminderQueue.then(run, run);
+  return reminderQueue;
+}
+
+function refreshReminder() {
+  if (!blocked && !conflict && !savingReminder && isNativePlatform && state.settings.reminderEnabled && state.settings.skipRecorded)
+    queueReminder(true, state.settings.reminderTime, true, true).catch(() => setStatus(t("reminder.failed"), "error"));
+}
+
 async function saveReminder() {
   if (savingReminder) return;
+  if (reminderDraft.reminderEnabled && !reminderDraft.reminderTime)
+    return setStatus(lang("通知時刻を入力してください。","Choose a reminder time."), "error");
   savingReminder = true;
   const button = app.querySelector('[data-action="save-reminder"]');
   if (button) button.disabled = true;
   const enabled = reminderDraft.reminderEnabled;
   const time = reminderDraft.reminderTime || "21:00";
-  const apply = (on, at) => configureReminder(LocalNotifications, on, at, t("app.title"), t("reminder.body"));
+  const skipRecorded = Boolean(reminderDraft.skipRecorded);
   try {
     if (isNativePlatform) {
-      await apply(enabled, time);
+      await queueReminder(enabled, time, skipRecorded);
     } else if (enabled) {
       if (!("Notification" in window)) throw new Error("unsupported");
       const permission = Notification.permission === "default"
         ? await Notification.requestPermission() : Notification.permission;
       if (permission !== "granted") throw new Error("denied");
     }
-    const settings = {...state.settings, reminderEnabled: enabled, reminderTime: time};
+    const settings = {...state.settings, reminderEnabled: enabled, reminderTime: time, skipRecorded};
     if (!persist({settings}, ["settings"])) {
-      if (isNativePlatform) await apply(state.settings.reminderEnabled, state.settings.reminderTime);
+      if (isNativePlatform) await queueReminder(state.settings.reminderEnabled, state.settings.reminderTime, state.settings.skipRecorded);
       setStatus(t("status.storageError"), "error");
       return;
     }
@@ -3453,7 +3642,7 @@ async function saveReminder() {
 }
 
 function initReminder() {
-  if (isNativePlatform) return;
+  if (isNativePlatform) return refreshReminder();
   if (reminderTimer) {
     clearInterval(reminderTimer);
     reminderTimer = null;
