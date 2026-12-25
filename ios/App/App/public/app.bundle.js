@@ -1295,6 +1295,11 @@ function detectMilestone(records, newWeight, heightCm) {
   }
   return null;
 }
+function recentRange(today, days2) {
+  const start = /* @__PURE__ */ new Date(today + "T00:00:00Z");
+  start.setUTCDate(start.getUTCDate() - days2 + 1);
+  return { from: start.toISOString().slice(0, 10), to: today };
+}
 function filterRecordsByDateRange(records, fromDate, toDate) {
   if (!fromDate && !toDate) return records;
   return records.filter((r) => {
@@ -2617,6 +2622,8 @@ var translations = {
     "records.deleted": "\u8A18\u9332\u3092\u524A\u9664\u3057\u307E\u3057\u305F",
     "records.showAll": "\u3059\u3079\u3066\u8868\u793A",
     "records.showLess": "\u9589\u3058\u308B",
+    "records.total": "\u5168{count}\u4EF6",
+    "records.noMatch": "\u8A72\u5F53\u3059\u308B\u8A18\u9332\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u691C\u7D22\u6761\u4EF6\u3092\u5909\u66F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "records.search": "\u65E5\u4ED8\u30FB\u30E1\u30E2\u30FB\u4F53\u91CD\u3067\u691C\u7D22",
     "records.searchResult": "{count}\u4EF6\u304C\u30D2\u30C3\u30C8",
     "records.best": "\u6700\u4F4E\u4F53\u91CD\u8A18\u9332",
@@ -3255,6 +3262,8 @@ var translations = {
     "records.deleted": "Record deleted",
     "records.showAll": "Show all",
     "records.showLess": "Show less",
+    "records.total": "{count} total",
+    "records.noMatch": "No matches. Try changing your filters.",
     "records.search": "Search by date, note, or weight",
     "records.searchResult": "{count} results",
     "records.best": "Lowest weight",
@@ -24316,7 +24325,6 @@ var showAdvancedAnalytics = false;
 var recordSearchQuery = "";
 var recordDateFrom = "";
 var recordDateTo = "";
-var searchDebounceTimer = null;
 {
   const lastRecord = state.records[state.records.length - 1];
   if (lastRecord) quickWeight = lastRecord.wt;
@@ -24922,20 +24930,27 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("section.records")}</h2>
-              <p>${state.records.length} ${t("chart.records")}</p>
+              <p id="recordSummary" role="status"></p>
             </div>
             ${state.records.length > 5 ? `<button type="button" class="btn secondary" data-action="toggle-records">${showAllRecords ? t("records.showLess") : t("records.showAll")}</button>` : ""}
           </div>
-          ${state.records.length > 3 ? `
+          ${lastUndoState ? `<div class="status" id="recordUndo" role="status">${escapeAttr(statusMessage)} <button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button></div>` : ""}
+          ${state.records.length ? `
           <div class="record-search">
             <input id="recordSearch" type="search" placeholder="${escapeAttr(t("records.search"))}" value="${escapeAttr(recordSearchQuery)}" autocomplete="off" aria-label="${t("records.search")}" />
-          </div>` : ""}
-          <div class="record-list">
-            ${state.records.length ? renderRecordList() : `<div class="empty-state">
-              <div style="font-size:2.4rem;margin-bottom:8px;" aria-hidden="true"></div>
-              <div class="helper">${t("records.empty")}</div>
-            </div>`}
           </div>
+          <div class="record-date-range" role="group" aria-label="${t("records.dateRange")}">
+            <div class="date-range-fields">
+              <label>${t("records.from")}<input type="date" id="dateRangeFrom" value="${recordDateFrom}"></label>
+              <label>${t("records.to")}<input type="date" id="dateRangeTo" value="${recordDateTo}"></label>
+            </div>
+            <div class="range-actions">
+              <button class="chip" type="button" data-days="7">${t("velocity.week")}</button>
+              <button class="chip" type="button" data-days="30">${t("velocity.month")}</button>
+              <button class="chip" type="button" data-action="reset-filters">${t("records.clearRange")}</button>
+            </div>
+          </div>` : ""}
+          <div class="record-list"></div>
           ${renderSourceBreakdown()}
           <div class="export-grid">
             <button type="button" class="btn secondary" data-action="export-excel">${t("export.excel")}</button>
@@ -24960,6 +24975,10 @@ function render() {
         <button type="button" class="bottom-tab ${activeTab === "graph" ? "active" : ""}" data-tab="graph" role="tab" aria-selected="${activeTab === "graph"}">
           <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
           <span class="bottom-tab-label">${t("tab.graph")}</span>
+        </button>
+        <button type="button" class="bottom-tab ${activeTab === "records" ? "active" : ""}" data-tab="records" role="tab" aria-selected="${activeTab === "records"}">
+          <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
+          <span class="bottom-tab-label">${t("tab.records")}</span>
         </button>
         <button type="button" class="bottom-tab ${activeTab === "settings" ? "active" : ""}" data-tab="settings" role="tab" aria-selected="${activeTab === "settings"}">
           <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
@@ -25116,7 +25135,7 @@ function renderRecord(record, prevRecord, badge) {
   return `
     <div class="record-item${badge ? ` record-${badge.type}` : ""}">
       <div class="record-row">
-        <div class="tag tag-${record.source}">${t(`entry.source.${record.source}`)}${badgeHtml}</div>
+        <div class="tag tag-${escapeAttr(record.source || "manual")}">${escapeAttr(t(`entry.source.${record.source || "manual"}`))}${badgeHtml}</div>
         <div>
           <div class="record-weight">${formatWeight(record.wt)} ${diffHtml}</div>
           <div class="helper">${escapeAttr(record.dt)} (${t("day." + (/* @__PURE__ */ new Date(record.dt + "T00:00:00")).getDay())})${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
@@ -25140,7 +25159,7 @@ function renderSourceBreakdown() {
         ${entries.map(([src, count]) => {
     const icon = sourceIcons[src] || "\u{1F4CA}";
     const pct = Math.round(count / state.records.length * 100);
-    return `<span class="source-chip"><span class="source-icon">${icon}</span> ${t("entry.source." + src)} <strong>${count}</strong> (${pct}%)</span>`;
+    return `<span class="source-chip"><span class="source-icon">${icon}</span> ${escapeAttr(t("entry.source." + src))} <strong>${count}</strong> (${pct}%)</span>`;
   }).join("")}
       </div>
     </div>
@@ -25967,11 +25986,22 @@ function renderPersonalBest() {
     </div>
   `;
 }
-function renderRecordList() {
+function updateRecordList() {
+  const list = app.querySelector(".record-list");
+  if (!list) return;
   let filtered = filterRecords(state.records, recordSearchQuery);
   filtered = filterRecordsByDateRange(filtered, recordDateFrom, recordDateTo);
   const reversed = filtered.slice().reverse();
-  const hasFilter = recordSearchQuery || recordDateFrom || recordDateTo;
+  const hasFilter = Boolean(recordSearchQuery.trim() || recordDateFrom || recordDateTo);
+  const toggle = app.querySelector('[data-action="toggle-records"]');
+  if (toggle) toggle.style.display = hasFilter ? "none" : "";
+  const count = t(hasFilter ? "records.searchResult" : "records.total").replace("{count}", filtered.length);
+  const average = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
+  app.querySelector("#recordSummary").textContent = average === null ? count : count + " \xB7 " + t("chart.avg") + " " + formatWeight(average);
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
+    return;
+  }
   const displayed = showAllRecords || hasFilter ? reversed : reversed.slice(0, 5);
   let minDt = null;
   let maxDt = null;
@@ -25990,7 +26020,7 @@ function renderRecordList() {
     }
   }
   const dtIndex = new Map(state.records.map((r, i) => [r.dt, i]));
-  return displayed.map((record) => {
+  list.innerHTML = displayed.map((record) => {
     const idx = dtIndex.get(record.dt) ?? -1;
     const prevRecord = idx > 0 ? state.records[idx - 1] : null;
     let badge = null;
@@ -26066,35 +26096,31 @@ function bindEvents() {
   });
   app.querySelector("#recordSearch")?.addEventListener("input", (e) => {
     recordSearchQuery = e.target.value;
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = setTimeout(() => {
-      const pos = e.target.selectionStart;
-      render();
-      const input = document.getElementById("recordSearch");
-      if (input) {
-        input.focus();
-        input.selectionStart = input.selectionEnd = pos;
-      }
-    }, 150);
+    updateRecordList();
   });
-  app.querySelector("#dateRangeFrom")?.addEventListener("change", (e) => {
-    recordDateFrom = e.target.value;
-    if (recordDateFrom && recordDateTo && recordDateFrom > recordDateTo) {
-      recordDateTo = recordDateFrom;
-    }
-    render();
+  function applyRange(from, to) {
+    recordDateFrom = from;
+    recordDateTo = to;
+    app.querySelector("#dateRangeFrom").value = from;
+    app.querySelector("#dateRangeTo").value = to;
+    updateRecordList();
+  }
+  app.querySelector("#dateRangeFrom")?.addEventListener("change", ({ target: { value } }) => {
+    applyRange(value, recordDateTo && value > recordDateTo ? value : recordDateTo);
   });
-  app.querySelector("#dateRangeTo")?.addEventListener("change", (e) => {
-    recordDateTo = e.target.value;
-    if (recordDateFrom && recordDateTo && recordDateFrom > recordDateTo) {
-      recordDateFrom = recordDateTo;
-    }
-    render();
+  app.querySelector("#dateRangeTo")?.addEventListener("change", ({ target: { value } }) => {
+    applyRange(value && value < recordDateFrom ? value : recordDateFrom, value);
   });
-  app.querySelector('[data-action="clear-date-range"]')?.addEventListener("click", () => {
-    recordDateFrom = "";
-    recordDateTo = "";
-    render();
+  app.querySelectorAll("[data-days]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const { from, to } = recentRange(todayLocal(), Number(button.dataset.days));
+      applyRange(from, to);
+    });
+  });
+  app.querySelector('[data-action="reset-filters"]')?.addEventListener("click", () => {
+    recordSearchQuery = "";
+    app.querySelector("#recordSearch").value = "";
+    applyRange("", "");
   });
   app.querySelectorAll('[data-action="export-excel"]').forEach((b) => b.addEventListener("click", exportExcel));
   app.querySelectorAll('[data-action="export-csv"]').forEach((b) => b.addEventListener("click", exportCSV));
@@ -26173,14 +26199,15 @@ function bindEvents() {
       render();
     });
   });
-  app.querySelectorAll("[data-delete-date]").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (!window.confirm(t("confirm.deleteRecord"))) return;
-      lastUndoState = { records: [...state.records], quickWeight };
-      state.records = state.records.filter((r) => r.dt !== button.dataset.deleteDate);
-      persist();
-      showUndoSnackbar(t("records.deleted"));
-    });
+  updateRecordList();
+  app.querySelector(".record-list")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-delete-date]");
+    if (!button || !window.confirm(t("confirm.deleteRecord"))) return;
+    lastUndoState = { records: [...state.records], quickWeight };
+    state.records = state.records.filter((r) => r.dt !== button.dataset.deleteDate);
+    if (!state.records.length) recordSearchQuery = recordDateFrom = recordDateTo = "";
+    persist();
+    showUndoSnackbar(t("records.deleted"));
   });
   app.querySelector('[data-action="share-chart"]')?.addEventListener("click", shareChart);
   document.getElementById("rainbowOverlay")?.addEventListener("click", () => {
@@ -26391,7 +26418,8 @@ function showUndoSnackbar(message) {
   undoTimer = setTimeout(() => {
     lastUndoState = null;
     undoTimer = null;
-    render();
+    if (activeTab === "records") document.getElementById("recordUndo")?.remove();
+    else render();
   }, 5e3);
 }
 function undoLastSave() {

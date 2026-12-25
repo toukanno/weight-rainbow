@@ -38,7 +38,12 @@ public class SpeechRecognition: CAPPlugin {
 
         recognitionTask?.cancel()
         recognitionTask = nil
+        guard recognizer?.supportsOnDeviceRecognition == true else {
+            call.reject("この端末ではオフライン音声認識を使えません。手入力をご利用ください。")
+            return
+        }
         recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
+        recognitionRequest?.requiresOnDeviceRecognition = true
         recognitionRequest?.shouldReportPartialResults = partialResults
         audioEngine = AVAudioEngine()
 

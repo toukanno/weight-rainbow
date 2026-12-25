@@ -647,6 +647,13 @@ export function detectMilestone(records, newWeight, heightCm) {
   return null;
 }
 
+// Anchor the local calendar date at UTC midnight so DST cannot change the day count.
+export function recentRange(today, days) {
+  const start = new Date(today + "T00:00:00Z");
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  return { from: start.toISOString().slice(0, 10), to: today };
+}
+
 export function filterRecordsByDateRange(records, fromDate, toDate) {
   if (!fromDate && !toDate) return records;
   return records.filter((r) => {
