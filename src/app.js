@@ -1,13 +1,13 @@
-import { configureReminder } from "./reminder.js";
+import { configureReminder, verifyReminders } from "./reminder.js";
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { inspectHistory, chartWindow, planImport, storeChanges } from "./history.js";
+import { inspectBackup, backupPayload, indexHistory, historyPage, selectHistory, inspectHistory, chartWindow, planImport, storeChanges } from "./history.js";
 import { Capacitor } from "@capacitor/core";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
   STORAGE_KEYS,
   isValidISODate,
   buildRecord,
-  calcStats,
+  calcStats, calculateBMI,
   calcDailyDiff,
   calcGoalProgress,
   calcGoalPrediction,
@@ -92,7 +92,7 @@ import {
 } from "./logic.js";
 import { createTranslator } from "./i18n.js";
 import { NativeSpeechRecognition } from "./native-speech.js";
-import * as XLSX from "xlsx";
+
 
 const app = document.getElementById("app");
 const APP_VERSION = "1.1.0";
@@ -125,12 +125,19 @@ const snapshot = new Map();
 let blocked = 0, conflict = false;
 let pageIndex = 0;
 let state = loadState();
+let settingsDraft = {...state.settings};
+let indexed;
+let explicitDate = false;
+let partialRollback = false;
 let profileDraft = {...state.profile};
 function lang(ja, en) { return state.settings.language === "ja" ? ja : en; }
 let t = createTranslator(state.settings.language);
 let recognition = null;
-let nativeSpeechListenersReady = false;
 let voiceActive = false;
+let voiceSession = 0, photoSession = 0, importSession = 0;
+let listening = false;
+let reminderNotified = "";
+let rangeTimer;
 let weightSource = "manual";
 let voiceTranscript = "";
 let imagePreviewUrl = "";
@@ -157,6 +164,7 @@ let calendarMonth = new Date().getMonth();
 let showMonthlyStats = false;
 let showAdvancedAnalytics = false;
 let recordSearchQuery = "";
+let extraFilters = {sources:[]};
 let recordDateFrom = "";
 let recordDateTo = "";
 
@@ -191,18 +199,25 @@ try {
 
 // Initialize reminder system
 initReminder();
+checkReminderPermission();
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshReminder();
+  if (document.hidden) stopVoice();
+  else { syncDate(); refreshReminder(); checkReminderPermission(); }
 });
+
+function syncDate() {
+  if (explicitDate || state.form.date === todayLocal() || !app.querySelector("main")) return;
+  state.form.date = todayLocal();
+  if (activeTab === "input") render();
+}
+setInterval(syncDate, 30000);
 
 // Auto dark mode: listen for system theme changes
 function applySystemTheme() {
   if (!window.matchMedia) return;
   const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   if (state.settings.autoTheme) {
-    if (!state.settings._savedTheme) state.settings._savedTheme = state.settings.theme;
-    state.settings.theme = isDark ? "midnight" : (state.settings._savedTheme || "prism");
-    document.body.dataset.theme = state.settings.theme;
+    document.body.dataset.theme = isDark ? "midnight" : state.settings.theme;
   }
 }
 if (window.matchMedia) {
@@ -262,7 +277,9 @@ function persist(next = state, keys = ["settings"], recovery = false) {
       }
     }
     const changes = Object.fromEntries(keys.map(key => [STORAGE_KEYS[key], next[key]]));
-    if (!storeChanges(window.localStorage, changes)) return false;
+    if (!storeChanges(window.localStorage, changes, () => {
+      partialRollback = conflict = true;
+    })) return false;
     for (const [key, value] of Object.entries(changes)) snapshot.set(key, JSON.stringify(value));
     return true;
   } catch {
@@ -326,6 +343,7 @@ function applyRestored(profile, settings) {
   }
   if (settings) {
     state.settings = settings;
+    settingsDraft = {...settings};
     goalDraft = settings.goalWeight ?? "";
     reminderDraft = {...settings};
     t = createTranslator(settings.language);
@@ -366,13 +384,19 @@ function showFirstLaunchModal() {
   app.querySelector("[data-lang]")?.focus();
   app.querySelectorAll("[data-lang]").forEach((button) => {
     button.addEventListener("click", () => {
-      const lang = button.dataset.lang;
-      state.settings.language = lang;
-      t = createTranslator(lang);
-      try {
-        window.localStorage.setItem(STORAGE_KEYS.firstLaunchDone, "1");
-      } catch { /* ignore */ }
-      persist();
+      const settings = {...state.settings, language:button.dataset.lang};
+      if (!persist({settings,firstLaunchDone:1}, ["settings","firstLaunchDone"])) {
+        if (blocked || conflict) return render();
+        let error = app.querySelector('[role="alert"]');
+        if (!error) {
+          error = document.createElement("p");
+          error.setAttribute("role","alert");
+          button.parentElement.after(error);
+        }
+        error.textContent = createTranslator(settings.language)("status.storageError");
+        return;
+      }
+      applyRestored(null, settings);
       render();
     });
   });
@@ -383,19 +407,12 @@ function setStatus(message, kind = "ok") {
   statusMessage = message;
   statusKind = kind;
   clearTimeout(statusClearTimer);
-  if (kind === "ok" && message) {
+  if (kind === "ok" && message && !lastUndoState) {
     statusClearTimer = setTimeout(() => {
       statusMessage = "";
       document.getElementById("feedback")?.remove();
     }, 4000);
   }
-  render();
-}
-
-function updateLanguage(language) {
-  state.settings.language = language;
-  t = createTranslator(language);
-  persist();
   render();
 }
 
@@ -423,7 +440,8 @@ function formatNote(note) {
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
   if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
-  if (records.length >= 2) {
+  const lossGoal = state.settings.goalWeight != null && state.settings.goalWeight < records[0]?.wt;
+  if (lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
     const allTimeMin = Math.min(...weights.slice(0, -1));
@@ -433,17 +451,70 @@ function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (streak >= 14) return t("motivation.streak14");
   if (streak >= 7) return t("motivation.streak7");
   if (streak >= 3) return t("motivation.streak3");
-  if (trend === "down") return t("motivation.trendDown");
+  if (lossGoal && trend === "down") return t("motivation.trendDown");
   return "";
 }
 
+function chartPanel(plotted) {
+  const chartStats = calcStats(plotted, state.profile);
+  const goalWeight = validateWeight(state.settings.goalWeight).weight;
+  return `<section class="panel" id="historyChart">
+          <div class="section-header">
+            <div>
+              <h2>${t("section.chart")}</h2>
+              <p>${chartStats?.latestDate ?? t("chart.empty")}</p>
+            </div>
+            ${plotted.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
+          </div>
+          <div class="summary-tabs" style="margin-bottom:10px;" role="tablist" aria-label="${t("section.chart")}">
+            <button type="button" class="summary-tab ${chartPeriod === "7" ? "active" : ""}" data-chart-period="7" role="tab" aria-selected="${chartPeriod === "7"}">${t("chart.period.7")}</button>
+            <button type="button" class="summary-tab ${chartPeriod === "30" ? "active" : ""}" data-chart-period="30" role="tab" aria-selected="${chartPeriod === "30"}">${t("chart.period.30")}</button>
+            <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
+            <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
+          </div>
+          <canvas id="chart" tabindex="0" aria-describedby="chartHelp chartTooltip" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")} · ${t("chart.period." + chartPeriod)}${chartStats ? ` — ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${recordCount(plotted.length)}` : ""}"></canvas>
+          <p id="chartHelp" class="helper">${lang("点から30px以内をタップ、または左右キーで記録を確認できます。","Tap within 30 px of a point or use the arrow keys to inspect records.")}</p>
+          <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
+          ${plotted.length ? `<div class="chart-legend">
+            <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
+            <span data-line="average" class="chart-legend-item"><span class="chart-legend-line dashed accent3"></span>${t("chart.legend.movingAvg")}</span>
+            ${Number.isFinite(goalWeight) ? `<span data-line="goal" class="chart-legend-item"><span class="chart-legend-line dashed ok"></span>${t("chart.legend.goal")}</span>` : ""}
+            <span data-line="forecast" class="chart-legend-item"><span class="chart-legend-line dashed accent2"></span>${t("chart.legend.forecast")}</span>
+          </div>` : ""}
+          <div class="stat-grid">
+            ${renderStat(t("chart.latest"), chartStats ? formatWeight(chartStats.latestWeight) : "--")}
+            ${renderStat(t("chart.min"), chartStats ? formatWeight(chartStats.minWeight) : "--")}
+            ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
+            ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
+          </div>
+        </section>`;
+}
+
+function bindChart() {
+  const panel = app.querySelector("#historyChart");
+  if (!panel) return;
+  panel.querySelector('[data-action="share-chart"]')?.addEventListener("click", shareChart);
+  panel.querySelectorAll("[data-chart-period]").forEach(button => {
+    button.onclick = () => {
+      chartPeriod = button.dataset.chartPeriod;
+      const plotted = chartWindow(state.records, chartPeriod, todayLocal());
+      panel.outerHTML = chartPanel(plotted);
+      bindChart();
+      drawChart(plotted);
+      app.querySelector(`[data-chart-period="${chartPeriod}"]`)?.focus({preventScroll:true});
+    };
+  });
+}
+
 function render() {
+  clearTimeout(rangeTimer);
   try {
   document.documentElement.lang = state.settings.language;
   document.title = t("app.title");
   const description = document.querySelector('meta[name="description"]');
   if (description) description.setAttribute("content", t("app.description"));
   document.body.dataset.theme = state.settings.theme;
+  applySystemTheme();
   // Update browser theme-color to match current theme accent
   const themeColor = document.querySelector('meta[name="theme-color"]');
   if (themeColor) {
@@ -452,8 +523,7 @@ function render() {
   }
 
   const plotted = activeTab === "graph" ? chartWindow(state.records, chartPeriod, todayLocal()) : [];
-  const chartStats = calcStats(plotted, state.profile);
-  const stats = calcStats(state.records, state.profile);
+  const stats = activeTab === "input" ? calcStats(state.records, state.profile) : null;
   const dailyDiff = calcDailyDiff(state.records);
   const goalWeight = validateWeight(state.settings.goalWeight).weight;
   const goalProgress = calcGoalProgress(state.records, goalWeight);
@@ -466,24 +536,6 @@ function render() {
   const weeklyRate = calcWeeklyRate(state.records);
   const motivation = getMotivationalMessage(streak, trend, state.records, goalProgress);
   const daysSinceLast = calcDaysSinceLastRecord(state.records);
-  const previewWeightResult = validateWeight(state.form.weight);
-  const currentBMI = previewWeightResult.valid && state.profile.heightCm
-    ? buildRecord({
-        date: state.form.date || todayLocal(),
-        weight: previewWeightResult.weight,
-        profile: state.profile,
-        source: activeEntryMode,
-        imageName: state.form.imageName,
-      }).bmi
-    : null;
-
-  // Weight change preview
-  const lastRecord = state.records[state.records.length - 1];
-  const previewDiff = previewWeightResult.valid && lastRecord
-    ? Math.round((previewWeightResult.weight - lastRecord.wt) * 10) / 10
-    : null;
-  const previewLarge = previewDiff !== null && Math.abs(previewDiff) >= 2;
-
   // Duplicate date warning
   const selectedDate = state.form.date || todayLocal();
   const existingRecord = state.records.find((r) => r.dt === selectedDate);
@@ -517,23 +569,29 @@ function render() {
 
           <div class="entry-layout">
             <div class="field weight-field-main">
-              <label>${t("entry.weight")}</label>
+              <div class="weight-heading">
+                <label for="numberWeight">${t("entry.weight")}</label>
+                <input id="numberWeight" type="text" inputmode="decimal" maxlength="7" autocomplete="off" placeholder="65.0" value="${escapeAttr(state.form.weight)}">
+              </div>
               <div class="weight-picker">
                 <select id="pickerInt" name="pickerInt" aria-label="${t("picker.integer")}">
                   ${renderPickerIntOptions(state.form.pickerInt)}
                 </select>
                 <span class="picker-dot" aria-hidden="true">.</span>
-                <select id="pickerDec" name="pickerDec" aria-label="${t("picker.decimal")}">
+                <select id="pickerDec" name="pickerDec" ${state.form.pickerInt === 300 ? "disabled" : ""} aria-label="${t("picker.decimal")}">
                   ${renderPickerDecOptions(state.form.pickerDec)}
                 </select>
                 <span class="picker-unit">${t("picker.kg")}</span>
               </div>
+              <small id="weightHint" aria-live="polite"></small>
             </div>
             <div class="input-grid">
               <div class="field">
                 <label for="recordDate">${t("entry.date")}</label>
                 <input id="recordDate" name="date" type="date" value="${escapeAttr(state.form.date)}" max="${todayLocal()}" />
                 <div class="date-shortcuts">
+                  <button type="button" class="date-shortcut" data-offset="-1" aria-label="${lang("前日","Previous day")}">−1</button>
+                  <button type="button" class="date-shortcut" data-offset="1" aria-label="${lang("翌日","Next day")}" ${state.form.date >= todayLocal() ? "disabled" : ""}>+1</button>
                   <button type="button" class="date-shortcut" data-date-shortcut="today">${t("diff.today")}</button>
                   <button type="button" class="date-shortcut" data-date-shortcut="yesterday">${t("diff.yesterday")}</button>
                 </div>
@@ -544,19 +602,19 @@ function render() {
               </div>
             </div>
             <div class="field">
-              <label for="entryNote">${t("entry.note")}</label>
+              <label for="entryNote">${t("entry.note")} <small id="noteLeft">${100-state.form.note.length}/100</small></label>
               <input id="entryNote" name="note" type="text" maxlength="100" placeholder="${escapeAttr(t("entry.noteHint"))}" value="${escapeAttr(state.form.note)}" />
               <div class="note-tags-row" role="group" aria-label="${t("note.tags")}">
                 ${NOTE_TAGS.map((tag) => {
                   const active = (state.form.note || "").split(/\s+/).includes(`#${tag}`);
-                  return `<button type="button" class="note-tag${active ? " active" : ""}" data-note-tag="${tag}">${t("note.tag." + tag)}</button>`;
+                  return `<button type="button" class="note-tag${active ? " active" : ""}" data-note-tag="${tag}" aria-pressed="${active}">${t("note.tag." + tag)}</button>`;
                 }).join("")}
               </div>
             </div>
 
             <div class="voice-box ${activeEntryMode === "voice" ? "" : "hidden"}">
               <h2>${t("entry.voice")}</h2>
-              <p>${supportsSpeech ? t("entry.voiceHint") : t("entry.voiceUnsupported")}</p>
+              <p>${supportsSpeech ? isNativePlatform ? t("entry.voiceHint") : lang("音声の処理先はブラウザによって異なり、外部サービスに送信されることがあります。","Your browser may send audio to an external speech service.") : t("entry.voiceUnsupported")}</p>
               <div class="row" style="margin-top: 12px;">
                 <button type="button" class="btn secondary" data-action="toggle-voice" ${supportsSpeech ? "" : "disabled"}>
                   ${voiceActive ? t("entry.voiceStop") : t("entry.voiceStart")}
@@ -568,7 +626,8 @@ function render() {
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
               <h2>${t("entry.photo")}</h2>
-              <p>${t("entry.photoHint")}</p>
+              <p class="helper">${lang("反射を避け、体重計の数字にピントを合わせてください。","Avoid reflections and focus on the digits on the scale.")}</p>
+              <p>${supportsTextDetection ? t("entry.photoHint") : t("photo.manualHint")}</p>
               <div class="row" style="margin-top: 12px;">
                 ${isNativePlatform
                   ? `<button type="button" class="btn secondary" data-action="pick-native-photo">${t("camera.photo")}</button>
@@ -577,6 +636,7 @@ function render() {
                 <input id="photoInput" type="file" accept="image/*" capture="environment" class="hidden" />`}
               </div>
               ${imagePreviewUrl ? `
+                <button type="button" class="chip" data-action="detach-photo">${lang("写真を外して手入力","Remove photo and enter manually")}</button>
                 <img class="photo-preview" src="${imagePreviewUrl}" alt="${t("entry.photoPreview")}" data-action="zoom-photo" />
                 <p class="helper hint-small" style="margin-top: 4px; text-align: center;">${t("photo.zoomHint")}</p>
                 ${!supportsTextDetection && !detectedWeights.length ? `<p class="helper" style="margin-top: 8px; text-align: center;">${t("photo.manualHint")}</p>` : ""}
@@ -585,19 +645,20 @@ function render() {
               ${!supportsTextDetection && !imagePreviewUrl ? `<span class="helper">${t("entry.photoFallback")}</span>` : ""}
             </div>
 
-            ${previewDiff !== null ? `<div class="entry-preview">
-              <span class="entry-preview-diff ${previewDiff < 0 ? "negative" : previewDiff > 0 ? "positive" : "zero"}">${previewDiff > 0 ? "+" : ""}${previewDiff.toFixed(1)}kg ${t("entry.preview.vsLast")}</span>
-              ${previewLarge ? `<span class="entry-preview-warn">${t("entry.preview.large")}</span>` : ""}
-            </div>` : ""}
+            <div id="weightPreview"></div>
             ${existingRecord ? `<div class="duplicate-warn">
               <span>${t("entry.duplicate.warn")} ${existingRecord.wt.toFixed(1)}kg</span>
               <span class="hint-small">${t("entry.duplicate.overwrite")}</span>
             </div>` : ""}
-            <button type="button" class="btn save-btn-main" data-action="save-record">${t("entry.save")}</button>
+            <button type="button" class="btn save-btn-main" data-action="save-record">${t("entry.save")} · ${state.form.pickerInt}.${state.form.pickerDec}kg</button>
             <div class="save-meta">
-              <div class="helper">${state.profile.heightCm ? `${t("entry.bmiReady")}: ${formatBMI(currentBMI)}` : ""}</div>
+              <div class="helper"></div>
             </div>
 
+            <div class="chart-tools">
+              ${state.records.length ? `<button type="button" class="chip" data-action="copy-last">${lang("前回からコピー","Copy last entry")}</button>` : ""}
+              <button type="button" class="chip" data-action="clear-entry">${lang("入力をクリア","Clear form")}</button>
+            </div>
             <!-- Quick Record Section -->
             <div class="quick-section">
               <h2>${t("quick.title")}</h2>
@@ -612,7 +673,7 @@ function render() {
                 <button type="button" data-quick-adj="+1.0" aria-label="+1.0 kg">+1.0</button>
               </div>
               <div class="quick-buttons" style="margin-top:10px;">
-                <button type="button" class="quick-save" data-action="quick-save">${t("quick.save")}</button>
+                <button type="button" class="quick-save" data-action="quick-save">${t("quick.save")} · ${quickWeight.toFixed(1)}kg</button>
               </div>
             </div>
           </div>
@@ -634,36 +695,7 @@ function render() {
 
       ${activeTab === "graph" ? `
       <div class="tab-page tab-graph">
-        <section class="panel">
-          <div class="section-header">
-            <div>
-              <h2>${t("section.chart")}</h2>
-              <p>${chartStats?.latestDate ?? t("chart.empty")}</p>
-            </div>
-            ${plotted.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
-          </div>
-          <div class="summary-tabs" style="margin-bottom:10px;" role="tablist" aria-label="${t("section.chart")}">
-            <button type="button" class="summary-tab ${chartPeriod === "7" ? "active" : ""}" data-chart-period="7" role="tab" aria-selected="${chartPeriod === "7"}">${t("chart.period.7")}</button>
-            <button type="button" class="summary-tab ${chartPeriod === "30" ? "active" : ""}" data-chart-period="30" role="tab" aria-selected="${chartPeriod === "30"}">${t("chart.period.30")}</button>
-            <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
-            <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
-          </div>
-          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` — ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${recordCount(plotted.length)}` : ""}"></canvas>
-          <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
-          ${plotted.length >= 3 ? `<div class="chart-legend">
-            <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
-            <span class="chart-legend-item"><span class="chart-legend-line dashed accent3"></span>${t("chart.legend.movingAvg")}</span>
-            ${Number.isFinite(goalWeight) ? `<span class="chart-legend-item"><span class="chart-legend-line dashed ok"></span>${t("chart.legend.goal")}</span>` : ""}
-            <span class="chart-legend-item"><span class="chart-legend-line dashed accent2"></span>${t("chart.legend.forecast")}</span>
-          </div>` : ""}
-          <div class="stat-grid">
-            ${renderStat(t("chart.latest"), chartStats ? formatWeight(chartStats.latestWeight) : "--")}
-            ${renderStat(t("chart.min"), chartStats ? formatWeight(chartStats.minWeight) : "--")}
-            ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
-            ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
-          </div>
-        </section>
-
+        ${chartPanel(plotted)}
         <!-- Summary Panel -->
         <section class="panel">
           <div class="summary-tabs" role="tablist" aria-label="${t("summary.title")}">
@@ -705,7 +737,7 @@ function render() {
           ${renderPersonalBest()}
           ${state.records.length >= 3 ? `
           <div class="analytics-toggle-section">
-            <button type="button" class="btn ghost full-width-btn" data-action="toggle-analytics">
+            <button type="button" class="btn ghost full-width-btn" data-action="toggle-analytics" aria-expanded="${showAdvancedAnalytics}">
               ${showAdvancedAnalytics ? t("analytics.showLess") : t("analytics.showMore")}
             </button>
             ${showAdvancedAnalytics ? `
@@ -828,8 +860,8 @@ function render() {
             <div class="field">
               <label for="language">${t("settings.language")}</label>
               <select id="language" name="language">
-                ${renderOption("ja", state.settings.language, t("lang.ja"))}
-                ${renderOption("en", state.settings.language, t("lang.en"))}
+                ${renderOption("ja", settingsDraft.language, t("lang.ja"))}
+                ${renderOption("en", settingsDraft.language, t("lang.en"))}
               </select>
             </div>
             <div class="field span-2">
@@ -846,8 +878,8 @@ function render() {
             <div class="field">
               <label for="chartStyle">${t("settings.chartStyle")}</label>
               <select id="chartStyle" name="chartStyle">
-                ${renderOption("detailed", state.settings.chartStyle, t("settings.chartStyle.detailed"))}
-                ${renderOption("compact", state.settings.chartStyle, t("settings.chartStyle.compact"))}
+                ${renderOption("detailed", settingsDraft.chartStyle, t("settings.chartStyle.detailed"))}
+                ${renderOption("compact", settingsDraft.chartStyle, t("settings.chartStyle.compact"))}
               </select>
             </div>
             <div class="field">
@@ -887,6 +919,13 @@ function render() {
 
         <!-- Data management -->
         <section class="panel">
+          <label for="backupMode">${lang("JSONの保存内容","JSON backup contents")}</label>
+          <select id="backupMode">
+            <option value="all">${lang("全記録・プロフィール・設定","Records, profile and settings")}</option>
+            <option value="records">${lang("全記録のみ","Records only")}</option>
+            <option value="omitName">${lang("プロフィールの名前を除く","Omit profile name")}</option>
+          </select>
+          <p class="helper">${lang("記録はこの端末内に保存されます。どの形式にもメモと写真のファイル名が含まれるため、共有前に内容を確認してください。","Records are stored on this device. All formats include notes and photo filenames. Check before sharing.")}</p>
           <div class="data-actions">
             <button type="button" class="btn secondary" data-action="export-data">${t("settings.export")}</button>
             <label class="btn secondary" for="importInput">${t("import.button")}</label>
@@ -912,6 +951,7 @@ function render() {
           <div class="record-search">
             <input id="recordSearch" type="search" placeholder="${escapeAttr(t("records.search"))}" value="${escapeAttr(recordSearchQuery)}" autocomplete="off" aria-label="${t("records.search")}" />
           </div>
+          ${historyFilters()}
           <div class="record-date-range" role="group" aria-label="${t("records.dateRange")}">
             <div class="date-range-fields">
               <label>${t("records.from")}<input type="date" id="dateRangeFrom" value="${recordDateFrom}"></label>
@@ -929,6 +969,7 @@ function render() {
           <div class="export-grid">
             <button type="button" class="btn secondary" data-action="export-excel">${t("export.excel")}</button>
             <button type="button" class="btn secondary" data-action="export-csv">${t("export.csv")}</button>
+            <p class="helper">${lang("CSVには作成日時と写真名が含まれません。完全なバックアップには設定のJSONを使ってください。","CSV omits timestamps and photo filenames. For a full backup use JSON in Settings.")}</p>
             <button type="button" class="btn ghost" data-action="import-csv">${t("import.csv")}</button>
             <input type="file" id="csvImportInput" accept=".csv" style="display:none" />
           </div>
@@ -938,11 +979,11 @@ function render() {
 
       ${statusMessage ? `<div id="feedback" class="status ${statusKind === "error" ? "warn" : ""}" role="${statusKind === "error" ? "alert" : "status"}">
         <span>${escapeAttr(statusMessage)}</span>
-        ${statusKind === "error" ? `<button class="chip" data-action="dismiss" aria-label="${t("camera.cancel")}">×</button>` : ""}
+        ${statusKind === "error" ? `<button class="chip" data-action="dismiss" aria-label="${lang("閉じる","Dismiss")}">×</button>` : ""}
         ${lastUndoState ? `<button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button>` : ""}
       </div>` : ""}
       <!-- Bottom Tab Bar -->
-      <nav class="bottom-tabs" role="tablist" aria-label="Navigation">
+      <nav class="bottom-tabs" role="tablist" aria-label="${lang("メインメニュー","Main navigation")}">
         <button type="button" class="bottom-tab ${activeTab === "input" ? "active" : ""}" data-tab="input" role="tab" aria-selected="${activeTab === "input"}">
           <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           <span class="bottom-tab-label">${t("tab.input")}</span>
@@ -981,7 +1022,7 @@ function render() {
     const notice = document.createElement("aside");
     notice.className = "panel";
     notice.setAttribute("role", "alert");
-    notice.innerHTML = `<p>${conflict ? lang("別画面で更新されました。再読み込みしてください。","Changed elsewhere. Reload before saving.")
+    notice.innerHTML = `<p>${partialRollback ? lang("保存の巻き戻しが一部失敗しました。再読み込み前に元データを退避してください。","Rollback incomplete. Export the original data before reloading.") : conflict ? lang("別画面で更新されました。再読み込みしてください。","Changed elsewhere. Reload before saving.")
       : lang("破損・重複が " + blocked + " 件あります。元データを保護するため読み取り専用です。","Invalid or duplicate entries: " + blocked + ". Read-only to preserve your data.")}</p>
       <button class="btn secondary">${t("error.reload")}</button> <button class="btn secondary">${lang("元データを退避","Export original data")}</button>`;
     notice.firstElementChild.nextElementSibling.onclick = () => location.reload();
@@ -1064,11 +1105,20 @@ function renderCalendar() {
   const now = new Date();
   const isCurrentMonthView = calendarYear === now.getFullYear() && calendarMonth === now.getMonth();
   let html = `<div class="calendar-nav">
-    <button type="button" data-action="cal-prev" aria-label="${t("calendar.prev")}">${t("calendar.prev")}</button>
+    <button type="button" data-action="cal-prev" aria-label="${lang("前の月","Previous month")}">${t("calendar.prev")}</button>
     <span class="calendar-label">${new Date(calendarYear, calendarMonth).toLocaleDateString(state.settings.language === "ja" ? "ja-JP" : "en-US", { year: "numeric", month: "long" })}</span>
-    <button type="button" data-action="cal-next" aria-label="${t("calendar.next")}">${t("calendar.next")}</button>
+    <button type="button" data-action="cal-next" aria-label="${lang("次の月","Next month")}">${t("calendar.next")}</button>
     ${!isCurrentMonthView ? `<button type="button" class="btn ghost" data-action="cal-today" style="margin-left:4px;font-size:0.72rem;">${t("diff.today")}</button>` : ""}
   </div>`;
+  const ym = data.label;
+  const missing = data.days.filter(d=>d.wt === null && d.dt <= todayLocal() && d.dt >= state.records[0]?.dt);
+  html += `<div class="chart-tools">
+    <input id="jumpMonth" type="month" value="${ym}" aria-label="${lang("年月を指定","Jump to month")}">
+    ${state.records.length ? `<button type="button" class="chip" data-action="oldest">${lang("最初の月","First month")}</button>` : ""}
+    <button type="button" class="chip" data-action="month-records">${lang("月の履歴","Month history")}</button>
+  </div>
+  ${missing.length ? `<details><summary>${lang("未記録日","Missing days")} · ${missing.length}</summary>
+    <div class="chart-tools">${missing.map(d=>`<button class="chip" data-missing="${d.dt}">${d.dt}</button>`).join("")}</div></details>` : ""}`;
   html += `<div class="calendar-grid">`;
   for (const key of dayNames) {
     html += `<div class="calendar-header">${t(key)}</div>`;
@@ -1101,8 +1151,8 @@ function renderCalendar() {
       const intensity = d.intensity !== null ? d.intensity : 0;
       bg = `background: color-mix(in srgb, var(--accent) ${Math.round(20 + intensity * 60)}%, transparent)`;
     }
-    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day} ${d.wt}kg${changeLabel}"` : ""}>
-      <span class="calendar-day">${d.day}</span>
+    html += `<button type="button" data-day="${d.dt}" ${isToday ? 'aria-current="date"' : ""} ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day} ${d.wt}kg${changeLabel}"` : ` aria-label="${d.day} · ${d.dt} ${d.dt > todayLocal() ? "" : lang("記録を追加","Add record")}"`}>
+      <span class="calendar-day">${d.day}${change > 0 ? "↑" : change < 0 ? "↓" : ""}</span>
       ${hasRecord ? `<span class="calendar-wt">${d.wt}</span>` : ""}
     </button>`;
   }
@@ -1142,6 +1192,8 @@ function renderRecord(record, prevRecord, badge) {
         <div class="tag tag-${escapeAttr(record.source || "manual")}">${escapeAttr(t(`entry.source.${record.source || "manual"}`))}${badgeHtml}</div>
         <div>
           <div class="record-weight">${Number.isInteger(record.wt * 10) ? formatWeight(record.wt) : record.wt + "kg"} ${diffHtml}</div>
+          ${prevRecord && (recordSearchQuery || recordDateFrom || recordDateTo) ? `<div class="helper">${lang("比較元","Compared with")} ${prevRecord.dt} · ${prevRecord.wt}kg</div>` : ""}
+          ${typeof record.editedAt === "string" ? `<div class="helper">${lang("編集済み","Edited")} ${escapeAttr(record.editedAt.slice(0,10))}</div>` : ""}
           <div class="helper">${escapeAttr(record.dt)} (${t("day." + new Date(record.dt + "T00:00:00").getDay())})${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
         </div>
         <div class="helper">${t("bmi.title")}: ${bmiText}${record.bf ? ` / ${t("bodyFat.label")}: ${Number(record.bf).toFixed(1)}%` : ""}</div>
@@ -1304,13 +1356,13 @@ function renderWeeklyFrequency() {
   const hasPerfect = freq.buckets.some((b) => b.count >= 7);
   const bars = freq.buckets.map((b) => {
     const pct = Math.round((b.count / freq.maxCount) * 100);
-    return `<div class="freq-bar-col"><div class="freq-bar" style="height:${Math.max(pct, 4)}%">${b.count}</div></div>`;
+    return `<div class="freq-bar-col"><div class="freq-bar" style="height:${Math.max(pct, 4)}%">${b.active ? b.count : "—"}</div></div>`;
   }).join("");
   return `
     <div class="freq-section">
-      <div class="helper">${t("freq.title")}</div>
+      <div class="helper">${t("freq.title")} · ${freq.buckets[0].startStr} – ${freq.buckets.at(-1).endStr}</div>
       <div class="freq-chart">${bars}</div>
-      <div class="helper hint-small">${t("freq.avg").replace("{avg}", freq.avgPerWeek)} · ${t("freq.hint").replace("{weeks}", freq.weeks)}</div>
+      <div class="helper hint-small">${t("freq.avg").replace("{avg}", freq.avgPerWeek)} · ${t("freq.hint").replace("{weeks}", freq.activeWeeks)}</div>
       ${hasPerfect ? `<div class="helper hint-small" style="color:var(--ok,#10b981);font-weight:600;margin-top:2px;">${t("freq.perfect")}</div>` : ""}
     </div>
   `;
@@ -1367,7 +1419,7 @@ function renderWeightPlateau() {
   const statusIcon = p.isPlateau ? "⏸" : "📈";
   return `
     <div class="plateau-section">
-      <div class="helper">${t("plateau.title")}</div>
+      <div class="helper">${t("plateau.title")} · ${state.records.at(-14).dt} – ${state.records.at(-1).dt}</div>
       <div class="plateau-status" style="color:${statusColor};font-weight:700;">
         ${statusIcon} ${p.isPlateau ? t("plateau.detected") : t("plateau.notDetected")}
       </div>
@@ -1411,7 +1463,7 @@ function renderCalorieEstimate() {
     const color = status === "deficit" ? "var(--ok, #10b981)" : status === "surplus" ? "var(--warn, #f59e0b)" : "var(--text)";
     return `
       <div class="calorie-card">
-        <div class="calorie-label">${t("calorie." + labelKey)}</div>
+        <div class="calorie-label">${t("calorie." + labelKey)} · ${data.days}${lang("日間"," days")}</div>
         <div class="calorie-status" style="color:${color};font-weight:600;">${t("calorie." + status)}</div>
         <div class="calorie-value">${t("calorie.daily").replace("{kcal}", Math.abs(data.dailyKcal))}</div>
         <div class="calorie-total">${t("calorie.total").replace("{kcal}", Math.abs(data.totalKcal))}</div>
@@ -1772,7 +1824,7 @@ function renderBMIDistribution() {
 function renderWeightPercentile() {
   const pctl = calcWeightPercentile(state.records);
   if (!pctl) return "";
-  const level = pctl.percentile <= 20 ? "excellent" : pctl.percentile <= 40 ? "good" : "neutral";
+  const level = "neutral";
   return `
     <div class="percentile-section">
       <div class="helper">${t("percentile.title")}</div>
@@ -1783,7 +1835,6 @@ function renderWeightPercentile() {
         <div class="percentile-details">
           <div class="percentile-label">${t("percentile.value").replace("{pct}", pctl.percentile)}</div>
           <div class="helper hint-small">${t("percentile.rank").replace("{rank}", pctl.rank).replace("{total}", pctl.total)}</div>
-          ${pctl.percentile <= 10 ? `<div class="helper hint-small" style="color:var(--ok,#10b981);font-weight:600;">${t("percentile.best")}</div>` : ""}
         </div>
       </div>
     </div>
@@ -1850,20 +1901,24 @@ function renderDayOfWeekAvg() {
   `;
 }
 
-function renderShareProgress() {
+function shareLines() {
   const goal = Number(state.settings.goalWeight);
   const heightCm = state.profile?.heightCm || 0;
   const data = calcShareText(state.records, goal, heightCm);
-  if (!data) return "";
+  if (!data) return [];
 
-  const lines = [
+  return [
     `${t("sht.current")}: ${data.currentWt}kg`,
     `${t("sht.change")}: ${data.sign}${data.change}kg (${data.days}${t("sht.days")})`,
-    data.streak > 1 ? `${t("sht.streak")}: ${data.streak}${t("sht.days")}` : "",
+    data.streak > 1 ? `${state.records.at(-1).dt} ${t("sht.streak")}: ${data.streak}${t("sht.days")}` : "",
     data.bmi ? `BMI: ${data.bmi}` : "",
     data.goalPct != null ? `${t("sht.goal")}: ${data.goalPct}%` : "",
   ].filter(Boolean);
+}
 
+function renderShareProgress() {
+  const lines = shareLines();
+  if (!lines.length) return "";
   return `
     <div class="sht-section">
       <div class="helper">${t("sht.title")}</div>
@@ -1906,7 +1961,7 @@ function renderDailyFluctuation() {
   }).join("");
   return `
     <div class="dfl-section">
-      <div class="helper">${t("dfl.title")}</div>
+      <div class="helper">${t("dfl.title")} · ${lang("統計は全期間、棒は直近14組","All-time stats · last 14 pairs shown")}</div>
       <div class="dfl-stats">
         <span>${t("dfl.avg")}: ${data.avgFluctuation}kg</span>
         <span>${t("dfl.max")}: ${data.maxFluctuation}kg</span>
@@ -1964,13 +2019,13 @@ function renderWeekOverWeek() {
       <div class="helper">${t("wow.title")}</div>
       <div class="wow-grid">
         <div class="wow-col">
-          <div class="wow-label">${t("wow.last")}</div>
+          <div class="wow-label">${data.lastMon} –</div>
           <div class="wow-val">${data.lastWeekAvg}kg</div>
           <div class="wow-count">(${data.lastWeekCount})</div>
         </div>
         <div class="wow-arrow ${cls}">${sign}${data.change}kg</div>
         <div class="wow-col">
-          <div class="wow-label">${t("wow.this")}</div>
+          <div class="wow-label">${data.thisMon} –</div>
           <div class="wow-val">${data.thisWeekAvg}kg</div>
           <div class="wow-count">(${data.thisWeekCount})</div>
         </div>
@@ -2099,8 +2154,26 @@ function renderPersonalBest() {
   `;
 }
 
+function historyFilters() {
+  const f = extraFilters;
+  const bounds = (key,label) => `<fieldset><legend>${label}</legend><div class="date-range-fields">
+    ${["Min","Max"].map((suffix,i)=>`<label>${i ? lang("上限","Max") : lang("下限","Min")}
+    <input type="number" inputmode="decimal" step="any" data-filter="${key+suffix}" value="${escapeAttr(f[key+suffix] || "")}" ${key==="b" && f.emptyFat ? "disabled":""}></label>`).join("")}
+    </div></fieldset>`;
+  return `<details id="advanced" ${Object.keys(f).length>1 || f.sources.length ? "open":""}>
+    <summary>${lang("詳細条件と並べ替え","Filters and sorting")}</summary>
+    ${bounds("w",lang("体重","Weight")+" (kg)")}${bounds("b",lang("体脂肪率","Body fat")+" (%)")}
+    <label class="replace-option"><input type="checkbox" data-filter="emptyFat" ${f.emptyFat?"checked":""}>${lang("体脂肪率が空欄のみ","Missing body fat only")}</label>
+    <fieldset><legend>${lang("入力方法（複数可）","Sources")}</legend>
+    ${["manual","quick","voice","photo","import"].map(k=>`<label class="replace-option"><input type="checkbox" data-source-choice="${k}" ${f.sources.includes(k)?"checked":""}>${t("entry.source."+k)}</label>`).join("")}</fieldset>
+    <label>${lang("メモ","Notes")}<select data-filter="note">${["","yes","no"].map((k,i)=>renderOption(k,f.note||"",lang(["すべて","あり","なし"][i],["All","With notes","Without notes"][i]))).join("")}</select></label>
+    <label>${lang("並べ替え","Sort")}<select data-filter="sort">${["","old","light","heavy"].map((k,i)=>renderOption(k,f.sort||"",lang(["新しい順","古い順","軽い順","重い順"][i],["Newest","Oldest","Lightest","Heaviest"][i]))).join("")}</select></label>
+  </details>`;
+}
+
 function matchingRecords() {
-  return filterRecordsByDateRange(filterRecords(state.records, recordSearchQuery), recordDateFrom, recordDateTo);
+  const matches = filterRecords(state.records, recordSearchQuery, key => String(t("entry.source." + key)));
+  return selectHistory(recordDateFrom || recordDateTo ? filterRecordsByDateRange(matches, recordDateFrom, recordDateTo) : matches, extraFilters);
 }
 
 function updateRecordList() {
@@ -2111,45 +2184,32 @@ function updateRecordList() {
   app.querySelectorAll('.export-grid [data-action^="export-"]').forEach(button => {
     button.disabled = !filtered.length;
   });
-  const reversed = filtered.slice().reverse();
-  const hasFilter = Boolean(recordSearchQuery.trim() || recordDateFrom || recordDateTo);
+  const hasFilter = Boolean(recordSearchQuery.trim() || recordDateFrom || recordDateTo || extraFilters.sources.length || Object.entries(extraFilters).some(([k,v])=>k!=="sources" && v));
   const toggle = app.querySelector('[data-action="toggle-records"]');
   if (toggle) toggle.style.display = hasFilter ? "none" : "";
-  const count = t(hasFilter ? "records.searchResult" : "records.total").replace("{count}", filtered.length);
+  const count = t(hasFilter ? "records.searchResult" : "records.total").replace("{count}", filtered.length)
+    + (hasFilter ? " / " + recordCount(state.records.length) + lang("（除外 "," (excluded ") + (state.records.length-filtered.length) + ")" : "");
   const average = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
-  app.querySelector("#recordSummary").textContent = average === null ? count : count + " · " + t("chart.avg") + " " + formatWeight(average);
+  app.querySelector("#recordSummary").textContent = (average === null ? count : count + " · " + t("chart.avg") + " " + formatWeight(average)) + extraFilters.sources.map(k=>" · "+t("entry.source."+k)).join("");
   if (!filtered.length) {
     list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
     return;
   }
   const size = showAllRecords || hasFilter ? 50 : 5;
-  pageIndex = Math.min(pageIndex, Math.floor((reversed.length - 1) / size));
-  const displayed = reversed.slice(pageIndex * size, (pageIndex + 1) * size);
-
-  // Find all-time min/max for badge display (only when 3+ records)
-  let minDt = null;
-  let maxDt = null;
-  if (state.records.length >= 3) {
-    let minWt = Infinity;
-    let maxWt = -Infinity;
-    for (const r of state.records) {
-      if (r.wt < minWt) { minWt = r.wt; minDt = r.dt; }
-      if (r.wt > maxWt) { maxWt = r.wt; maxDt = r.dt; }
-    }
-  }
-
-  // Build dt→index map for O(1) lookup instead of O(n) indexOf
-  const dtIndex = new Map(state.records.map((r, i) => [r.dt, i]));
+  pageIndex = Math.min(pageIndex, Math.floor((filtered.length - 1) / size));
+  const displayed = historyPage(filtered, pageIndex, size, extraFilters.sort);
+  if (indexed?.rows !== state.records) indexed = indexHistory(state.records);
+  const {low, high, positions} = indexed;
   list.innerHTML = displayed.map((record) => {
-    const idx = dtIndex.get(record.dt) ?? -1;
+    const idx = positions.get(record) ?? -1;
     const prevRecord = idx > 0 ? state.records[idx - 1] : null;
     let badge = null;
-    if (record.dt === minDt) badge = { type: "best", icon: "⭐", label: t("records.best") };
-    else if (record.dt === maxDt) badge = { type: "highest", icon: "📍", label: t("records.highest") };
+    if (state.records.length >= 3 && low !== high && record.wt === low) badge = { type: "best", icon: "↓", label: lang("最小値","Minimum") };
+    else if (state.records.length >= 3 && low !== high && record.wt === high) badge = { type: "highest", icon: "📍", label: t("records.highest") };
     return renderRecord(record, prevRecord, badge);
   }).join("");
-  if (size === 50 && reversed.length > size) {
-    const pages = Math.ceil(reversed.length / size);
+  if (size === 50 && filtered.length > size) {
+    const pages = Math.ceil(filtered.length / size);
     list.insertAdjacentHTML("beforeend", `<div class="row"><button class="btn secondary" data-page="-1" ${pageIndex ? "" : "disabled"}>${lang("前へ","Previous")}</button>
       <span>${pageIndex + 1} / ${pages}</span><button class="btn secondary" data-page="1" ${pageIndex + 1 < pages ? "" : "disabled"}>${lang("次へ","Next")}</button></div>`);
     list.querySelectorAll("[data-page]").forEach(button => button.onclick = () => {
@@ -2177,6 +2237,76 @@ function renderPickerDecOptions(selected) {
 }
 
 function bindEvents() {
+  const jump = ym => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return;
+    calendarYear = Number(ym.slice(0,4));
+    calendarMonth = Number(ym.slice(5))-1;
+    render();
+  };
+  app.querySelector("#jumpMonth")?.addEventListener("change",e=>jump(e.target.value));
+  app.querySelector('[data-action="oldest"]')?.addEventListener("click",()=>jump(state.records[0].dt.slice(0,7)));
+  app.querySelector('[data-action="month-records"]')?.addEventListener("click",()=>{
+    const ym = app.querySelector("#jumpMonth").value;
+    recordSearchQuery = "";
+    extraFilters = {sources:[]};
+    recordDateFrom = ym+"-01";
+    recordDateTo = ym+"-"+new Date(calendarYear,calendarMonth+1,0).getDate();
+    activeTab = "records";
+    pageIndex = 0;
+    render();
+  });
+  app.querySelectorAll("[data-missing]").forEach(b=>b.onclick=()=>app.querySelector(`[data-day="${b.dataset.missing}"]`)?.click());
+  app.querySelectorAll("[data-offset]").forEach(b=>b.onclick=()=>{
+    const dt = new Date(Date.parse(state.form.date || todayLocal()) + Number(b.dataset.offset)*86400000).toISOString().slice(0,10);
+    if (!isValidISODate(dt) || dt>todayLocal()) return;
+    explicitDate = dt !== todayLocal();
+    state.form.date = dt;
+    render();
+  });
+  app.querySelector('[data-action="clear-entry"]')?.addEventListener("click",()=>{
+    if (!window.confirm(lang("未保存の入力をクリアしますか？","Clear the unsaved form?"))) return;
+    stopCapture();
+    weightSource = activeEntryMode = "manual";
+    explicitDate = false;
+    state.form = {...pickerValue(65),weight:"",bodyFat:"",note:"",date:todayLocal(),imageName:""};
+    quickWeight = state.records.at(-1)?.wt ?? 65;
+    render();
+  });
+  app.querySelector('[data-action="copy-last"]')?.addEventListener("click",()=>{
+    const last = state.records.at(-1);
+    openSheet(last.dt, [["wt",t("entry.weight"),last.wt],["bf",t("bodyFat.label"),last.bf],["note",t("entry.note"),last.note]]
+      .filter(([, ,v])=>v!==null && v!==undefined && v!=="")
+      .map(([k,label,v])=>`<label class="replace-option"><input type="checkbox" name="${k}" ${k==="wt"?"checked":""}>${label} · ${escapeAttr(v)}</label>`).join(""),
+      lang("今日の下書きに反映","Copy to today"), fields=>{
+        stopCapture();
+        explicitDate = false;
+        weightSource = activeEntryMode = "manual";
+        state.form.date = todayLocal();
+        if (fields.has("wt")) Object.assign(state.form,pickerValue(last.wt),{weight:String(last.wt)});
+        if (fields.has("bf")) state.form.bodyFat = String(last.bf);
+        if (fields.has("note")) state.form.note = last.note;
+        render();
+      });
+  });
+  const direct = app.querySelector("#numberWeight");
+  if (direct) {
+    direct.oninput = event => {
+      if (event.isComposing) return;
+      state.form.weight = direct.value;
+      weightSource = "manual";
+      voiceTranscript = "";
+      const weight = validateWeight(direct.value);
+      if (weight.valid) {
+        Object.assign(state.form, pickerValue(weight.weight),{weight:direct.value});
+        app.querySelector("#pickerInt").value = state.form.pickerInt;
+        app.querySelector("#pickerDec").value = state.form.pickerDec;
+      }
+      refreshWeight();
+    };
+    direct.oncompositionend = direct.oninput;
+    direct.onkeydown = event=>{ if (event.key==="Enter" && !event.isComposing) saveRecordFromPicker(); };
+    refreshWeight();
+  }
   app.querySelector("#skipRecorded")?.addEventListener("change", e => { reminderDraft.skipRecorded = e.target.checked; });
   app.querySelector('[data-action="reset-all"]')?.addEventListener("click", () => resetData(true));
   app.querySelector(".calendar-grid")?.addEventListener("click", event => {
@@ -2184,6 +2314,7 @@ function bindEvents() {
     if (!date || date > todayLocal()) return;
     if (state.records.some(r => r.dt === date)) return editRecord(date);
     state.form.date = date;
+    explicitDate = date !== todayLocal();
     activeTab = "input";
     activeEntryMode = weightSource = "manual";
     render();
@@ -2197,6 +2328,7 @@ function bindEvents() {
   app.querySelectorAll("[data-tab]").forEach((button) => {
     button.addEventListener("click", () => {
       if (!lastUndoState) statusMessage = "";
+      if (activeTab === "input" && button.dataset.tab !== "input") stopCapture();
       activeTab = button.dataset.tab;
       render();
       window.scrollTo(0, 0);
@@ -2207,13 +2339,14 @@ function bindEvents() {
     button.addEventListener("keydown", event => {
       const keys = {ArrowLeft: (index + buttons.length - 1) % buttons.length,
         ArrowRight: (index + 1) % buttons.length, Home: 0, End: buttons.length - 1};
-      if (!Object.hasOwn(keys, event.key)) return;
+      if (!Object.prototype.hasOwnProperty.call(keys, event.key)) return;
       event.preventDefault();
       const next = buttons[keys[event.key]];
       next.click();
       app.querySelector(`[data-mode="${next.dataset.mode}"]`)?.focus();
     });
     button.addEventListener("click", () => {
+      if (button.dataset.mode !== activeEntryMode) stopCapture();
       activeEntryMode = button.dataset.mode;
       render();
     });
@@ -2233,7 +2366,10 @@ function bindEvents() {
   app.querySelector('[data-action="toggle-records"]')?.addEventListener("click", () => {
     showAllRecords = !showAllRecords;
     pageIndex = 0;
-    render();
+    const toggle = app.querySelector('[data-action="toggle-records"]');
+    toggle.textContent = t(showAllRecords ? "records.showLess" : "records.showAll");
+    toggle.setAttribute("aria-expanded", String(showAllRecords));
+    updateRecordList();
   });
   app.querySelector('[data-action="toggle-monthly"]')?.addEventListener("click", () => {
     showMonthlyStats = !showMonthlyStats;
@@ -2244,21 +2380,28 @@ function bindEvents() {
     render();
   });
   app.querySelector('[data-action="copy-share"]')?.addEventListener("click", () => {
-    const goal = Number(state.settings.goalWeight);
-    const heightCm = state.profile?.heightCm || 0;
-    const d = calcShareText(state.records, goal, heightCm);
-    if (!d) return;
-    const txt = [
-      `${t("sht.current")}: ${d.currentWt}kg`,
-      `${t("sht.change")}: ${d.sign}${d.change}kg (${d.days}${t("sht.days")})`,
-      d.streak > 1 ? `${t("sht.streak")}: ${d.streak}${t("sht.days")}` : "",
-      d.bmi ? `BMI: ${d.bmi}` : "",
-      d.goalPct != null ? `${t("sht.goal")}: ${d.goalPct}%` : "",
-    ].filter(Boolean).join("\n");
-    navigator.clipboard.writeText(txt).then(() => setStatus(t("sht.copied"))).catch(() => {});
+    const txt = shareLines().join("\n");
+    const fallback = () => openSheet(lang("手動でコピー","Copy manually"),
+      `<textarea readonly rows="6">${escapeAttr(txt)}</textarea>`,lang("閉じる","Close"),()=>{});
+    if (!navigator.clipboard?.writeText) return fallback();
+    navigator.clipboard.writeText(txt).then(() => setStatus(t("sht.copied"))).catch(fallback);
   });
   app.querySelector("#recordSearch")?.addEventListener("input", (e) => {
+    if (e.isComposing) return;
     recordSearchQuery = e.target.value;
+    pageIndex = 0;
+    updateRecordList();
+  });
+  app.querySelector("#recordSearch")?.addEventListener("compositionend", e => {
+    recordSearchQuery = e.target.value;
+    pageIndex = 0;
+    updateRecordList();
+  });
+  app.querySelector("#advanced")?.addEventListener("input", ({target}) => {
+    const key = target.dataset.filter;
+    if (key) extraFilters[key] = target.type === "checkbox" ? target.checked : target.value;
+    else extraFilters.sources = Array.from(app.querySelectorAll("[data-source-choice]:checked"), el=>el.dataset.sourceChoice);
+    if (key === "emptyFat") app.querySelectorAll('[data-filter^="b"]').forEach(el=>el.disabled=extraFilters.emptyFat);
     pageIndex = 0;
     updateRecordList();
   });
@@ -2268,12 +2411,17 @@ function bindEvents() {
     recordDateTo = to;
     app.querySelector("#dateRangeFrom").value = from;
     app.querySelector("#dateRangeTo").value = to;
-    updateRecordList();
+    clearTimeout(rangeTimer);
+    rangeTimer = setTimeout(updateRecordList, 140);
   }
   app.querySelector("#dateRangeFrom")?.addEventListener("change", ({target: {value}}) => {
+    if (recordDateTo && value > recordDateTo && !window.confirm(lang("終了日も変更しますか？","Move the end date too?") + " " + value))
+      return applyRange(recordDateFrom, recordDateTo);
     applyRange(value, recordDateTo && value > recordDateTo ? value : recordDateTo);
   });
   app.querySelector("#dateRangeTo")?.addEventListener("change", ({target: {value}}) => {
+    if (value && value < recordDateFrom && !window.confirm(lang("開始日も変更しますか？","Move the start date too?") + " " + value))
+      return applyRange(recordDateFrom, recordDateTo);
     applyRange(value && value < recordDateFrom ? value : recordDateFrom, value);
   });
   app.querySelectorAll("[data-days]").forEach((button) => {
@@ -2284,8 +2432,10 @@ function bindEvents() {
   });
   app.querySelector('[data-action="reset-filters"]')?.addEventListener("click", () => {
     recordSearchQuery = "";
-    app.querySelector("#recordSearch").value = "";
-    applyRange("", "");
+    extraFilters = {sources:[]};
+    recordDateFrom = recordDateTo = "";
+    pageIndex = 0;
+    render();
   });
   app.querySelectorAll('[data-action="export-excel"]').forEach((b) => b.addEventListener("click", exportExcel));
   app.querySelectorAll('[data-action="export-csv"]').forEach((b) => b.addEventListener("click", exportCSV));
@@ -2296,9 +2446,13 @@ function bindEvents() {
   document.getElementById("csvImportInput")?.addEventListener("change", event => readImport(event, true));
   app.querySelector('[data-action="save-goal"]')?.addEventListener("click", saveGoal);
   app.querySelector('[data-action="save-reminder"]')?.addEventListener("click", saveReminder);
-  app.querySelector('[data-action="google-backup"]')?.addEventListener("click", googleBackup);
-  app.querySelector('[data-action="google-restore"]')?.addEventListener("click", googleRestore);
+  if (savingReminder) app.querySelectorAll('#skipRecorded,#reminderEnabled,#reminderTime,[data-action="save-reminder"]').forEach(field => field.disabled = true);
   app.querySelector('[data-action="undo"]')?.addEventListener("click", undoLastSave);
+  app.querySelector('[data-action="detach-photo"]')?.addEventListener("click",()=>{
+    clearPhoto();
+    activeEntryMode = "manual";
+    render();
+  });
   app.querySelector('[data-action="zoom-photo"]')?.addEventListener("click", handlePhotoZoom);
   app.querySelector('[data-action="cal-prev"]')?.addEventListener("click", () => {
     calendarMonth--;
@@ -2331,6 +2485,7 @@ function bindEvents() {
       quickWeight = Math.max(20, Math.min(300, quickWeight));
       const display = document.getElementById("quickDisplay");
       if (display) display.textContent = `${quickWeight.toFixed(1)} kg`;
+      refreshWeight();
     });
   });
 
@@ -2343,16 +2498,11 @@ function bindEvents() {
     });
   });
 
-  app.querySelectorAll("[data-chart-period]").forEach((button) => {
-    button.addEventListener("click", () => {
-      chartPeriod = button.dataset.chartPeriod;
-      render();
-    });
-  });
-
+  bindChart();
   app.querySelectorAll("[data-date-shortcut]").forEach((button) => {
     button.addEventListener("click", () => {
       const key = button.dataset.dateShortcut;
+      explicitDate = key === "yesterday";
       if (key === "yesterday") {
         const d = new Date();
         d.setDate(d.getDate() - 1);
@@ -2369,13 +2519,14 @@ function bindEvents() {
     const edit = event.target.closest("[data-edit-date]");
     if (edit) return editRecord(edit.dataset.editDate);
     const button = event.target.closest("[data-delete-date]");
-    if (!button || !window.confirm(t("confirm.deleteRecord"))) return;
+    const selected = button && state.records.find(r => r.dt === button.dataset.deleteDate);
+    if (!selected || !window.confirm(t("confirm.deleteRecord") + "\n" + selected.dt + " · " + selected.wt + "kg")) return;
     if (!commitRecords(state.records.filter(r => r.dt !== button.dataset.deleteDate))) return;
     if (!state.records.length) recordSearchQuery = recordDateFrom = recordDateTo = "";
     showUndoSnackbar(t("records.deleted"));
   });
 
-  app.querySelector('[data-action="share-chart"]')?.addEventListener("click", shareChart);
+
 
   // Rainbow overlay click to dismiss
   document.getElementById("rainbowOverlay")?.addEventListener("click", () => {
@@ -2383,7 +2534,16 @@ function bindEvents() {
     document.getElementById("rainbowOverlay")?.remove();
   });
 
-  app.querySelectorAll("[data-theme-pick]").forEach((button) => {
+  app.querySelectorAll("[data-theme-pick]").forEach((button,index,buttons) => {
+    button.tabIndex = button.getAttribute("aria-checked") === "true" ? 0 : -1;
+    button.onkeydown = e => {
+      const step = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-1,ArrowDown:1}[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const next = buttons[(index + buttons.length + step) % buttons.length];
+      next.click();
+      app.querySelector(`[data-theme-pick="${next.dataset.themePick}"]`)?.focus();
+    };
     button.addEventListener("click", () => {
       if (blocked || conflict) return setStatus(t("status.storageError"), "error");
       const theme = button.dataset.themePick;
@@ -2396,6 +2556,7 @@ function bindEvents() {
 
   app.querySelectorAll("[data-note-tag]").forEach((button) => {
     button.addEventListener("click", () => {
+      const caret = app.querySelector("#entryNote").selectionStart;
       const next = toggleNoteTag(state.form.note, button.dataset.noteTag);
       if (next === state.form.note.trim()) {
         const left = 100 - state.form.note.length;
@@ -2403,6 +2564,9 @@ function bindEvents() {
       }
       state.form.note = next;
       render();
+      const note = app.querySelector("#entryNote");
+      note.focus({preventScroll:true});
+      note.setSelectionRange(caret,caret);
     });
   });
 
@@ -2430,37 +2594,25 @@ function handleFieldInput(event) {
   if (name === "pickerInt" || name === "pickerDec") {
     weightSource = "manual";
     voiceTranscript = "";
-  }
-  if (name === "pickerInt") {
-    state.form.pickerInt = parseInt(value, 10);
+    state.form[name] = Number(value);
+    if (state.form.pickerInt === 300) state.form.pickerDec = 0;
     state.form.weight = `${state.form.pickerInt}.${state.form.pickerDec}`;
-    render();
-    return;
-  }
-
-  if (name === "pickerDec") {
-    state.form.pickerDec = parseInt(value, 10);
-    state.form.weight = `${state.form.pickerInt}.${state.form.pickerDec}`;
-    render();
+    app.querySelector("#pickerDec").value = state.form.pickerDec;
+    app.querySelector("#numberWeight").value = state.form.weight;
+    refreshWeight();
     return;
   }
 
   if (["weight", "date", "bodyFat", "note"].includes(name)) {
     state.form = { ...state.form, [name]: value };
+    if (name === "note") app.querySelector("#noteLeft").textContent = (100-value.length)+"/100";
+    if (name === "date") explicitDate = value !== todayLocal();
     if (name === "date" && event.type === "change") render();
     return;
   }
 
-  if (name === "language") {
-    state.settings.language = value;
-    t = createTranslator(value);
-    render();
-    return;
-  }
-
-  if (name === "theme" || name === "chartStyle") {
-    state.settings[name] = value;
-    render();
+  if (name === "language" || name === "chartStyle") {
+    settingsDraft[name] = value;
     return;
   }
 
@@ -2486,11 +2638,10 @@ function handleFieldInput(event) {
   }
 
   if (name === "autoTheme") {
-    state.settings.autoTheme = value === "true";
-    if (state.settings.autoTheme) {
-      applySystemTheme();
-    }
-    persist();
+    const settings = {...state.settings, autoTheme: value === "true"};
+    delete settings._savedTheme;
+    if (!persist({settings})) return setStatus(t("status.storageError"),"error");
+    state.settings = settings;
     render();
     return;
   }
@@ -2517,15 +2668,19 @@ function saveProfile() {
 }
 
 function saveSettings() {
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-  updateLanguage(state.settings.language);
+  const {language, chartStyle} = settingsDraft;
+  const settings = {...state.settings, language, chartStyle};
+  if (!persist({settings})) return setStatus(t("status.storageError"), "error");
+  state.settings = settings;
+  t = createTranslator(language);
   setStatus(t("settings.saved"));
+  if (isNativePlatform && settings.reminderEnabled)
+    queueReminder(true, settings.reminderTime, settings.skipRecorded, true)
+      .catch(() => setStatus(t("reminder.failed"), "error"));
 }
 
 function checkRainbow(newWeight, previous) {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
   const lastRecord = previous.at(-1);
@@ -2547,10 +2702,31 @@ function checkRainbow(newWeight, previous) {
   }
 }
 
+function refreshWeight() {
+  const {weight,pickerInt,pickerDec,date} = state.form;
+  const result = validateWeight(weight || `${pickerInt}.${pickerDec}`);
+  const value = result.weight;
+  const precise = result.valid && !Number.isInteger(value*10);
+  app.querySelector("#pickerDec").disabled = pickerInt === 300;
+  app.querySelector("#weightHint").textContent = !result.valid ? t(result.error)
+    : precise ? lang("直接入力の小数第2位まで保存します。","Both decimals will be saved.")
+    : pickerInt === 300 ? lang("上限は300.0kgです","Maximum 300.0kg") : "";
+  const button = app.querySelector('[data-action="save-record"]');
+  button.textContent = [t("entry.save"),date,result.valid ? value.toFixed(precise?2:1)+"kg" : "—"].join(" · ");
+  button.disabled = !result.valid;
+  app.querySelector('[data-action="quick-save"]').textContent = [t("quick.save"),date,quickWeight.toFixed(1)+"kg"].join(" · ");
+  const bmi = calculateBMI(value,state.profile.heightCm);
+  app.querySelector(".save-meta .helper").textContent = bmi ? t("entry.bmiReady")+" · "+formatBMI(bmi) : "";
+  const diff = value - state.records.at(-1)?.wt;
+  app.querySelector("#weightPreview").innerHTML = !Number.isFinite(diff) ? "" : `<div class="entry-preview">
+    <span class="entry-preview-diff ${diff>0?"positive":diff<0?"negative":"zero"}">${signedWeight(diff)} ${t("entry.preview.vsLast")}</span>
+    ${Math.abs(diff)>=2 ? `<span class="entry-preview-warn">${t("entry.preview.large")}</span>` : ""}</div>`;
+}
+
 function saveRecordFromPicker() {
-  const weight = state.form.pickerInt + state.form.pickerDec / 10;
-  state.form.weight = weight.toFixed(1);
-  saveRecordWithWeight(weight, weightSource);
+  const result = validateWeight(state.form.weight || `${state.form.pickerInt}.${state.form.pickerDec}`);
+  if (!result.valid) return setStatus(t(result.error),"error");
+  saveRecordWithWeight(result.weight, weightSource);
 }
 
 function quickSaveRecord() {
@@ -2599,22 +2775,22 @@ function saveRecordWithWeight(weight, source) {
     weight: weightResult.weight,
     profile: profileForRecord,
     source,
-    imageName: state.form.imageName,
+    imageName: source === "photo" ? state.form.imageName : "",
     bodyFat: bfResult.bodyFat,
     note: state.form.note,
   });
 
   const updated = upsertRecord(state.records, record);
   if (!commitRecords(updated)) return;
+  explicitDate = false;
   if (!existing && record.dt > (previous.at(-1)?.dt ?? "")) checkRainbow(weightResult.weight, previous);
-  imagePreviewUrl = "";
-  detectedWeights = [];
+  stopCapture();
   activeEntryMode = weightSource = "manual";
   voiceTranscript = "";
   state.form = {
     ...state.form,
     date: todayLocal(),
-    ...pickerValue(weightResult.weight),
+    ...pickerValue(quickWeight),
     imageName: "",
     bodyFat: "",
     note: "",
@@ -2632,7 +2808,7 @@ function showUndoSnackbar(message) {
   undoTimer = setTimeout(() => {
     lastUndoState = null;
     undoTimer = null;
-    if (statusMessage === message) {
+    if (statusMessage === message || statusKind === "ok") {
       statusMessage = "";
       document.getElementById("feedback")?.remove();
     } else {
@@ -2643,6 +2819,7 @@ function showUndoSnackbar(message) {
 
 function undoLastSave() {
   if (!lastUndoState) return;
+  clearTimeout(undoTimer);
   const {records, profile, settings, quickWeight: oldWeight} = lastUndoState;
   if (!persist({records, profile, settings}, ["records", ...(profile ? ["profile"] : []), ...(settings ? ["settings"] : [])])) {
     setStatus(t("status.storageError"), "error");
@@ -2652,142 +2829,98 @@ function undoLastSave() {
   applyRestored(profile, settings);
   refreshReminder();
   quickWeight = oldWeight;
+  Object.assign(state.form, pickerValue(quickWeight));
+  weightSource = "manual";
   lastUndoState = null;
   clearTimeout(undoTimer);
   setStatus(t("undo.done"));
 }
 
-async function preprocessImageForOCR(source) {
-  // Enhance contrast and sharpen to improve OCR accuracy for scale displays
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return source;
-  let bitmap;
-  if (source instanceof Blob || source instanceof File) {
-    bitmap = await createImageBitmap(source);
-  } else {
-    bitmap = source;
-  }
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  ctx.drawImage(bitmap, 0, 0);
-
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const data = imageData.data;
-
-  // Convert to grayscale and increase contrast
-  for (let i = 0; i < data.length; i += 4) {
-    const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    // Increase contrast: shift values away from middle
-    const contrast = 1.5;
-    const adjusted = Math.min(255, Math.max(0, ((gray - 128) * contrast) + 128));
-    // Threshold for clearer text
-    const threshold = adjusted > 128 ? 255 : 0;
-    data[i] = threshold;
-    data[i + 1] = threshold;
-    data[i + 2] = threshold;
-  }
-  ctx.putImageData(imageData, 0, 0);
-  return await createImageBitmap(canvas);
-}
-
-async function detectWeightsFromImage(source) {
-  if (!supportsTextDetection) return [];
-  try {
-    const detector = new window.TextDetector();
-    // Try with original image first
-    let bitmap;
-    if (source instanceof Blob || source instanceof File) {
-      bitmap = await createImageBitmap(source);
-    } else {
-      bitmap = source;
-    }
-    const textBlocks = await detector.detect(bitmap);
-    let extracted = textBlocks.map((block) => block.rawValue || "").join(" ");
-    let candidates = extractWeightCandidates(extracted);
-
-    // If no candidates found, try with preprocessed image
-    if (candidates.length === 0) {
-      const enhanced = await preprocessImageForOCR(source);
-      const enhancedBlocks = await detector.detect(enhanced);
-      extracted = enhancedBlocks.map((block) => block.rawValue || "").join(" ");
-      candidates = extractWeightCandidates(extracted);
-    }
-
-    return candidates;
-  } catch {
-    return [];
-  }
-}
-
-async function handlePhotoSelection(event) {
-  const [file] = event.target.files || [];
-  if (!file) return;
-
-  if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-  imagePreviewUrl = URL.createObjectURL(file);
-  state.form.imageName = file.name;
+function clearPhoto() {
+  photoSession++;
+  if (imagePreviewUrl.startsWith("blob:")) URL.revokeObjectURL(imagePreviewUrl);
+  imagePreviewUrl = "";
+  state.form.imageName = "";
   detectedWeights = [];
+  if (weightSource === "photo") weightSource = "manual";
+}
 
-  const candidates = await detectWeightsFromImage(file);
-  detectedWeights = candidates;
-  const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt ?? null);
-  if (picked) {
-    weightSource = "photo";
-    Object.assign(state.form, pickerValue(picked));
+function stopVoice() {
+  voiceSession++;
+  listening = false;
+  if (recognition) {
+    recognition.onstart = recognition.onresult = recognition.onend = recognition.onerror = null;
+    try { recognition.abort(); } catch { /* Already ended. */ }
+    recognition = null;
   }
+  if (voiceActive && isNativePlatform) NativeSpeechRecognition.stop().catch(() => {});
+  voiceActive = false;
+}
 
-  if (candidates.length > 0) {
-    setStatus(t("status.photoReady"));
-  } else if (supportsTextDetection) {
-    setStatus(t("status.photoNoDetection"));
-  } else {
-    setStatus(t("entry.photoFallback"));
+function stopCapture() {
+  stopVoice();
+  clearPhoto();
+  voiceTranscript = "";
+}
+
+async function detectWeightsFromImage(blob) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1,Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1,Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d");
+    const detector = new window.TextDetector();
+    for (const filter of ["none", "grayscale(1) contrast(170%)"]) {
+      ctx.filter = filter;
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const blocks = await detector.detect(canvas);
+      const candidates = extractWeightCandidates(blocks.map(b => b.rawValue).join(" "));
+      if (candidates.length) return candidates;
+    }
+    return [];
+  } finally {
+    bitmap.close();
   }
+}
+
+async function readPhoto(url, name, blob) {
+  clearPhoto();
+  const current = photoSession;
+  imagePreviewUrl = url;
+  state.form.imageName = name;
   render();
+  if (!supportsTextDetection) return;
+  try {
+    const candidates = await detectWeightsFromImage(blob || await (await fetch(url)).blob());
+    if (current !== photoSession) return;
+    detectedWeights = candidates;
+    const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt);
+    if (picked) {
+      weightSource = "photo";
+      Object.assign(state.form, pickerValue(picked));
+    }
+    setStatus(t(picked ? "status.photoReady" : "status.photoNoDetection"));
+  } catch {
+    if (current === photoSession) setStatus(lang("画像を開けません。別の写真を選んでください。","Unable to read this image. Try another photo."),"error");
+  }
+}
+
+function handlePhotoSelection(event) {
+  const file = event.target.files?.[0];
+  if (file) readPhoto(URL.createObjectURL(file),file.name,file);
 }
 
 async function pickNativePhoto(source) {
+  const token = ++photoSession;
   try {
-    const photo = await Camera.getPhoto({
-      resultType: CameraResultType.Uri,
-      source,
-      quality: 92,
-      correctOrientation: true,
-      promptLabelHeader: t("entry.photo"),
-      promptLabelCancel: t("camera.cancel"),
-      promptLabelPhoto: t("camera.photo"),
-      promptLabelPicture: t("camera.picture"),
-    });
-
-    imagePreviewUrl = photo.webPath || "";
-    state.form.imageName = photo.path?.split("/").pop() || "camera-photo.jpeg";
-    detectedWeights = [];
-
-    if (photo.webPath) {
-      try {
-        const response = await fetch(photo.webPath);
-        const blob = await response.blob();
-        const candidates = await detectWeightsFromImage(blob);
-        detectedWeights = candidates;
-        const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt ?? null);
-        if (picked) {
-          weightSource = "photo";
-          Object.assign(state.form, pickerValue(picked));
-        }
-      } catch {
-        detectedWeights = [];
-      }
-    }
-
-    activeEntryMode = "photo";
-    setStatus(detectedWeights.length ? t("status.photoReady") : t("status.photoNoDetection"));
-  } catch {
-    setStatus(t("status.permissionDenied"), "error");
-    return;
+    const photo = await Camera.getPhoto({resultType:CameraResultType.Uri,source,quality:92,width:1600,correctOrientation:true});
+    if (token !== photoSession || !photo.webPath) return;
+    await readPhoto(photo.webPath,photo.path?.split("/").pop() || "camera-photo.jpeg");
+  } catch (error) {
+    if (token === photoSession && !/cancel|キャンセル/i.test(error.message)) setStatus(t("status.permissionDenied"),"error");
   }
-
-  render();
 }
 
 async function toggleVoiceInput() {
@@ -2802,13 +2935,12 @@ async function toggleVoiceInput() {
   }
 
   if (voiceActive) {
-    recognition?.stop();
-    recognition = null;
-    voiceActive = false;
+    stopVoice();
     render();
     return;
   }
 
+  try {
   recognition = new BrowserSpeechRecognition();
   recognition.processLocally = true;
   recognition.lang = state.settings.language === "ja" ? "ja-JP" : "en-US";
@@ -2834,9 +2966,9 @@ async function toggleVoiceInput() {
     render();
   };
 
-  recognition.onerror = () => {
-    voiceActive = false;
-    setStatus(t("status.voiceError"), "error");
+  recognition.onerror = event => {
+    stopVoice();
+    setStatus(event.error === "not-allowed" ? t("status.permissionDenied") : lang("kg単位でもう一度話してください。","Try speaking again in kilograms."), "error");
   };
 
   recognition.onend = () => {
@@ -2844,67 +2976,53 @@ async function toggleVoiceInput() {
     render();
   };
 
-  try { recognition.start(); }
-  catch { setStatus(t("status.voiceError"), "error"); }
+  recognition.start();
+  } catch { stopVoice(); setStatus(t("status.voiceError"), "error"); }
 }
 
 async function toggleNativeVoiceInput() {
+  if (voiceActive || listening) { stopVoice(); render(); return; }
+  const token = ++voiceSession;
+  const language = state.settings.language === "ja" ? "ja-JP" : "en-US";
+  listening = true;
   try {
-    if (voiceActive) {
-      await NativeSpeechRecognition.stop();
-      voiceActive = false;
-      render();
-      return;
-    }
-
-    const available = await NativeSpeechRecognition.available({language: state.settings.language === "ja" ? "ja-JP" : "en-US"});
-    if (!available.available) {
-      setStatus(t("entry.voiceUnsupported"), "error");
-      return;
-    }
-
+    const available = await NativeSpeechRecognition.available({language});
+    if (token !== voiceSession) return;
+    if (!available.available) return setStatus(t("entry.voiceUnsupported"),"error");
     const permissions = await NativeSpeechRecognition.requestPermissions();
-    if (
-      permissions.speechRecognition !== "granted"
-      || permissions.microphone !== "granted"
-    ) {
-      setStatus(t("status.permissionDenied"), "error");
-      return;
-    }
-
-    if (!nativeSpeechListenersReady) {
-      await NativeSpeechRecognition.removeAllListeners();
-      await NativeSpeechRecognition.addListener("partialResults", ({ matches }) => {
-        const choice = matches?.find(text => parseVoiceWeight(text, state.records.at(-1)?.wt));
-        voiceTranscript = choice || matches?.[0] || "";
-        const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
-        if (weight) {
-          weightSource = "voice";
-          Object.assign(state.form, pickerValue(weight));
-        }
-        render();
-      });
-      await NativeSpeechRecognition.addListener("listeningState", ({ status }) => {
-        voiceActive = status === "started";
-        render();
-      });
-      nativeSpeechListenersReady = true;
-    }
-
-    activeEntryMode = "voice";
-    voiceTranscript = "";
-    await NativeSpeechRecognition.start({
-      language: state.settings.language === "ja" ? "ja-JP" : "en-US",
-      maxResults: 1,
-      partialResults: true,
-      popup: false,
-      prompt: t("entry.voice"),
+    if (token !== voiceSession) return;
+    if (permissions.speechRecognition !== "granted" || permissions.microphone !== "granted")
+      return setStatus(t("status.permissionDenied"),"error");
+    await NativeSpeechRecognition.removeAllListeners();
+    if (token !== voiceSession) return;
+    await NativeSpeechRecognition.addListener("partialResults", ({matches}) => {
+      if (token !== voiceSession) return;
+      voiceTranscript = matches?.find(text => parseVoiceWeight(text, state.records.at(-1)?.wt)) || matches?.[0] || "";
+      const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
+      if (weight) {
+        weightSource = "voice";
+        Object.assign(state.form, pickerValue(weight));
+      }
+      render();
     });
+    await NativeSpeechRecognition.addListener("listeningState", ({status}) => {
+      if (token !== voiceSession) return;
+      voiceActive = status === "started";
+      if (!voiceActive) { listening = false; voiceSession++; }
+      if (status === "failed") return setStatus(lang("音声を認識できませんでした。再度お試しください。","Recognition failed. Please try again."),"error");
+      render();
+    });
+    if (token !== voiceSession) return;
+    voiceTranscript = "";
     voiceActive = true;
-    render();
+    await NativeSpeechRecognition.start({language,maxResults:5,partialResults:true});
+    if (token === voiceSession) render();
   } catch {
-    voiceActive = false;
-    setStatus(t("status.voiceError"), "error");
+    if (token !== voiceSession) return;
+    stopVoice();
+    setStatus(t("status.voiceError"),"error");
+  } finally {
+    if (token === voiceSession) listening = false;
   }
 }
 
@@ -2923,6 +3041,7 @@ async function exportExcel() {
       [t("export.header.source")]: r.source ?? "manual",
       [t("export.header.note")]: r.note ?? "",
     }));
+    const XLSX = await import("./excel.js");
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, t("chart.records"));
@@ -2959,30 +3078,63 @@ async function exportCSV() {
 }
 
 function openSheet(title, fields, action, onSubmit) {
+  const origin = document.activeElement;
+  const selector = ["data-edit-date","data-day","data-action"].find(key=>origin?.hasAttribute(key));
   const dialog = document.createElement("dialog");
   dialog.className = "record-sheet";
   dialog.setAttribute("aria-labelledby", "sheetTitle");
   dialog.innerHTML = `<form>
     <h2 id="sheetTitle">${escapeAttr(title)}</h2>
     ${fields}
-    <p role="alert" class="sheet-error"></p>
+    <p id="sheetError" role="alert" class="sheet-error"></p>
     <button type="submit" class="btn save-btn-main">${action}</button>
     <button type="button" class="btn secondary" data-cancel>${t("camera.cancel")}</button>
   </form>`;
   document.body.append(dialog);
   const form = dialog.querySelector("form");
-  form.oninput = () => { dialog.querySelector(".sheet-error").textContent = ""; };
-  const close = () => dialog.remove();
+  form.oninput = e => { e.target.removeAttribute("aria-invalid"); dialog.querySelector(".sheet-error").textContent = ""; };
+  const fallback = !dialog.showModal;
+  const close = () => {
+    if (fallback) { app.inert = false; app.removeAttribute("aria-hidden"); app.style.pointerEvents = ""; }
+    dialog.remove();
+    const replacement = selector && app.querySelector(`[${selector}="${CSS.escape(origin.getAttribute(selector))}"]`);
+    (origin.isConnected ? origin : replacement || app.querySelector("[data-edit-date], #recordSearch, [data-tab]"))?.focus({preventScroll:true});
+  };
   dialog.querySelector("[data-cancel]").onclick = close;
   dialog.addEventListener("close", close);
   form.onsubmit = event => {
     event.preventDefault();
     const error = onSubmit(new FormData(form));
-    if (error) dialog.querySelector(".sheet-error").textContent = error;
+    if (error) {
+      dialog.querySelector(".sheet-error").textContent = error;
+      const field = form.elements.wt && (!validateWeight(form.elements.wt.value).valid ? form.elements.wt
+        : !validateBodyFat(form.elements.bf.value).valid ? form.elements.bf : null);
+      if (field) {
+        field.setAttribute("aria-invalid","true");
+        field.setAttribute("aria-describedby","sheetError");
+        field.focus();
+      }
+    }
     else close();
   };
   if (dialog.showModal) dialog.showModal();
-  else dialog.setAttribute("open", "");
+  else {
+    app.inert = true;
+    app.setAttribute("aria-hidden","true");
+    app.style.pointerEvents = "none";
+    dialog.setAttribute("open","");
+    dialog.setAttribute("role","dialog");
+    dialog.setAttribute("aria-modal","true");
+    dialog.style.cssText = "position:fixed;inset:0;z-index:9999;display:block;margin:auto;height:fit-content;box-shadow:0 0 0 100vmax #0006";
+    const focusable = [...dialog.querySelectorAll("input,textarea,button")];
+    focusable[0].focus();
+    dialog.onkeydown = e => {
+      if (e.key==="Escape") close();
+      if (e.key!=="Tab") return;
+      e.preventDefault();
+      focusable[(focusable.indexOf(document.activeElement)+(e.shiftKey?-1:1)+focusable.length)%focusable.length].focus();
+    };
+  }
 }
 
 function editRecord(date) {
@@ -3000,15 +3152,20 @@ function editRecord(date) {
       source: record.source || "manual", bodyFat: fat.bodyFat, note: fields.get("note"),
       imageName: record.imageName || ""});
     if (record.wt === updated.wt) updated.bmi = record.bmi;
+    else if (record.bmi && !updated.bmi && !window.confirm(lang("身長がないのでBMIを再計算できません。空欄で保存しますか？","Height missing. Save without BMI?"))) return t("profile.height");
     updated.createdAt = record.createdAt;
+    updated.editedAt = new Date().toISOString();
     if (!commitRecords(upsertRecord(state.records, updated))) return t("status.storageError");
-    showUndoSnackbar(t("records.updated"));
+    const visible = matchingRecords().some(r => r.dt === date);
+    showUndoSnackbar(t("records.updated") + (visible ? "" : lang(" · 絞り込み対象外です。条件を解除すると表示されます。"," · Outside current filters. Clear filters to show.")));
   });
 }
 
 function previewImport(rows, errors = [], profile, settings) {
   const validated = profile && typeof profile === "object" && !Array.isArray(profile) ? validateProfile(profile) : null;
   const restored = validated?.valid ? {...validated.profile, heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? ""} : null;
+  const original = state.records;
+  const session = importSession;
   const plan = planImport(state.records, rows, todayLocal(), errors.length, restored?.heightCm || state.profile.heightCm);
   const options = {};
   if (settings && typeof settings === "object") {
@@ -3019,7 +3176,11 @@ function previewImport(rows, errors = [], profile, settings) {
   }
   const labels = {goalWeight:t("goal.title"), theme:t("settings.theme"), language:t("settings.language"), chartStyle:t("settings.chartStyle")};
   const choice = (key, label) => `<label class="replace-option"><input type="checkbox" name="${key}">${escapeAttr(label)}</label>`;
-  const warning = errors.slice(0, 5).map(error => error.split(' "')[0]).join(" · ");
+  const warning = [...errors.slice(0,5).map(error => error.split(' "')[0]),
+    ...[...plan.reasons].map(([key,r]) => lang("行 ","Row ") + r.first + " · " + key + " (" + r.count + ")")].join(" · ");
+  const profileFields = restored ? Object.keys(restored).filter(key => profile[key] != null && profile[key] !== "") : [];
+  const profileLabels = {name:t("profile.name"),heightCm:t("profile.height"),age:t("profile.age"),gender:t("profile.gender")};
+  const repeated = [...plan.variants].filter(([,list])=>list.length>1);
   if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length)
     return setStatus(t("import.empty") + " " + warning, "error");
   const summary = t("import.preview").replace("{new}", plan.added)
@@ -3028,19 +3189,29 @@ function previewImport(rows, errors = [], profile, settings) {
     <p>${summary}</p>
     ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
     ${plan.bmiWarnings.length ? `<p>${lang("BMI不整合のため空欄にします","Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0,5).join(", ")}</p>` : ""}
-    ${plan.duplicates ? choice("replace", t("import.replace")) : ""}
+    ${plan.longNotes.size ? `<p>${lang("メモは100文字までです。中止してファイルを修正できます。","Notes over 100 characters will be shortened. Cancel to edit the file.")} ${[...plan.longNotes].slice(0,6).join(", ")} (${plan.longNotes.size})</p>` : ""}
+    ${plan.skipped ? `<p>${lang("無効行","Invalid")} ${plan.skipped-plan.repeated} · ${lang("ファイル内重複","Repeated rows")} ${plan.repeated}</p>` : ""}
+    ${repeated.map(([date,list])=>`<details><summary>${date} · ${lang("採用する記録","Choose entry")}</summary>
+      ${list.map((r,i)=>`<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i===list.length-1?"checked":""}>${r.wt}kg · ${r.bf ?? "—"}% ${escapeAttr(r.note)}</label>`).join("")}</details>`).join("")}
+    ${plan.duplicates ? choice("replace", t("import.replace")) + `<label class="replace-option"><input type="checkbox" name="preserve" checked>${lang("ファイルにない項目は端末の値を残す","Keep existing values for omitted fields")}</label>` : ""}
     ${restored ? choice("profile", lang("プロフィールを復元 ", "Restore profile ") + [restored.name,restored.heightCm && restored.heightCm+"cm",restored.age].filter(Boolean).join(" · ")) : ""}
+    ${profileFields.length ? `<details><summary>${lang("個別に復元（上の一括選択を外す）","Restore individual fields (leave full restore off)")}</summary>
+      ${profileFields.map(key=>choice("field-"+key,profileLabels[key]+" → "+restored[key])).join("")}</details>` : ""}
     ${Object.keys(options).map(key => choice(key, labels[key] + " → " + (options[key] ?? "—"))).join("")}
     ${settings ? `<p class="helper">${lang("通知設定は変更しません。","Notification settings stay unchanged.")}</p>` : ""}
   `, t("import.button"), fields => {
+    if (session !== importSession || original !== state.records) return lang("履歴が変わりました。再度読み込んでください。","History changed. Please import again.");
     const replace = fields.has("replace");
     const count = plan.added + (replace ? plan.duplicates : 0);
     const selected = Object.entries(options).filter(([key]) => fields.has(key));
     const next = selected.length ? {...state.settings, ...Object.fromEntries(selected)} : null;
-    const chosen = fields.has("profile") ? restored : null;
+    const parts = profileFields.filter(key=>fields.has("field-"+key));
+    const chosen = fields.has("profile") ? restored : parts.length ? {...state.profile,...Object.fromEntries(parts.map(k=>[k,restored[k]]))} : null;
+    const selections = new Map(repeated.map(([date])=>[date, Number(fields.get(date))]));
     if (!count && !chosen && !next) return t("import.empty");
-    if (!commitRecords(plan.merge(replace), chosen, next)) return t("status.storageError");
+    if (!commitRecords(plan.merge(replace, selections, fields.has("preserve")), chosen, next)) return t("status.storageError");
     recordDateFrom = recordDateTo = recordSearchQuery = "";
+    extraFilters = {sources:[]};
     pageIndex = 0;
     showUndoSnackbar(count ? t("import.csv.success").replace("{count}", count) : t("settings.saved"));
   });
@@ -3050,14 +3221,24 @@ async function readImport(event, csv) {
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
+  const current = ++importSession;
+  if (file.size > 1024 * 1024 && !window.confirm(lang("大きなファイルを読み込みますか？","Read large file?") + " " + Math.ceil(file.size / 1024) + " KB")) return;
+  if (file.size > 16 * 1024 * 1024) return setStatus(lang("16MB以下のファイルに分割してください。","Split the file into parts of 16 MB or less."),"error");
   try {
     const text = await file.text();
+    if (current !== importSession) return;
     const data = csv ? parseCSVImport(text) : JSON.parse(text);
+    if (!csv) {
+      const status = inspectBackup(data);
+      if (status === "unsupported") return setStatus(lang("未対応のバックアップ形式です。アプリの更新をご確認ください。","Unsupported backup version. Check for an app update."),"error");
+      if (status === "invalid") return setStatus(t("import.invalid"),"error");
+      if (status === "mismatch" && !window.confirm(lang("記録件数または期間が一致しません。ファイルの一部が欠けている可能性があります。読み取った件数で確認を続けますか？","Count or date range mismatch. Some records may be missing. Continue to preview?")+" "+data.records.length)) return;
+    }
     if (!csv && data?.profile && data.records === undefined) data.records = [];
     if (!Array.isArray(data?.records)) return setStatus(t("import.invalid"), "error");
     previewImport(data.records, csv ? data.errors : [], csv ? undefined : data.profile, csv ? undefined : data.settings);
   } catch {
-    setStatus(t("import.invalid"), "error");
+    if (current === importSession) setStatus(t("import.invalid"), "error");
   }
 }
 
@@ -3093,6 +3274,7 @@ async function exportText() {
 }
 
 async function downloadFile(content, filename, mimeType) {
+  filename = filename.replace(/(\.[^.]+)$/, "-" + Date.now() + "$1");
   if (isNativePlatform && navigator.share) {
     const file = new File([content], filename, {type: mimeType.split(";")[0]});
     if (navigator.canShare?.({files:[file]})) {
@@ -3103,6 +3285,7 @@ async function downloadFile(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
+  if (!("download" in anchor)) { URL.revokeObjectURL(url); throw Error("unsupported"); }
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
@@ -3113,7 +3296,22 @@ async function shareChart() {
   const canvas = document.getElementById("chart");
   if (!canvas) return;
   try {
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const image = document.createElement("canvas");
+    const scale = window.devicePixelRatio || 1;
+    const offset = Math.ceil(60 * scale);
+    image.width = canvas.width;
+    image.height = canvas.height + offset;
+    const ctx = image.getContext("2d");
+    const dark = document.body.dataset.theme === "midnight";
+    ctx.fillStyle = dark ? "#151629" : "#fff";
+    ctx.fillRect(0,0,image.width,image.height);
+    ctx.drawImage(canvas,0,offset);
+    ctx.fillStyle = dark ? "#fff" : "#17213c";
+    ctx.font = `${14 * scale}px system-ui`;
+    const rows = chartWindow(state.records, chartPeriod, todayLocal());
+    ctx.fillText(t("section.chart")+" (kg) · "+rows[0].dt+" – "+rows.at(-1).dt, 10*scale,22*scale,image.width-20*scale);
+    ctx.fillText(app.querySelector(".chart-legend")?.innerText.replace(/\s+/g," ") || "",10*scale,45*scale,image.width-20*scale);
+    const blob = await new Promise((resolve) => image.toBlob(resolve, "image/png"));
     if (!blob) { setStatus(t("share.error"), "error"); return; }
     if (navigator.share && navigator.canShare) {
       const file = new File([blob], "weight-chart.png", { type: "image/png" });
@@ -3132,7 +3330,8 @@ async function shareChart() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatus(t("share.done"));
-  } catch {
+  } catch (error) {
+    if (error.name === "AbortError") return;
     setStatus(t("share.error"), "error");
   }
 }
@@ -3170,12 +3369,7 @@ function spawnConfetti() {
 }
 
 async function exportData() {
-  const payload = {
-    exportedAt: new Date().toISOString(),
-    profile: state.profile,
-    settings: state.settings,
-    records: state.records,
-  };
+  const payload = backupPayload(state,app.querySelector("#backupMode").value);
   try {
     await downloadFile(JSON.stringify(payload, null, 2), `weight-rainbow-${todayLocal()}.json`, "application/json");
     setStatus(t("status.exported"));
@@ -3192,6 +3386,7 @@ async function resetData(all = false) {
     if (!window.confirm(lang("記録、プロフィール、目標、通知、設定をすべて消去します。元に戻せません。","Erase all records, profile, goals, reminders and settings? This cannot be undone."))) return;
     if (blocked || conflict || savingReminder) return setStatus(t("status.storageError"), "error");
     try {
+      stopCapture();
       if (isNativePlatform) await queueReminder(false);
       if (!persist({records:[], profile:createDefaultProfile(), settings:createDefaultSettings()}, ["records","profile","settings"])) {
         if (isNativePlatform && state.settings.reminderEnabled) await queueReminder(true, state.settings.reminderTime, state.settings.skipRecorded, true);
@@ -3203,6 +3398,7 @@ async function resetData(all = false) {
     return;
   }
   if (!window.confirm(msg)) return;
+  stopCapture();
 
   if (!persist({records: [], profile: createDefaultProfile()}, ["records", "profile"])) {
     setStatus(t("status.storageError"), "error");
@@ -3227,6 +3423,10 @@ async function resetData(all = false) {
   };
   profileDraft = {...state.profile};
   refreshReminder();
+  calendarYear = new Date().getFullYear();
+  calendarMonth = new Date().getMonth();
+  pageIndex = 0;
+  explicitDate = false;
   quickWeight = 65.0;
   voiceTranscript = "";
   detectedWeights = [];
@@ -3236,6 +3436,7 @@ async function resetData(all = false) {
   showMonthlyStats = false;
   showAdvancedAnalytics = false;
   recordSearchQuery = "";
+  extraFilters = {sources:[]};
   recordDateFrom = "";
   recordDateTo = "";
 
@@ -3249,18 +3450,21 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   // Fix DPI scaling for retina displays
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
+  const pixelWidth = Math.round(rect.width * dpr);
+  const pixelHeight = Math.round(rect.height * dpr);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const context = canvas.getContext("2d");
   if (!context) return;
-  context.scale(dpr, dpr);
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  context.clearRect(0, 0, rect.width, rect.height);
 
   const width = rect.width;
   const height = rect.height;
   if (width < 1 || height < 1) return;
 
   const cs = getComputedStyle(document.body);
-  const isMidnight = state.settings.theme === "midnight";
+  const isMidnight = document.body.dataset.theme === "midnight";
 
   if (!chartRecords.length) {
     context.fillStyle = cs.getPropertyValue("--muted").trim() || "#7c7f9b";
@@ -3282,7 +3486,15 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   const padX = 40;
   const padY = 28;
 
-  const toX = (index) => padX + (index / Math.max(chartRecords.length - 1, 1)) * (width - padX * 2 - forecastWidth);
+  const timestamps = chartRecords.map(r => Date.parse(r.dt));
+  const span = timestamps.at(-1) - timestamps[0];
+  const toX = index => span ? padX + (timestamps[index] - timestamps[0]) / span * (width - padX * 2 - forecastWidth) : width / 2;
+  const showLine = (name, visible) => {
+    const item = app.querySelector(`[data-line="${name}"]`);
+    if (item) item.style.display = visible ? "" : "none";
+  };
+  showLine("forecast", forecastWidth > 0);
+  showLine("average", chartRecords.length >= 8);
   const toY = (weight) => height - padY - ((weight - min) / range) * (height - padY * 2);
 
   const gradient = context.createLinearGradient(0, 0, width, height);
@@ -3387,8 +3599,8 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.fill();
   });
 
-  // 7-day moving average line
-  if (chartRecords.length >= 3) {
+  // Only plot complete seven-observation windows.
+  if (chartRecords.length >= 8) {
     const movingAvg = [];
     for (let i = 0; i < chartRecords.length; i++) {
       const windowSize = Math.min(7, i + 1);
@@ -3403,9 +3615,10 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.globalAlpha = 0.6;
     context.beginPath();
     movingAvg.forEach((avg, i) => {
+      if (i < 6) return;
       const x = toX(i);
       const y = toY(avg);
-      if (i === 0) context.moveTo(x, y);
+      if (i === 6) context.moveTo(x, y);
       else context.lineTo(x, y);
     });
     context.stroke();
@@ -3414,7 +3627,9 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
 
   // Goal weight line
   const goalWeight = validateWeight(state.settings.goalWeight).weight;
-  if (Number.isFinite(goalWeight) && goalWeight >= min && goalWeight <= max) {
+  const goalVisible = Number.isFinite(goalWeight) && goalWeight >= min && goalWeight <= max;
+  showLine("goal", goalVisible);
+  if (goalVisible) {
     const goalY = toY(goalWeight);
     context.save();
     context.setLineDash([8, 6]);
@@ -3493,7 +3708,9 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     .filter((value, index, array) => array.indexOf(value) === index)
     .forEach((index) => {
       const record = chartRecords[index];
-      context.fillText(record.dt.slice(5), toX(index), height - 8);
+      const showYear = chartRecords[0].dt.slice(0,4) !== chartRecords.at(-1).dt.slice(0,4);
+      if (index && index !== chartRecords.length - 1 && Math.min(toX(index)-toX(0),toX(chartRecords.length-1)-toX(index)) < (showYear ? 76 : 48)) return;
+      context.fillText(showYear ? record.dt : record.dt.slice(5), toX(index), height - 8);
     });
 
   // Touch/click/hover tooltip - store handlers to avoid listener leak
@@ -3506,64 +3723,64 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   if (canvas._chartLeaveHandler) {
     canvas.removeEventListener("mouseleave", canvas._chartLeaveHandler);
   }
-  const snapRecords = [...chartRecords];
-  const showTooltipForEvent = (e) => {
-    const cr = canvas.getBoundingClientRect();
-    const cx = (e.touches ? e.touches[0].clientX : e.clientX) - cr.left;
-    let ci = 0;
-    let cd = Infinity;
-    snapRecords.forEach((_, i) => {
-      const d = Math.abs(toX(i) - cx);
-      if (d < cd) { cd = d; ci = i; }
-    });
-    const tip = document.getElementById("chartTooltip");
-    if (cd < 30 && tip) {
-      const r = snapRecords[ci];
-      const dow = t("day." + new Date(r.dt + "T00:00:00").getDay());
-      tip.textContent = `${r.dt} (${dow}): ${r.wt.toFixed(1)}kg${r.bmi ? ` (BMI ${r.bmi.toFixed(1)})` : ""}${r.bf ? ` BF ${Number(r.bf).toFixed(1)}%` : ""}${r.note ? ` — ${r.note}` : ""}`;
-      tip.style.display = "block";
-      clearTimeout(canvas._tooltipTimer);
-    } else if (tip) {
-      tip.style.display = "none";
+  const tip = document.getElementById("chartTooltip");
+  let selected = chartRecords.length - 1;
+  const mark = document.createElement("span");
+  mark.style.cssText = "position:absolute;border:3px solid var(--accent);background:white;width:13px;height:13px;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none";
+  canvas.parentElement.style.position = "relative";
+  canvas.parentElement.querySelector("[data-point]")?.remove();
+  mark.dataset.point = "";
+  canvas.after(mark);
+  const hide = () => { mark.hidden = true; tip.style.display = "none"; };
+  hide();
+  const show = i => {
+    clearTimeout(canvas._tooltipTimer);
+    selected = Math.max(0,Math.min(chartRecords.length-1,i));
+    const r = chartRecords[selected];
+    mark.hidden = false;
+    mark.style.left = (canvas.offsetLeft + toX(selected)) + "px";
+    mark.style.top = (canvas.offsetTop + toY(r.wt)) + "px";
+    tip.textContent = `${r.dt} · ${r.wt}kg${r.bmi ? ` · BMI ${r.bmi}` : ""}${r.bf ? ` · ${t("bodyFat.label")} ${r.bf}%` : ""}${r.note ? " · " + Array.from(r.note).slice(0,42).join("") + (Array.from(r.note).length > 42 ? "…" : "") : ""}`;
+    tip.style.display = "block";
+  };
+  canvas.onkeydown = event => {
+    const keys = {ArrowLeft:selected-1,ArrowRight:selected+1,Home:0,End:chartRecords.length-1};
+    if (event.key === "Escape") return hide();
+    if (!Object.prototype.hasOwnProperty.call(keys,event.key)) return;
+    event.preventDefault();
+    show(keys[event.key]);
+  };
+  canvas.onblur = hide;
+  const showTooltipForEvent = e => {
+    const cx = (e.touches ? e.touches[0].clientX : e.clientX) - canvas.getBoundingClientRect().left;
+    const cy = e.clientY - canvas.getBoundingClientRect().top;
+    let left = 0, right = timestamps.length - 1;
+    while (left < right) {
+      const mid = (left + right) >> 1;
+      if (toX(mid) < cx-30) left = mid + 1;
+      else right = mid;
     }
+    let nearest = -1, distance = 30;
+    for (let i=left; i<timestamps.length && toX(i)<=cx+30; i++) {
+      const d = Math.hypot(toX(i)-cx,toY(chartRecords[i].wt)-cy);
+      if (d <= distance) { nearest = i; distance = d; }
+    }
+    if (nearest >= 0) show(nearest);
+    else hide();
   };
   canvas._chartClickHandler = (e) => {
     showTooltipForEvent(e);
-    // Auto-hide after 3 seconds on click/touch
-    clearTimeout(canvas._tooltipTimer);
-    canvas._tooltipTimer = setTimeout(() => {
-      const tip = document.getElementById("chartTooltip");
-      if (tip) tip.style.display = "none";
-    }, 3000);
+    canvas._tooltipTimer = setTimeout(hide,3000);
   };
-  canvas._chartMoveHandler = (e) => { showTooltipForEvent(e); };
-  canvas._chartLeaveHandler = () => {
-    const tip = document.getElementById("chartTooltip");
-    if (tip) tip.style.display = "none";
-  };
+  canvas._chartMoveHandler = showTooltipForEvent;
+  canvas._chartLeaveHandler = hide;
   canvas.addEventListener("click", canvas._chartClickHandler);
   canvas.addEventListener("mousemove", canvas._chartMoveHandler);
   canvas.addEventListener("mouseleave", canvas._chartLeaveHandler);
-  // Touch drag support for mobile chart interaction
-  if (canvas._chartTouchHandler) {
-    canvas.removeEventListener("touchmove", canvas._chartTouchHandler);
-  }
-  if (canvas._chartTouchEndHandler) {
-    canvas.removeEventListener("touchend", canvas._chartTouchEndHandler);
-  }
-  canvas._chartTouchHandler = (e) => {
-    e.preventDefault();
-    showTooltipForEvent(e);
-  };
-  canvas._chartTouchEndHandler = () => {
-    clearTimeout(canvas._tooltipTimer);
-    canvas._tooltipTimer = setTimeout(() => {
-      const tip = document.getElementById("chartTooltip");
-      if (tip) tip.style.display = "none";
-    }, 2000);
-  };
-  canvas.addEventListener("touchmove", canvas._chartTouchHandler, { passive: false });
-  canvas.addEventListener("touchend", canvas._chartTouchEndHandler);
+  if (canvas._chartTouchHandler) canvas.removeEventListener("touchmove", canvas._chartTouchHandler);
+  canvas._chartTouchHandler = showTooltipForEvent;
+  canvas.addEventListener("touchmove",showTooltipForEvent,{passive:true});
+  canvas.ontouchend = () => { canvas._tooltipTimer = setTimeout(hide,2000); };
 }
 
 function signedWeight(weight) {
@@ -3591,16 +3808,52 @@ function saveGoal() {
 }
 
 function queueReminder(enabled, time, skipRecorded, background = false) {
-  const run = () => configureReminder(LocalNotifications, enabled, time, t("app.title"), t("reminder.body"), {
+  const run = async () => {
+    const ids = await configureReminder(LocalNotifications, enabled, time, t("app.title"), t("reminder.body"), {
     skipRecorded, background, recorded: state.records.some(r => r.dt === todayLocal()),
-  });
+    });
+    if (ids) await verifyReminders(LocalNotifications,enabled,skipRecorded,ids);
+  };
   reminderQueue = reminderQueue.then(run, run);
   return reminderQueue;
+}
+
+async function checkReminderPermission() {
+  const settings = state.settings;
+  if (!settings.reminderEnabled || savingReminder || blocked || conflict) return;
+  try {
+    const granted = isNativePlatform
+      ? (await LocalNotifications.checkPermissions()).display === "granted"
+      : "Notification" in window && Notification.permission === "granted";
+    if (state.settings !== settings || savingReminder) return;
+    if (granted) {
+      if (isNativePlatform) {
+        await reminderQueue.catch(() => {});
+        if (state.settings !== settings || savingReminder) return;
+        await verifyReminders(LocalNotifications,true,settings.skipRecorded);
+      }
+      return;
+    }
+    const updated = {...settings, reminderEnabled: false};
+    if (!persist({settings:updated}, ["settings"])) return setStatus(t("status.storageError"), "error");
+    state.settings = updated;
+    reminderDraft.reminderEnabled = false;
+    initReminder();
+    if (isNativePlatform) await queueReminder(false);
+    setStatus(t("status.permissionDenied"), "error");
+  } catch { setStatus(t("reminder.failed"), "error"); }
 }
 
 function refreshReminder() {
   if (!blocked && !conflict && !savingReminder && isNativePlatform && state.settings.reminderEnabled && state.settings.skipRecorded)
     queueReminder(true, state.settings.reminderTime, true, true).catch(() => setStatus(t("reminder.failed"), "error"));
+}
+
+async function restoreReminder() {
+  const {reminderEnabled,reminderTime,skipRecorded} = state.settings;
+  try {
+    await queueReminder(reminderEnabled,reminderTime,skipRecorded);
+  } catch { throw Error("rollback"); }
 }
 
 async function saveReminder() {
@@ -3610,12 +3863,19 @@ async function saveReminder() {
   savingReminder = true;
   const button = app.querySelector('[data-action="save-reminder"]');
   if (button) button.disabled = true;
+  const controls = app.querySelectorAll("#skipRecorded, #reminderEnabled, #reminderTime");
+  controls.forEach(field => field.disabled = true);
   const enabled = reminderDraft.reminderEnabled;
   const time = reminderDraft.reminderTime || "21:00";
   const skipRecorded = Boolean(reminderDraft.skipRecorded);
   try {
     if (isNativePlatform) {
-      await queueReminder(enabled, time, skipRecorded);
+      try {
+        await queueReminder(enabled, time, skipRecorded);
+      } catch (error) {
+        if (error.message !== "denied") await restoreReminder();
+        throw error;
+      }
     } else if (enabled) {
       if (!("Notification" in window)) throw new Error("unsupported");
       const permission = Notification.permission === "default"
@@ -3624,7 +3884,7 @@ async function saveReminder() {
     }
     const settings = {...state.settings, reminderEnabled: enabled, reminderTime: time, skipRecorded};
     if (!persist({settings}, ["settings"])) {
-      if (isNativePlatform) await queueReminder(state.settings.reminderEnabled, state.settings.reminderTime, state.settings.skipRecorded);
+      if (isNativePlatform) await restoreReminder();
       setStatus(t("status.storageError"), "error");
       return;
     }
@@ -3634,10 +3894,12 @@ async function saveReminder() {
     setStatus(t("reminder.saved"));
   } catch (error) {
     reminderDraft = {...state.settings};
-    setStatus(t(error.message === "denied" && !isNativePlatform ? "reminder.denied" : "reminder.failed"), "error");
+    setStatus(error.message === "rollback" ? lang("元の通知予約を復元できません。時刻を確認して再保存してください。","Could not restore reminders. Check the time and save again.")
+      : error.message === "unsupported" ? lang("このブラウザは通知に対応していません。","Notifications are unavailable in this browser.")
+      : error.message === "denied" ? t("status.permissionDenied") : t("reminder.failed"), "error");
   } finally {
     savingReminder = false;
-    if (button) button.disabled = false;
+    if (activeTab === "settings") render();
   }
 }
 
@@ -3651,16 +3913,20 @@ function initReminder() {
   if (!state.settings.reminderEnabled || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
 
-  let lastNotifiedDate = "";
 
+  let previous = new Date();
+  previous.setSeconds(0, 0);
   reminderTimer = setInterval(() => {
     const now = new Date();
     const todayStr = todayLocal();
     const currentTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const targetTime = state.settings.reminderTime || "21:00";
 
-    if (currentTime === targetTime && lastNotifiedDate !== todayStr) {
-      lastNotifiedDate = todayStr;
+    const target = new Date(todayStr + "T" + targetTime);
+    const due = (previous <= target && now >= target) || currentTime === targetTime;
+    previous = now;
+    if (due && reminderNotified !== todayStr && Notification.permission === "granted") {
+      reminderNotified = todayStr;
       const hasRecordToday = state.records.some((r) => r.dt === todayStr);
       if (!hasRecordToday) {
         new Notification(t("app.title"), {
@@ -3670,142 +3936,6 @@ function initReminder() {
       }
     }
   }, 15000); // Check every 15 seconds for reliability
-}
-
-// --- Google Drive Integration ---
-const GOOGLE_CLIENT_ID = window.__GOOGLE_CLIENT_ID__ || "";
-const BACKUP_FILENAME = "weight-rainbow-backup.json";
-let gTokenClient = null;
-let gToken = null;
-let gTokenExpiresAt = 0;
-
-function isGoogleReady() {
-  return !!(GOOGLE_CLIENT_ID && typeof google !== "undefined" && google.accounts?.oauth2);
-}
-
-function googleAuth() {
-  if (!isGoogleReady()) return null;
-  if (gTokenClient) return gTokenClient;
-  gTokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: GOOGLE_CLIENT_ID,
-    scope: "https://www.googleapis.com/auth/drive.appdata",
-    callback: () => {},
-  });
-  return gTokenClient;
-}
-
-function googleGetToken() {
-  return new Promise((resolve, reject) => {
-    const c = googleAuth();
-    if (!c) { reject(new Error("not_configured")); return; }
-    c.callback = (r) => {
-      if (r.error) reject(new Error(r.error));
-      else {
-        gToken = r.access_token;
-        gTokenExpiresAt = Date.now() + (r.expires_in || 3600) * 1000 - 60000;
-        resolve(r.access_token);
-      }
-    };
-    if (gToken && Date.now() < gTokenExpiresAt) resolve(gToken);
-    else c.requestAccessToken();
-  });
-}
-
-async function googleBackup() {
-  if (!GOOGLE_CLIENT_ID) { setStatus(t("google.notConfigured"), "error"); return; }
-  const btn = app.querySelector('[data-action="google-backup"]');
-  btn?.classList.add("loading");
-  try {
-    const tk = await googleGetToken();
-    const data = {
-      exportedAt: new Date().toISOString(),
-      records: state.records.map((r) => ({
-        dt: r.dt, wt: r.wt, bmi: r.bmi, bf: r.bf ?? null, source: r.source, note: r.note ?? "", createdAt: r.createdAt,
-      })),
-      profile: {
-        name: state.profile.name,
-        heightCm: state.profile.heightCm,
-        age: state.profile.age,
-        gender: state.profile.gender,
-      },
-      settings: {
-        goalWeight: state.settings.goalWeight,
-        theme: state.settings.theme,
-        language: state.settings.language,
-      },
-    };
-    const sr = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=name='${BACKUP_FILENAME}'+and+trashed=false&spaces=appDataFolder&fields=files(id)`,
-      { headers: { Authorization: `Bearer ${tk}` } },
-    );
-    if (!sr.ok) throw new Error("drive_error");
-    const sd = await sr.json();
-    const ex = sd.files?.[0];
-    const bd = JSON.stringify(data, null, 2);
-    let ur;
-    if (ex) {
-      ur = await fetch(
-        `https://www.googleapis.com/upload/drive/v3/files/${ex.id}?uploadType=media`,
-        { method: "PATCH", headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" }, body: bd },
-      );
-    } else {
-      const boundary = "weight_rainbow_boundary";
-      const multipartBody =
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
-        JSON.stringify({ name: BACKUP_FILENAME, mimeType: "application/json", parents: ["appDataFolder"] }) +
-        `\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${bd}\r\n--${boundary}--`;
-      ur = await fetch(
-        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-        { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": `multipart/related; boundary=${boundary}` }, body: multipartBody },
-      );
-    }
-    if (!ur.ok) throw new Error("drive_error");
-    setStatus(t("google.backupDone"));
-  } catch (e) {
-    setStatus(e.message === "not_configured" ? t("google.notConfigured") : t("google.error"), "error");
-  } finally {
-    btn?.classList.remove("loading");
-  }
-}
-
-async function googleRestore() {
-  if (!GOOGLE_CLIENT_ID) { setStatus(t("google.notConfigured"), "error"); return; }
-  const btn = app.querySelector('[data-action="google-restore"]');
-  btn?.classList.add("loading");
-  try {
-    const tk = await googleGetToken();
-    const sr = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=name='${BACKUP_FILENAME}'+and+trashed=false&spaces=appDataFolder&fields=files(id)`,
-      { headers: { Authorization: `Bearer ${tk}` } },
-    );
-    if (!sr.ok) throw new Error("drive_error");
-    const sd = await sr.json();
-    const f = sd.files?.[0];
-    if (!f) { setStatus(t("google.noData"), "error"); return; }
-    const cr = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`,
-      { headers: { Authorization: `Bearer ${tk}` } },
-    );
-    if (!cr.ok) throw new Error("drive_error");
-    const bd = await cr.json();
-    if (!bd.records?.length) { setStatus(t("google.noData"), "error"); return; }
-    previewImport(bd.records, [], bd.profile);
-  } catch (e) {
-    setStatus(e.message === "not_configured" ? t("google.notConfigured") : t("google.error"), "error");
-  } finally {
-    btn?.classList.remove("loading");
-  }
-}
-
-// Re-enable Google buttons once GSI library loads asynchronously
-if (GOOGLE_CLIENT_ID) {
-  const gsiCheck = setInterval(() => {
-    if (isGoogleReady()) {
-      clearInterval(gsiCheck);
-      app.querySelectorAll('[data-action="google-backup"], [data-action="google-restore"]').forEach((b) => b.removeAttribute("disabled"));
-    }
-  }, 500);
-  setTimeout(() => clearInterval(gsiCheck), 30000);
 }
 
 // Photo zoom
@@ -3832,11 +3962,12 @@ function handlePhotoZoom() {
 
 let resizeTimer;
 window.addEventListener("resize", () => {
+  if (activeTab !== "graph") return;
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(drawChart, 150);
+  resizeTimer = setTimeout(() => { if (activeTab === "graph") drawChart(); }, 150);
 });
 window.addEventListener("beforeunload", () => {
-  if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+  stopCapture();
   if (reminderTimer) clearInterval(reminderTimer);
 });
 window.addEventListener("keydown", (event) => {

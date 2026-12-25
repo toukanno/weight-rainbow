@@ -60,6 +60,7 @@ public class SpeechRecognition: CAPPlugin {
             try audioSession.setMode(.measurement)
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
+            try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
             call.reject(error.localizedDescription)
             return
         }
@@ -95,8 +96,8 @@ public class SpeechRecognition: CAPPlugin {
                 }
             }
 
-            if let error {
-                self.stopRecognition()
+            if let error, self.recognitionRequest === recognitionRequest {
+                self.stopRecognition(failed: true)
                 if !didRespond {
                     didRespond = true
                     call.reject(error.localizedDescription)
@@ -141,18 +142,19 @@ public class SpeechRecognition: CAPPlugin {
         }
     }
 
-    private func stopRecognition() {
+    private func stopRecognition(failed: Bool = false) {
         if audioEngine?.isRunning == true {
             audioEngine?.stop()
         }
         audioEngine?.inputNode.removeTap(onBus: 0)
-        recognitionRequest?.endAudio()
+        let request = recognitionRequest
+        recognitionRequest = nil
+        request?.endAudio()
         recognitionTask?.cancel()
         recognitionTask = nil
-        recognitionRequest = nil
         audioEngine = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        notifyListeners("listeningState", data: ["status": "stopped"])
+        notifyListeners("listeningState", data: ["status": failed ? "failed" : "stopped"])
     }
 
     private func buildPermissionStatus() -> PluginCallResultData {

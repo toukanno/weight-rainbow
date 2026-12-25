@@ -79,6 +79,16 @@ try {
     privacyUrl ?? 'N/A',
   );
 
+  const swift = read('ios/App/CapApp-SPM/Package.swift');
+  const pins = JSON.parse(read('ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved')).pins;
+  const pinned = pins.find(p => p.identity === 'capacitor-swift-pm')?.state?.version;
+  const ios = JSON.parse(read('package-lock.json')).packages['node_modules/@capacitor/ios'].version;
+  addCheck('Capacitor iOS versions agree', pinned === ios && swift.includes('exact: "' + ios + '"'), ios);
+  const html = read('ios/App/App/public/index.html');
+  addCheck('iOS entry point uses local scripts only',
+    html.includes('src="./app.bundle.js"') && !/<script[^>]*\bsrc\s*=\s*['"]?(?:https?:)?\/\//i.test(html),
+    'ios/App/App/public/index.html');
+
   const allOk = checks.every((c) => c.ok);
 
   console.log('iOS release readiness checks');

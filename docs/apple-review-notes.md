@@ -18,7 +18,8 @@
 - Voice input on iOS uses a local Capacitor plugin implementation under `ios/App/App/Plugins/SpeechRecognition`.
 
 ## Review-sensitive areas
-- Privacy: current implementation stores data in `localStorage` only and has no external API calls.
+- Privacy: the iOS app stores records in localStorage. In airplane mode, enter a weight, save, then reopen Records. No app account or server is needed. Recognition requires an available on-device language model. The browser edition can use a browser-managed remote speech service.
+- A user can explicitly share a file or graph via the system sheet, open a support link, or select a cloud photo or backup. These actions can use the network through the selected service.
 - Ads: current repository contains only an ad placeholder UI. No ad SDK or tracking is included yet.
 - Tracking: ATT is not required in the current build. Re-evaluate before integrating any ad network SDK.
 - Medical claims: keep the disclaimer visible near BMI and avoid language that implies diagnosis, treatment, or clinical accuracy.

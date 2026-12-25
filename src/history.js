@@ -1,4 +1,4 @@
-import { calculateBMI, filterRecordsByDateRange, recentRange, validateWeight, validateBodyFat, isValidISODate } from "./logic.js";
+import { limitNote, calculateBMI, filterRecordsByDateRange, recentRange, validateWeight, validateBodyFat, isValidISODate } from "./logic.js";
 
 export function chartWindow(records, period, today) {
   if (period === "all") return records;
@@ -19,13 +19,19 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
   const local = new Map(current.map(r => [r.dt, r]));
   const incoming = new Map();
   const bmiWarnings = [];
+  const variants = new Map(), missing = new WeakMap(), longNotes = new Set();
+  const reasons = new Map();
   let skipped = parseErrors;
-  for (const row of rows) {
+  for (const [index,row] of rows.entries()) {
     const fat = validateBodyFat(row?.bf);
-    if (!row || typeof row.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ||
-        !validStoredWeight(row.wt) || (row.bf != null && !["string","number"].includes(typeof row.bf)) || !fat.valid ||
-        (row.note != null && typeof row.note !== "string")) {
+    const invalid = typeof row?.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ? "date"
+      : !validStoredWeight(row.wt) ? "weight"
+      : (row.bf != null && !["string","number"].includes(typeof row.bf)) || !fat.valid ? "bodyFat"
+      : row.note != null && typeof row.note !== "string" ? "note" : null;
+    if (invalid) {
       skipped++;
+      if (!reasons.has(invalid)) reasons.set(invalid, {first:index+1,count:0});
+      reasons.get(invalid).count++;
       continue;
     }
     if (incoming.has(row.dt)) skipped++;
@@ -33,24 +39,40 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
     const bmi = validBMI(row.wt, row.bmi);
     const mismatch = row.bmi != null && (!bmi || (expected && Math.abs(expected - bmi) > 0.11));
     if (mismatch) bmiWarnings.push(row.dt);
-    incoming.set(row.dt, {
+    const record = {
       dt: row.dt, wt: row.wt, bf: fat.bodyFat,
       bmi: mismatch ? null : bmi,
-      note: (row.note || "").slice(0, 100),
+      note: limitNote(row.note),
       source: ["manual", "voice", "quick", "photo"].includes(row.source) ? row.source : "import",
       imageName: typeof row.imageName === "string" ? row.imageName.slice(0, 255) : "",
       createdAt: typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt))
-        ? row.createdAt : row.dt + "T12:00:00",
-    });
+        ? row.createdAt : null,
+    };
+    if (typeof row.editedAt === "string" && Number.isFinite(Date.parse(row.editedAt))) record.editedAt = row.editedAt;
+    if (row.note?.length > 100) longNotes.add(row.dt);
+    const absent = ["bf","note","imageName","source","createdAt"].filter(k=>!Object.prototype.hasOwnProperty.call(row,k));
+    missing.set(record,absent);
+    if (!variants.has(row.dt)) variants.set(row.dt,[]);
+    variants.get(row.dt).push(record);
+    incoming.set(row.dt,record);
   }
   const duplicates = [...incoming.keys()].filter(date => local.has(date)).length;
   return {
-    bmiWarnings,
+    bmiWarnings, longNotes, reasons, variants,
+    repeated: [...variants.values()].reduce((n,items)=>n+items.length-1,0),
     added: incoming.size - duplicates, duplicates, skipped,
-    merge(replace) {
+    merge(replace, selections = new Map(), preserveMissing = false) {
       const result = new Map(local);
       for (const [date, row] of incoming) {
-        if (replace || !result.has(date)) result.set(date, row);
+        if (!replace && result.has(date)) continue;
+        const chosen = variants.get(date)[selections.get(date)] || row;
+        const next = {...chosen};
+        if (preserveMissing && local.has(date)) {
+          for (const key of missing.get(chosen)) {
+            if (Object.prototype.hasOwnProperty.call(local.get(date),key)) next[key] = local.get(date)[key];
+          }
+        }
+        result.set(date,next);
       }
       return [...result.values()].sort((a, b) => a.dt.localeCompare(b.dt));
     },
@@ -58,7 +80,7 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
 }
 
 // Revert earlier keys if a later write fails, e.g. when the device is full.
-export function storeChanges(storage, changes) {
+export function storeChanges(storage, changes, onPartial = () => {}) {
   const previous = [];
   try {
     for (const [key, value] of Object.entries(changes)) {
@@ -70,10 +92,14 @@ export function storeChanges(storage, changes) {
     }
     return true;
   } catch {
+    const failed = [];
     for (const [key, value] of previous.reverse()) {
-      if (value === null) storage.removeItem(key);
-      else storage.setItem(key, value);
+      try {
+        if (value === null) storage.removeItem(key);
+        else storage.setItem(key, value);
+      } catch { failed.push(key); }
     }
+    if (failed.length) onPartial(failed);
     return false;
   }
 }
@@ -104,4 +130,63 @@ export function inspectHistory(rows) {
   }
   records.sort((a,b) => a.dt.localeCompare(b.dt));
   return { records, invalid, duplicates };
+}
+
+// Compute once per immutable record array, independently of the search query.
+export function indexHistory(rows) {
+  const positions = new Map();
+  let low = Infinity, high = -Infinity;
+  rows.forEach((r,i) => {
+    positions.set(r,i);
+    low = Math.min(low,r.wt);
+    high = Math.max(high,r.wt);
+  });
+  return { rows, positions, low, high };
+}
+
+export function newestPage(rows, page, size) {
+  const end = Math.max(0,rows.length - page * size);
+  return rows.slice(Math.max(0,end-size),end).reverse();
+}
+
+// Keep ascending dates for storage and exports. Ordering is only for the list.
+export function selectHistory(rows, f) {
+  if (!f.sources.length && !f.note && !f.emptyFat && !f.wMin && !f.wMax && !f.bMin && !f.bMax) return rows;
+  return rows.filter(r => {
+    if (f.sources.length && !f.sources.includes(r.source || "manual")) return false;
+    if (f.note && Boolean(r.note?.trim()) !== (f.note === "yes")) return false;
+    if ((f.wMin && r.wt < +f.wMin) || (f.wMax && r.wt > +f.wMax)) return false;
+    if (f.emptyFat) return r.bf == null;
+    if ((f.bMin || f.bMax) && r.bf == null) return false;
+    return !(f.bMin && r.bf < +f.bMin || f.bMax && r.bf > +f.bMax);
+  });
+}
+
+export function historyPage(rows,page,size,order) {
+  if (!order) return newestPage(rows,page,size);
+  const sorted = order === "old" ? rows : [...rows].sort((a,b) =>
+    (order === "light" ? a.wt-b.wt : b.wt-a.wt) || b.dt.localeCompare(a.dt));
+  return sorted.slice(page*size,(page+1)*size);
+}
+
+function recordSpan(records) {
+  const dates = records.map(r=>r?.dt).filter(d=>typeof d === "string" && isValidISODate(d)).sort();
+  return {count:records.length, first:dates[0] ?? null, last:dates.at(-1) ?? null};
+}
+
+export function backupPayload({records,profile,settings},mode) {
+  const payload = {formatVersion:1,exportedAt:new Date().toISOString(),...recordSpan(records),records};
+  if (mode === "records") return payload;
+  payload.profile = {...profile};
+  if (mode === "omitName") delete payload.profile.name;
+  payload.settings = settings;
+  return payload;
+}
+
+export function inspectBackup(data) {
+  if (data?.formatVersion === undefined) return "legacy";
+  if (data.formatVersion !== 1) return "unsupported";
+  if (!Array.isArray(data.records)) return "invalid";
+  const span = recordSpan(data.records);
+  return Object.keys(span).every(key=>data[key] === span[key]) ? "ok" : "mismatch";
 }

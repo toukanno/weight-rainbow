@@ -15,12 +15,19 @@ async function main() {
     bundle: true,
     format: "esm",
     outfile: resolve(webDir, "app.bundle.js"),
-    // Capacitor core is injected by the native bridge at runtime.
-    // Mark it (and its plugins) as external so we provide a thin shim instead.
-    external: [],
+    external: ["./excel.js"],
     target: ["safari16", "chrome110"],
     minify: false,
     sourcemap: false,
+  });
+
+  await build({
+    entryPoints: [resolve(root, "src/excel.js")],
+    bundle: true,
+    format: "esm",
+    outfile: resolve(webDir, "excel.js"),
+    target: ["safari16", "chrome110"],
+    minify: true,
   });
 
   // Copy static assets
@@ -33,10 +40,9 @@ async function main() {
 
   // Read original index.html and rewrite the script tag to point at the bundle
   const html = await readFile(resolve(root, "index.html"), "utf8");
-  const patched = html.replace('    <script src="https://accounts.google.com/gsi/client" async defer></script>', "").replace(
-    '<script type="module" src="./src/app.js"></script>',
-    '<script type="module" src="./app.bundle.js"></script>',
-  );
+  const script = '<script type="module" src="./src/app.js"></script>';
+  if (html.split(script).length !== 2) throw Error("Expected exactly one app module in index.html");
+  const patched = html.replace(script, '<script type="module" src="./app.bundle.js"></script>');
   await writeFile(resolve(webDir, "index.html"), patched, "utf8");
 }
 

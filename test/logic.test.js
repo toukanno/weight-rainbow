@@ -3252,11 +3252,11 @@ describe("calcAchievements edge cases", () => {
     expect(recordBadges.length).toBeGreaterThanOrEqual(3); // 1, 10, 30
   });
 
-  it("awards goal achieved badge", () => {
+  it("does not award a badge on day one of a gain goal", () => {
     const records = [{ dt: "2025-01-01", wt: 60 }];
     const achievements = calcAchievements(records, 0, 65);
     const goalBadge = achievements.find(a => a.id === "goal_achieved");
-    expect(goalBadge).toBeDefined();
+    expect(goalBadge).toBeUndefined();
   });
 
   it("awards weight loss badges", () => {
