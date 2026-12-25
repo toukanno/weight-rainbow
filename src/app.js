@@ -1,8 +1,11 @@
+import { configureReminder } from "./reminder.js";
+import { LocalNotifications } from "@capacitor/local-notifications";
+import { chartWindow, planImport, storeChanges } from "./history.js";
 import { Capacitor } from "@capacitor/core";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
   STORAGE_KEYS,
-  MAX_RECORDS,
+  isValidISODate,
   buildRecord,
   calcStats,
   calcDailyDiff,
@@ -20,7 +23,6 @@ import {
   calcBMIZoneWeights,
   pickWeightCandidate,
   parseVoiceWeight,
-  trimRecords,
   upsertRecord,
   validateProfile,
   validateBodyFat,
@@ -129,6 +131,8 @@ let voiceTranscript = "";
 let imagePreviewUrl = "";
 let detectedWeights = [];
 let activeEntryMode = "manual";
+let lastUndoState = null;
+let undoTimer = null;
 let statusMessage = "";
 let statusKind = "ok";
 let showAllRecords = false;
@@ -139,6 +143,9 @@ let rainbowDetail = "";
 let summaryPeriod = "week";
 let chartPeriod = "all"; // "7", "30", "90", "all"
 let reminderTimer = null;
+let goalDraft = state.settings.goalWeight ?? "";
+let reminderDraft = { ...state.settings };
+let savingReminder = false;
 let calendarYear = new Date().getFullYear();
 let calendarMonth = new Date().getMonth();
 let showMonthlyStats = false;
@@ -151,7 +158,13 @@ let recordDateTo = "";
 // Initialize quick weight from last record
 {
   const lastRecord = state.records[state.records.length - 1];
-  if (lastRecord) quickWeight = lastRecord.wt;
+  if (lastRecord) {
+    quickWeight = lastRecord.wt;
+    const tenths = Math.round(lastRecord.wt * 10);
+    state.form.pickerInt = Math.floor(tenths / 10);
+    state.form.pickerDec = tenths % 10;
+    state.form.weight = (tenths / 10).toFixed(1);
+  }
 }
 
 // First-launch language selection
@@ -227,15 +240,26 @@ function safeParse(key, fallback) {
   }
 }
 
-function persist() {
+function persist(next = state, keys = ["records", "profile", "settings"]) {
   try {
-    window.localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records));
-    window.localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(state.profile));
-    window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
-    return true;
+    const changes = Object.fromEntries(keys.map(key => [STORAGE_KEYS[key], next[key]]));
+    return storeChanges(window.localStorage, changes);
   } catch {
     return false;
   }
+}
+
+function commitRecords(records, profile) {
+  const keys = profile ? ["records", "profile"] : ["records"];
+  if (!persist({ records, profile }, keys)) {
+    setStatus(t("status.storageError"), "error");
+    return false;
+  }
+  lastUndoState = { records: state.records, quickWeight, profile: profile ? state.profile : null };
+  state.records = records;
+  if (profile) state.profile = profile;
+  quickWeight = records.at(-1)?.wt ?? 65;
+  return true;
 }
 
 function showFirstLaunchModal() {
@@ -276,7 +300,7 @@ function setStatus(message, kind = "ok") {
   if (kind === "ok" && message) {
     statusClearTimer = setTimeout(() => {
       statusMessage = "";
-      render();
+      document.getElementById("feedback")?.remove();
     }, 4000);
   }
   render();
@@ -337,10 +361,12 @@ function render() {
     if (accent) themeColor.setAttribute("content", accent);
   }
 
+  const plotted = activeTab === "graph" ? chartWindow(state.records, chartPeriod, todayLocal()) : [];
+  const chartStats = calcStats(plotted, state.profile);
   const stats = calcStats(state.records, state.profile);
   const dailyDiff = calcDailyDiff(state.records);
   const weightComp = calcWeightComparison(state.records);
-  const goalWeight = Number(state.settings.goalWeight);
+  const goalWeight = validateWeight(state.settings.goalWeight).weight;
   const goalProgress = calcGoalProgress(state.records, goalWeight);
   const goalPrediction = calcGoalPrediction(state.records, goalWeight);
   const goalMilestones = calcGoalMilestones(state.records, goalWeight);
@@ -505,10 +531,6 @@ function render() {
             </div>
           </div>
 
-          <div class="status ${statusKind === "error" ? "warn" : ""}" role="status" aria-live="polite">
-            ${escapeAttr(statusMessage)}
-            ${lastUndoState ? `<button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button>` : ""}
-          </div>
         </section>
 
         <!-- Goal progress on input tab -->
@@ -530,9 +552,9 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("section.chart")}</h2>
-              <p>${stats?.latestDate ?? t("chart.empty")}</p>
+              <p>${chartStats?.latestDate ?? t("chart.empty")}</p>
             </div>
-            ${state.records.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
+            ${plotted.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
           </div>
           <div class="summary-tabs" style="margin-bottom:10px;" role="tablist" aria-label="${t("section.chart")}">
             <button type="button" class="summary-tab ${chartPeriod === "7" ? "active" : ""}" data-chart-period="7" role="tab" aria-selected="${chartPeriod === "7"}">${t("chart.period.7")}</button>
@@ -540,19 +562,19 @@ function render() {
             <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
             <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
           </div>
-          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${stats ? ` — ${stats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${stats.change > 0 ? "+" : ""}${stats.change.toFixed(1)}kg, ${state.records.length} ${t("chart.records")}` : ""}"></canvas>
+          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` — ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${plotted.length} ${t("chart.records")}` : ""}"></canvas>
           <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
-          ${state.records.length >= 3 ? `<div class="chart-legend">
+          ${plotted.length >= 3 ? `<div class="chart-legend">
             <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
             <span class="chart-legend-item"><span class="chart-legend-line dashed accent3"></span>${t("chart.legend.movingAvg")}</span>
             ${Number.isFinite(goalWeight) ? `<span class="chart-legend-item"><span class="chart-legend-line dashed ok"></span>${t("chart.legend.goal")}</span>` : ""}
             <span class="chart-legend-item"><span class="chart-legend-line dashed accent2"></span>${t("chart.legend.forecast")}</span>
           </div>` : ""}
           <div class="stat-grid">
-            ${renderStat(t("chart.latest"), stats ? formatWeight(stats.latestWeight) : "--")}
-            ${renderStat(t("chart.min"), stats ? formatWeight(stats.minWeight) : "--")}
-            ${renderStat(t("chart.max"), stats ? formatWeight(stats.maxWeight) : "--")}
-            ${renderStat(t("chart.avg"), stats ? formatWeight(stats.avgWeight) : "--")}
+            ${renderStat(t("chart.latest"), chartStats ? formatWeight(chartStats.latestWeight) : "--")}
+            ${renderStat(t("chart.min"), chartStats ? formatWeight(chartStats.minWeight) : "--")}
+            ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
+            ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
           </div>
         </section>
 
@@ -638,7 +660,7 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("calendar.title")}</h2>
-              <p>${t("calendar.hint")}</p>
+              <p>${t("calendar.action")}</p>
             </div>
           </div>
           ${renderCalendar()}
@@ -688,7 +710,7 @@ function render() {
           </div>
           <div class="field">
             <label for="goalWeight">${t("goal.set")}</label>
-            <input id="goalWeight" name="goalWeight" inputmode="decimal" autocomplete="off" value="${escapeAttr(state.settings.goalWeight ?? "")}" />
+            <input id="goalWeight" name="goalWeight" inputmode="decimal" autocomplete="off" value="${escapeAttr(goalDraft)}" />
           </div>
           ${goalProgress ? `
           <div class="goal-detail" style="margin-top:12px;">
@@ -757,17 +779,18 @@ function render() {
           <div class="section-header">
             <div><h2>${t("reminder.title")}</h2></div>
           </div>
+          <p class="helper">${t(isNativePlatform ? "reminder.ios" : "reminder.web")}</p>
           <div class="reminder-grid">
             <div class="field">
               <label for="reminderEnabled">${t("reminder.enable")}</label>
               <select id="reminderEnabled" name="reminderEnabled">
-                ${renderOption("true", String(state.settings.reminderEnabled), t("reminder.on"))}
-                ${renderOption("false", String(state.settings.reminderEnabled), t("reminder.off"))}
+                ${renderOption("true", String(reminderDraft.reminderEnabled), t("reminder.on"))}
+                ${renderOption("false", String(reminderDraft.reminderEnabled), t("reminder.off"))}
               </select>
             </div>
             <div class="field">
               <label for="reminderTime">${t("reminder.time")}</label>
-              <input id="reminderTime" name="reminderTime" type="time" value="${escapeAttr(state.settings.reminderTime || "21:00")}" />
+              <input id="reminderTime" name="reminderTime" type="time" value="${escapeAttr(reminderDraft.reminderTime || "21:00")}" />
             </div>
           </div>
           <div style="margin-top: 12px;">
@@ -797,7 +820,6 @@ function render() {
             </div>
             ${state.records.length > 5 ? `<button type="button" class="btn secondary" data-action="toggle-records">${showAllRecords ? t("records.showLess") : t("records.showAll")}</button>` : ""}
           </div>
-          ${lastUndoState ? `<div class="status" id="recordUndo" role="status">${escapeAttr(statusMessage)} <button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button></div>` : ""}
           ${state.records.length ? `
           <div class="record-search">
             <input id="recordSearch" type="search" placeholder="${escapeAttr(t("records.search"))}" value="${escapeAttr(recordSearchQuery)}" autocomplete="off" aria-label="${t("records.search")}" />
@@ -815,6 +837,7 @@ function render() {
           </div>` : ""}
           <div class="record-list"></div>
           ${renderSourceBreakdown()}
+          <p class="helper" id="exportCount"></p>
           <div class="export-grid">
             <button type="button" class="btn secondary" data-action="export-excel">${t("export.excel")}</button>
             <button type="button" class="btn secondary" data-action="export-csv">${t("export.csv")}</button>
@@ -825,6 +848,11 @@ function render() {
       </div>
       ` : ""}
 
+      ${statusMessage ? `<div id="feedback" class="status ${statusKind === "error" ? "warn" : ""}" role="${statusKind === "error" ? "alert" : "status"}">
+        <span>${escapeAttr(statusMessage)}</span>
+        ${statusKind === "error" ? `<button class="chip" data-action="dismiss" aria-label="${t("camera.cancel")}">×</button>` : ""}
+        ${lastUndoState ? `<button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button>` : ""}
+      </div>` : ""}
       <!-- Bottom Tab Bar -->
       <nav class="bottom-tabs" role="tablist" aria-label="Navigation">
         <button type="button" class="bottom-tab ${activeTab === "input" ? "active" : ""}" data-tab="input" role="tab" aria-selected="${activeTab === "input"}">
@@ -862,7 +890,7 @@ function render() {
   `;
 
   bindEvents();
-  drawChart();
+  drawChart(plotted);
 
   if (rainbowVisible) {
     spawnConfetti();
@@ -973,10 +1001,10 @@ function renderCalendar() {
       const intensity = d.intensity !== null ? d.intensity : 0;
       bg = `background: color-mix(in srgb, var(--accent) ${Math.round(20 + intensity * 60)}%, transparent)`;
     }
-    html += `<div class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day}${t("calendar.dayUnit")} ${d.wt}kg${changeLabel}"` : ""}>
+    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day}${t("calendar.dayUnit")} ${d.wt}kg${changeLabel}"` : ""}>
       <span class="calendar-day">${d.day}</span>
       ${hasRecord ? `<span class="calendar-wt">${d.wt}</span>` : ""}
-    </div>`;
+    </button>`;
   }
   html += `</div>`;
   html += `<div class="calendar-legend"><span class="cal-legend-item"><span class="cal-dot cal-dot-down"></span>${t("calendar.decreased")}</span><span class="cal-legend-item"><span class="cal-dot cal-dot-up"></span>${t("calendar.increased")}</span></div>`;
@@ -1019,7 +1047,10 @@ function renderRecord(record, prevRecord, badge) {
         <div class="helper">${t("bmi.title")}: ${bmiText}${record.bf ? ` / ${t("bodyFat.label")}: ${Number(record.bf).toFixed(1)}%` : ""}</div>
         ${record.note ? `<div class="helper record-note">📝 ${formatNote(record.note)}</div>` : ""}
       </div>
+      <div class="record-actions">
+      <button type="button" class="chip" data-edit-date="${escapeAttr(record.dt)}" aria-label="${t("records.edit")} ${escapeAttr(record.dt)}">${t("records.edit")}</button>
       <button type="button" class="record-delete" data-delete-date="${escapeAttr(record.dt)}" aria-label="${t("records.delete")} ${escapeAttr(record.dt)} ${record.wt.toFixed(1)}kg">${t("records.delete")}</button>
+      </div>
     </div>
   `;
 }
@@ -1967,11 +1998,18 @@ function renderPersonalBest() {
   `;
 }
 
+function matchingRecords() {
+  return filterRecordsByDateRange(filterRecords(state.records, recordSearchQuery), recordDateFrom, recordDateTo);
+}
+
 function updateRecordList() {
   const list = app.querySelector(".record-list");
   if (!list) return;
-  let filtered = filterRecords(state.records, recordSearchQuery);
-  filtered = filterRecordsByDateRange(filtered, recordDateFrom, recordDateTo);
+  const filtered = matchingRecords();
+  app.querySelector("#exportCount").textContent = t("export.count").replace("{count}", filtered.length);
+  app.querySelectorAll('.export-grid [data-action^="export-"]').forEach(button => {
+    button.disabled = !filtered.length;
+  });
   const reversed = filtered.slice().reverse();
   const hasFilter = Boolean(recordSearchQuery.trim() || recordDateFrom || recordDateTo);
   const toggle = app.querySelector('[data-action="toggle-records"]');
@@ -2026,9 +2064,24 @@ function renderPickerDecOptions(selected) {
 }
 
 function bindEvents() {
+  app.querySelector(".calendar-grid")?.addEventListener("click", event => {
+    const date = event.target.closest("[data-day]")?.dataset.day;
+    if (!date || date > todayLocal()) return;
+    if (state.records.some(r => r.dt === date)) return editRecord(date);
+    state.form.date = date;
+    activeTab = "input";
+    activeEntryMode = "manual";
+    render();
+    window.scrollTo(0, 0);
+  });
+  app.querySelector('[data-action="dismiss"]')?.addEventListener("click", () => {
+    statusMessage = "";
+    document.getElementById("feedback")?.remove();
+  });
   // Bottom tab navigation
   app.querySelectorAll("[data-tab]").forEach((button) => {
     button.addEventListener("click", () => {
+      if (!lastUndoState) statusMessage = "";
       activeTab = button.dataset.tab;
       render();
       window.scrollTo(0, 0);
@@ -2050,7 +2103,7 @@ function bindEvents() {
   app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", pickNativePhoto);
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
-  app.querySelector("#importInput")?.addEventListener("change", handleImportData);
+  app.querySelector("#importInput")?.addEventListener("change", event => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
   app.querySelector('[data-action="toggle-records"]')?.addEventListener("click", () => {
     showAllRecords = !showAllRecords;
@@ -2112,7 +2165,7 @@ function bindEvents() {
   app.querySelector('[data-action="import-csv"]')?.addEventListener("click", () => {
     document.getElementById("csvImportInput")?.click();
   });
-  document.getElementById("csvImportInput")?.addEventListener("change", handleCSVImport);
+  document.getElementById("csvImportInput")?.addEventListener("change", event => readImport(event, true));
   app.querySelector('[data-action="save-goal"]')?.addEventListener("click", saveGoal);
   app.querySelector('[data-action="save-reminder"]')?.addEventListener("click", saveReminder);
   app.querySelector('[data-action="google-backup"]')?.addEventListener("click", googleBackup);
@@ -2185,12 +2238,12 @@ function bindEvents() {
 
   updateRecordList();
   app.querySelector(".record-list")?.addEventListener("click", (event) => {
+    const edit = event.target.closest("[data-edit-date]");
+    if (edit) return editRecord(edit.dataset.editDate);
     const button = event.target.closest("[data-delete-date]");
     if (!button || !window.confirm(t("confirm.deleteRecord"))) return;
-    lastUndoState = { records: [...state.records], quickWeight };
-    state.records = state.records.filter((r) => r.dt !== button.dataset.deleteDate);
+    if (!commitRecords(state.records.filter(r => r.dt !== button.dataset.deleteDate))) return;
     if (!state.records.length) recordSearchQuery = recordDateFrom = recordDateTo = "";
-    persist();
     showUndoSnackbar(t("records.deleted"));
   });
 
@@ -2225,7 +2278,7 @@ function bindEvents() {
   // Enter key on note or body fat field triggers save
   const noteInput = document.getElementById("entryNote");
   const bfInput = document.getElementById("bodyFat");
-  const handleEnterSave = (e) => { if (e.key === "Enter") { e.preventDefault(); saveRecordFromPicker(); } };
+  const handleEnterSave = (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); saveRecordFromPicker(); } };
   noteInput?.addEventListener("keydown", handleEnterSave);
   bfInput?.addEventListener("keydown", handleEnterSave);
 }
@@ -2235,7 +2288,6 @@ function handleFieldInput(event) {
 
   if (["name", "heightCm", "age", "gender"].includes(name)) {
     state.profile = { ...state.profile, [name]: value };
-    if (name === "heightCm") render();
     return;
   }
 
@@ -2255,6 +2307,7 @@ function handleFieldInput(event) {
 
   if (["weight", "date", "bodyFat", "note"].includes(name)) {
     state.form = { ...state.form, [name]: value };
+    if (name === "date" && event.type === "change") render();
     return;
   }
 
@@ -2278,17 +2331,17 @@ function handleFieldInput(event) {
   }
 
   if (name === "goalWeight") {
-    state.settings.goalWeight = value;
+    goalDraft = value;
     return;
   }
 
   if (name === "reminderEnabled") {
-    state.settings.reminderEnabled = value === "true";
+    reminderDraft.reminderEnabled = value === "true";
     return;
   }
 
   if (name === "reminderTime") {
-    state.settings.reminderTime = value;
+    reminderDraft.reminderTime = value;
     return;
   }
 
@@ -2331,13 +2384,13 @@ function saveSettings() {
   setStatus(t("settings.saved"));
 }
 
-function checkRainbow(newWeight) {
-  const lastRecord = state.records[state.records.length - 1];
+function checkRainbow(newWeight, previous) {
+  const lastRecord = previous.at(-1);
   if (lastRecord && newWeight < lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
     rainbowDetail = `-${diff.toFixed(1)}kg (${lastRecord.wt.toFixed(1)} → ${newWeight.toFixed(1)})`;
     // Check for special milestones
-    const milestone = detectMilestone(state.records, newWeight, state.profile.heightCm);
+    const milestone = detectMilestone(previous, newWeight, state.profile.heightCm);
     if (milestone) {
       if (milestone.type === "allTimeLow") {
         rainbowDetail += ` ⭐ ${t("milestone.allTimeLow").replace("{diff}", milestone.diff.toFixed(1))}`;
@@ -2361,10 +2414,13 @@ function quickSaveRecord() {
   saveRecordWithWeight(quickWeight, "quick");
 }
 
-let lastUndoState = null;
-let undoTimer = null;
+
 
 function saveRecordWithWeight(weight, source) {
+  if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
+    setStatus(t("entry.invalidDate"), "error");
+    return;
+  }
   const weightResult = validateWeight(String(weight));
   if (!weightResult.valid) {
     setStatus(t(weightResult.error || "entry.noWeight"), "error");
@@ -2385,14 +2441,10 @@ function saveRecordWithWeight(weight, source) {
     age: profileResult.profile.age ?? "",
   } : state.profile;
 
-  // Save undo state before modifying
-  lastUndoState = { records: [...state.records], quickWeight };
-
-  checkRainbow(weightResult.weight);
-
-  if (profileResult.valid) {
-    state.profile = profileForRecord;
-  }
+  const existing = state.records.find(r => r.dt === state.form.date);
+  if (existing && !window.confirm(t("entry.replace").replace("{date}", existing.dt)
+      .replace("{weight}", existing.wt.toFixed(1)))) return;
+  const previous = state.records;
 
   const record = buildRecord({
     date: state.form.date || todayLocal(),
@@ -2405,8 +2457,8 @@ function saveRecordWithWeight(weight, source) {
   });
 
   const updated = upsertRecord(state.records, record);
-  state.records = trimRecords(updated, MAX_RECORDS);
-  quickWeight = weightResult.weight;
+  if (!commitRecords(updated)) return;
+  if (!existing && record.dt > (previous.at(-1)?.dt ?? "")) checkRainbow(weightResult.weight, previous);
   imagePreviewUrl = "";
   detectedWeights = [];
   activeEntryMode = "manual";
@@ -2420,36 +2472,40 @@ function saveRecordWithWeight(weight, source) {
     bodyFat: "",
     note: "",
   };
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
   if (navigator.vibrate) navigator.vibrate(50);
   showUndoSnackbar(`${t("entry.saved")} · ${record.wt.toFixed(1)}kg`);
 }
 
 function showUndoSnackbar(message) {
+  clearTimeout(statusClearTimer);
+  clearTimeout(undoTimer);
   statusMessage = message;
   statusKind = "ok";
-  // Clear previous timer
-  if (undoTimer) clearTimeout(undoTimer);
   render();
-  // Show undo option for 5 seconds
   undoTimer = setTimeout(() => {
     lastUndoState = null;
     undoTimer = null;
-    if (activeTab === "records") document.getElementById("recordUndo")?.remove();
-    else render();
-  }, 5000);
+    if (statusMessage === message) {
+      statusMessage = "";
+      document.getElementById("feedback")?.remove();
+    } else {
+      document.querySelector("#feedback .undo-btn")?.remove();
+    }
+  }, 8000);
 }
 
 function undoLastSave() {
   if (!lastUndoState) return;
-  state.records = lastUndoState.records;
-  quickWeight = lastUndoState.quickWeight;
+  const {records, profile, quickWeight: oldWeight} = lastUndoState;
+  if (!persist({records, profile}, profile ? ["records", "profile"] : ["records"])) {
+    setStatus(t("status.storageError"), "error");
+    return;
+  }
+  state.records = records;
+  if (profile) state.profile = profile;
+  quickWeight = oldWeight;
   lastUndoState = null;
-  if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
-  persist();
+  clearTimeout(undoTimer);
   setStatus(t("undo.done"));
 }
 
@@ -2714,13 +2770,14 @@ async function toggleNativeVoiceInput() {
   }
 }
 
-function exportExcel() {
-  if (!state.records.length) {
+async function exportExcel() {
+  const records = matchingRecords();
+  if (!records.length) {
     setStatus(t("records.empty"), "error");
     return;
   }
   try {
-    const rows = state.records.map((r) => ({
+    const rows = records.map((r) => ({
       [t("export.header.date")]: r.dt,
       [t("export.header.weight")]: r.wt,
       [t("export.header.bmi")]: r.bmi ?? "",
@@ -2731,69 +2788,124 @@ function exportExcel() {
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, t("chart.records"));
-    XLSX.writeFile(wb, `weight-rainbow-${todayLocal()}.xlsx`);
+    await downloadFile(XLSX.write(wb, {type: "array", bookType: "xlsx"}),
+      `weight-rainbow-${todayLocal()}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     setStatus(t("export.excelDone"));
-  } catch {
+  } catch (error) {
+    if (error.name === "AbortError") return;
     setStatus(t("export.error"), "error");
   }
 }
 
 
 
-function exportCSV() {
-  if (!state.records.length) {
+async function exportCSV() {
+  const records = matchingRecords();
+  if (!records.length) {
     setStatus(t("records.empty"), "error");
     return;
   }
   try {
     const headers = [t("export.header.date"), t("export.header.weight"), t("export.header.bmi"), t("export.header.bodyFat"), t("export.header.source"), t("export.header.note")];
     const header = headers.map(csvEscape).join(",");
-    const lines = state.records.map((r) =>
+    const lines = records.map((r) =>
       [r.dt, r.wt, r.bmi ?? "", r.bf ?? "", r.source ?? "manual", r.note ?? ""].map(csvEscape).join(",")
     );
     const csv = "\uFEFF" + [header, ...lines].join("\r\n");
-    downloadFile(csv, `weight-rainbow-${todayLocal()}.csv`, "text/csv;charset=utf-8");
+    await downloadFile(csv, `weight-rainbow-${todayLocal()}.csv`, "text/csv;charset=utf-8");
     setStatus(t("export.csvDone"));
-  } catch {
+  } catch (error) {
+    if (error.name === "AbortError") return;
     setStatus(t("export.error"), "error");
   }
 }
 
-function handleCSVImport(e) {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    const text = ev.target.result;
-    const { records, errors } = parseCSVImport(text);
-    if (!records.length) {
-      setStatus(t("import.csv.empty"), "error");
-      e.target.value = "";
-      return;
-    }
-    if (!confirm(t("import.csv.confirm").replace("{count}", records.length))) {
-      e.target.value = "";
-      return;
-    }
-    let merged = [...state.records];
-    for (const rec of records) {
-      merged = upsertRecord(merged, rec);
-    }
-    merged = trimRecords(merged);
-    state.records = merged;
-    persist();
-    let msg = t("import.csv.success").replace("{count}", records.length);
-    if (errors.length) {
-      msg += " " + t("import.csv.errors").replace("{count}", errors.length);
-    }
-    setStatus(msg);
-    e.target.value = "";
-    render();
+function openSheet(title, fields, action, onSubmit) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "record-sheet";
+  dialog.setAttribute("aria-labelledby", "sheetTitle");
+  dialog.innerHTML = `<form>
+    <h2 id="sheetTitle">${escapeAttr(title)}</h2>
+    ${fields}
+    <p role="alert" class="sheet-error"></p>
+    <button type="submit" class="btn save-btn-main">${action}</button>
+    <button type="button" class="btn secondary" data-cancel>${t("camera.cancel")}</button>
+  </form>`;
+  document.body.append(dialog);
+  const form = dialog.querySelector("form");
+  form.oninput = () => { dialog.querySelector(".sheet-error").textContent = ""; };
+  const close = () => dialog.remove();
+  dialog.querySelector("[data-cancel]").onclick = close;
+  dialog.addEventListener("close", close);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const error = onSubmit(new FormData(form));
+    if (error) dialog.querySelector(".sheet-error").textContent = error;
+    else close();
   };
-  reader.readAsText(file);
+  if (dialog.showModal) dialog.showModal();
+  else dialog.setAttribute("open", "");
 }
 
-function exportText() {
+function editRecord(date) {
+  const record = state.records.find(r => r.dt === date);
+  if (!record) return;
+  openSheet(t("records.edit") + " · " + date, `
+    <label>${t("entry.weight")}<input name="wt" inputmode="decimal" required value="${record.wt}"></label>
+    <label>${t("bodyFat.label")}<input name="bf" inputmode="decimal" value="${escapeAttr(record.bf ?? "")}"></label>
+    <label>${t("entry.note")}<textarea name="note" maxlength="100" rows="3">${escapeAttr(record.note)}</textarea></label>
+  `, t("records.update"), fields => {
+    const weight = validateWeight(fields.get("wt"));
+    const fat = validateBodyFat(fields.get("bf"));
+    if (!weight.valid || !fat.valid) return t(weight.error || fat.error);
+    const updated = buildRecord({date, profile: state.profile, weight: weight.weight,
+      source: record.source || "manual", bodyFat: fat.bodyFat, note: fields.get("note"),
+      imageName: record.imageName || ""});
+    if (record.wt === updated.wt) updated.bmi = record.bmi;
+    updated.createdAt = record.createdAt;
+    if (!commitRecords(upsertRecord(state.records, updated))) return t("status.storageError");
+    showUndoSnackbar(t("records.updated"));
+  });
+}
+
+function previewImport(rows, errors = [], profile) {
+  const plan = planImport(state.records, rows, todayLocal(), errors.length);
+  if (!plan.added && !plan.duplicates) return setStatus(t("import.empty"), "error");
+  const summary = t("import.preview").replace("{new}", plan.added)
+    .replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
+  openSheet(t("import.button"), `
+    <p>${summary}</p>
+    ${plan.skipped ? `<p class="helper">${t("import.skipped")}</p>` : ""}
+    ${plan.duplicates ? `<label class="replace-option"><input type="checkbox" name="replace">${t("import.replace")}</label>` : ""}
+  `, t("import.button"), fields => {
+    const replace = fields.has("replace");
+    const count = plan.added + (replace ? plan.duplicates : 0);
+    if (!count) return t("import.empty");
+    const validated = profile && !state.profile.name && !state.profile.heightCm && !state.profile.age
+      && state.profile.gender === "unspecified" ? validateProfile(profile) : null;
+    const restored = validated?.valid ? {...validated.profile,
+      heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? ""} : null;
+    if (!commitRecords(plan.merge(replace), restored)) return t("status.storageError");
+    recordDateFrom = recordDateTo = recordSearchQuery = "";
+    showUndoSnackbar(t("import.csv.success").replace("{count}", count));
+  });
+}
+
+async function readImport(event, csv) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const data = csv ? parseCSVImport(text) : JSON.parse(text);
+    if (!Array.isArray(data?.records)) return setStatus(t("import.invalid"), "error");
+    previewImport(data.records, csv ? data.errors : [], csv ? undefined : data.profile);
+  } catch {
+    setStatus(t("import.invalid"), "error");
+  }
+}
+
+async function exportText() {
   if (!state.records.length) {
     setStatus(t("records.empty"), "error");
     return;
@@ -2817,14 +2929,21 @@ function exportText() {
       if (stats.latestBMI) summaryLines.push(`BMI: ${stats.latestBMI.toFixed(1)} (${t(getBMIStatus(stats.latestBMI))})`);
     }
     const text = `${t("app.title")} - ${todayLocal()}\n${"=".repeat(48)}\n${lines.join("\n")}${summaryLines.join("\n")}`;
-    downloadFile(text, `weight-rainbow-${todayLocal()}.txt`, "text/plain");
+    await downloadFile(text, `weight-rainbow-${todayLocal()}.txt`, "text/plain");
     setStatus(t("export.textDone"));
   } catch {
     setStatus(t("export.error"), "error");
   }
 }
 
-function downloadFile(content, filename, mimeType) {
+async function downloadFile(content, filename, mimeType) {
+  if (isNativePlatform && navigator.share) {
+    const file = new File([content], filename, {type: mimeType.split(";")[0]});
+    if (navigator.canShare?.({files:[file]})) {
+      await navigator.share({files:[file]});
+      return;
+    }
+  }
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -2894,68 +3013,19 @@ function spawnConfetti() {
   setTimeout(() => { container.innerHTML = ""; }, 4000);
 }
 
-function exportData() {
+async function exportData() {
   const payload = {
     exportedAt: new Date().toISOString(),
     profile: state.profile,
     settings: state.settings,
     records: state.records,
   };
-  downloadFile(
-    JSON.stringify(payload, null, 2),
-    `weight-rainbow-${todayLocal()}.json`,
-    "application/json"
-  );
-  setStatus(t("status.exported"));
-}
-
-function handleImportData(event) {
-  const [file] = event.target.files || [];
-  if (!file) return;
-
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const data = JSON.parse(reader.result);
-      if (!Array.isArray(data.records)) {
-        setStatus(t("import.invalid"), "error");
-        return;
-      }
-
-      const validImportRecords = data.records.filter((r) => r.dt && Number.isFinite(r.wt));
-      if (!validImportRecords.length) {
-        setStatus(t("import.csv.empty"), "error");
-        return;
-      }
-
-      if (!window.confirm(t("import.confirm").replace("{count}", validImportRecords.length))) return;
-
-      const beforeCount = state.records.length;
-      // Merge records by date (imported records fill gaps, don't overwrite)
-      for (const record of validImportRecords) {
-        state.records = upsertRecord(state.records, record);
-      }
-      state.records = trimRecords(state.records, MAX_RECORDS);
-      const newCount = state.records.length - beforeCount;
-
-      // Import profile if present and current one is empty
-      if (data.profile && !state.profile.name) {
-        state.profile = { ...state.profile, ...data.profile };
-      }
-
-      if (!persist()) {
-        setStatus(t("status.storageError"), "error");
-        return;
-      }
-      quickWeight = state.records.length ? state.records[state.records.length - 1].wt : 65.0;
-      const msg = t("import.success") + ` (${validImportRecords.length} ${t("chart.records")}${newCount > 0 ? `, +${newCount} ${t("import.new")}` : ""})`;
-      setStatus(msg);
-    } catch {
-      setStatus(t("import.invalid"), "error");
-    }
-  };
-  reader.readAsText(file);
-  event.target.value = "";
+  try {
+    await downloadFile(JSON.stringify(payload, null, 2), `weight-rainbow-${todayLocal()}.json`, "application/json");
+    setStatus(t("status.exported"));
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(t("export.error"), "error");
+  }
 }
 
 function resetData() {
@@ -2964,6 +3034,12 @@ function resetData() {
     : t("confirm.reset");
   if (!window.confirm(msg)) return;
 
+  if (!persist({records: [], profile: createDefaultProfile()}, ["records", "profile"])) {
+    setStatus(t("status.storageError"), "error");
+    return;
+  }
+  clearTimeout(undoTimer);
+  lastUndoState = null;
   state = {
     ...loadState(),
     profile: createDefaultProfile(),
@@ -2991,23 +3067,10 @@ function resetData() {
   recordDateFrom = "";
   recordDateTo = "";
 
-  try {
-    window.localStorage.removeItem(STORAGE_KEYS.records);
-    window.localStorage.removeItem(STORAGE_KEYS.profile);
-  } catch {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-
   setStatus(t("status.reset"));
 }
 
-function drawChart() {
+function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayLocal())) {
   const canvas = document.getElementById("chart");
   if (!canvas) return;
 
@@ -3026,16 +3089,6 @@ function drawChart() {
 
   const cs = getComputedStyle(document.body);
   const isMidnight = state.settings.theme === "midnight";
-
-  // Filter records by chart period
-  let chartRecords = state.records;
-  if (chartPeriod !== "all") {
-    const days = parseInt(chartPeriod, 10);
-    const d = new Date();
-    d.setDate(d.getDate() - days);
-    const cutoff = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    chartRecords = state.records.filter((r) => r.dt >= cutoff);
-  }
 
   if (!chartRecords.length) {
     context.fillStyle = cs.getPropertyValue("--muted").trim() || "#7c7f9b";
@@ -3185,7 +3238,7 @@ function drawChart() {
   }
 
   // Goal weight line
-  const goalWeight = Number(state.settings.goalWeight);
+  const goalWeight = validateWeight(state.settings.goalWeight).weight;
   if (Number.isFinite(goalWeight) && goalWeight >= min && goalWeight <= max) {
     const goalY = toY(goalWeight);
     context.save();
@@ -3354,64 +3407,53 @@ function escapeAttr(value) {
 
 function saveGoal() {
   const raw = document.getElementById("goalWeight")?.value || "";
-  if (!raw.trim()) {
-    state.settings.goalWeight = null;
-  } else {
-    const val = parseFloat(normalizeNumericInput(raw));
-    if (!Number.isFinite(val) || val < 20 || val > 300) {
-      setStatus(t("weight.range"), "error");
-      return;
-    }
-    state.settings.goalWeight = val;
-  }
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
+  const goalWeight = raw.trim() ? validateWeight(raw).weight : null;
+  if (goalWeight === undefined) return setStatus(t("weight.range"), "error");
+  const settings = {...state.settings, goalWeight};
+  if (!persist({settings}, ["settings"])) return setStatus(t("status.storageError"), "error");
+  state.settings = settings;
+  goalDraft = goalWeight ?? "";
   setStatus(t("goal.saved"));
-  render();
 }
 
-function saveReminder() {
-  const enabled = state.settings.reminderEnabled;
-  const time = state.settings.reminderTime || "21:00";
-  state.settings.reminderTime = time;
-
-  if (enabled && "Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission().then((perm) => {
-      if (perm === "denied") {
-        state.settings.reminderEnabled = false;
-        setStatus(t("reminder.denied"), "error");
-        persist();
-        render();
-        return;
-      }
-      persist();
-      initReminder();
-      setStatus(t("reminder.saved"));
-      render();
-    });
-    return;
+async function saveReminder() {
+  if (savingReminder) return;
+  savingReminder = true;
+  const button = app.querySelector('[data-action="save-reminder"]');
+  if (button) button.disabled = true;
+  const enabled = reminderDraft.reminderEnabled;
+  const time = reminderDraft.reminderTime || "21:00";
+  const apply = (on, at) => configureReminder(LocalNotifications, on, at, t("app.title"), t("reminder.body"));
+  try {
+    if (isNativePlatform) {
+      await apply(enabled, time);
+    } else if (enabled) {
+      if (!("Notification" in window)) throw new Error("unsupported");
+      const permission = Notification.permission === "default"
+        ? await Notification.requestPermission() : Notification.permission;
+      if (permission !== "granted") throw new Error("denied");
+    }
+    const settings = {...state.settings, reminderEnabled: enabled, reminderTime: time};
+    if (!persist({settings}, ["settings"])) {
+      if (isNativePlatform) await apply(state.settings.reminderEnabled, state.settings.reminderTime);
+      setStatus(t("status.storageError"), "error");
+      return;
+    }
+    state.settings = settings;
+    reminderDraft = {...settings};
+    initReminder();
+    setStatus(t("reminder.saved"));
+  } catch (error) {
+    reminderDraft = {...state.settings};
+    setStatus(t(error.message === "denied" && !isNativePlatform ? "reminder.denied" : "reminder.failed"), "error");
+  } finally {
+    savingReminder = false;
+    if (button) button.disabled = false;
   }
-
-  if (enabled && "Notification" in window && Notification.permission === "denied") {
-    state.settings.reminderEnabled = false;
-    setStatus(t("reminder.denied"), "error");
-    persist();
-    render();
-    return;
-  }
-
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-  initReminder();
-  setStatus(t("reminder.saved"));
-  render();
 }
 
 function initReminder() {
+  if (isNativePlatform) return;
   if (reminderTimer) {
     clearInterval(reminderTimer);
     reminderTimer = null;
@@ -3558,23 +3600,7 @@ async function googleRestore() {
     if (!cr.ok) throw new Error("drive_error");
     const bd = await cr.json();
     if (!bd.records?.length) { setStatus(t("google.noData"), "error"); return; }
-    const validBackupRecords = bd.records.filter((r) => r.dt && Number.isFinite(r.wt));
-    if (!window.confirm(t("google.restoreConfirm") + ` (${validBackupRecords.length} ${t("chart.records")})`)) return;
-    const beforeCount = state.records.length;
-    let m = [...state.records];
-    for (const r of validBackupRecords) {
-      m = upsertRecord(m, { ...r, bmi: r.bmi ?? null, bf: r.bf ?? null, note: r.note ?? "", source: r.source || "manual", imageName: "" });
-    }
-    state.records = trimRecords(m, MAX_RECORDS);
-    const newCount = state.records.length - beforeCount;
-    if (bd.settings?.goalWeight != null) state.settings.goalWeight = bd.settings.goalWeight;
-    // Import profile if present and current one is empty
-    if (bd.profile && !state.profile.name && !state.profile.heightCm) {
-      state.profile = { ...createDefaultProfile(), ...bd.profile };
-    }
-    if (!persist()) { setStatus(t("status.storageError"), "error"); return; }
-    setStatus(t("google.restoreDone") + ` (${validBackupRecords.length} ${t("chart.records")}${newCount > 0 ? `, +${newCount} ${t("import.new")}` : ""})`);
-    render();
+    previewImport(bd.records, [], bd.profile);
   } catch (e) {
     setStatus(e.message === "not_configured" ? t("google.notConfigured") : t("google.error"), "error");
   } finally {
