@@ -111,3 +111,11 @@ it("ignores stale comparison dates and counts calendar days across DST",()=>{
     expect(logic.calcWeeklyRate([{dt:"2026-03-05",wt:61},{dt:"2026-03-12",wt:60}])).toMatchObject({totalDays:7,weeklyRate:-1});
   } finally { vi.useRealTimers(); }
 });
+
+it("preserves arithmetic noise in old records but rejects genuine excess precision",()=>{
+  const rows = [row(1,78.80000000000001),row(2,78.801)];
+  expect(inspectHistory(rows)).toMatchObject({records:[rows[0]],invalid:1});
+  const plan = planImport([],rows,row(3).dt);
+  expect(plan.skipped).toBe(1);
+  expect(plan.merge(false)[0].wt).toBe(rows[0].wt);
+});

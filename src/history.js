@@ -6,6 +6,14 @@ export function chartWindow(records, period, today) {
   return filterRecordsByDateRange(records, from, to);
 }
 
+// Legacy arithmetic can serialize 78.8 as 78.80000000000001.
+// Validate the decimal precision without rewriting the original measurement.
+function validStoredWeight(value) {
+  if (!Number.isFinite(value)) return false;
+  const rounded = Math.round(value * 100) / 100;
+  return Math.abs(value - rounded) <= Number.EPSILON * Math.abs(value) * 2 && validateWeight(rounded).valid;
+}
+
 // The last valid row wins within one file. Replacing local records is opt-in.
 export function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map(r => [r.dt, r]));
@@ -15,7 +23,7 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
   for (const row of rows) {
     const fat = validateBodyFat(row?.bf);
     if (!row || typeof row.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ||
-        !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || (row.bf != null && !["string","number"].includes(typeof row.bf)) || !fat.valid ||
+        !validStoredWeight(row.wt) || (row.bf != null && !["string","number"].includes(typeof row.bf)) || !fat.valid ||
         (row.note != null && typeof row.note !== "string")) {
       skipped++;
       continue;
@@ -80,8 +88,8 @@ export function inspectHistory(rows) {
   const records = [], seen = new Set();
   let invalid = 0, duplicates = 0;
   for (const row of rows) {
-    if (typeof row?.dt !== "string" || !isValidISODate(row.dt) || !Number.isFinite(row.wt)
-        || !validateWeight(row.wt).valid || !validateBodyFat(row.bf).valid
+    if (typeof row?.dt !== "string" || !isValidISODate(row.dt) || !validStoredWeight(row.wt)
+        || !validateBodyFat(row.bf).valid
         || (row.note != null && typeof row.note !== "string")) {
       invalid++;
       continue;
