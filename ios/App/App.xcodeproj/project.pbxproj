@@ -6,6 +6,55 @@
 	objectVersion = 60;
 	objects = {
 
+
+		A21E7B7D0000000000000004 = {isa = PBXBuildFile; fileRef = A21E7B7D0000000000000002; };
+		A21E7B7D0000000000000005 = {isa = PBXBuildFile; fileRef = A21E7B7D0000000000000003; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A21E7B7D0000000000000008 = {isa = PBXContainerItemProxy; containerPortal = 504EC2FC1FED79650016851F; proxyType = 1; remoteGlobalIDString = A21E7B7D0000000000000001; remoteInfo = EntryWidget; };
+		A21E7B7D0000000000000009 = {isa = PBXTargetDependency; target = A21E7B7D0000000000000001; targetProxy = A21E7B7D0000000000000008; };
+		A21E7B7D0000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryWidget/EntryWidget.swift; sourceTree = SOURCE_ROOT; };
+		A21E7B7D0000000000000003 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = EntryWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A21E7B7D0000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A21E7B7D0000000000000004, ); runOnlyForDeploymentPostprocessing = 0; };
+		A21E7B7D0000000000000007 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (A21E7B7D0000000000000005, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		A21E7B7D0000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = A21E7B7D000000000000000A; buildPhases = (A21E7B7D0000000000000006, ); buildRules = (); dependencies = (); name = EntryWidget; productName = EntryWidget; productReference = A21E7B7D0000000000000003; productType = "com.apple.product-type.app-extension"; };
+		A21E7B7D000000000000000A = {isa = XCConfigurationList; buildConfigurations = (A21E7B7D000000000000000B, A21E7B7D000000000000000C, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A21E7B7D000000000000000B = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = F6WLVDWAYF;
+				CURRENT_PROJECT_VERSION = 7;
+				INFOPLIST_FILE = EntryWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.weightrainbow.app.EntryWidget;
+				PRODUCT_NAME = EntryWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A21E7B7D000000000000000C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = F6WLVDWAYF;
+				CURRENT_PROJECT_VERSION = 7;
+				INFOPLIST_FILE = EntryWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.weightrainbow.app.EntryWidget;
+				PRODUCT_NAME = EntryWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* Begin PBXBuildFile section */
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
@@ -54,6 +103,7 @@
 		504EC2FB1FED79650016851F = {
 			isa = PBXGroup;
 			children = (
+				A21E7B7D0000000000000002,
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				504EC3051FED79650016851F /* Products */,
@@ -64,6 +114,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				A21E7B7D0000000000000003,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -113,10 +164,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				A21E7B7D0000000000000007,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A21E7B7D0000000000000009,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -159,6 +212,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				A21E7B7D0000000000000001,
 				504EC3031FED79650016851F /* App */,
 			);
 		};
@@ -339,8 +393,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = F6WLVDWAYF;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -362,8 +417,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = F6WLVDWAYF;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (

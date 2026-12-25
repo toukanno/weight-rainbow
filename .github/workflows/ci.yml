@@ -33,7 +33,7 @@ jobs:
       - name: Check iOS release and synced resources
         run: |
           npm run release:ios:check
-          for file in app.bundle.js excel.js index.html manifest.webmanifest; do
+          for file in app.bundle.js excel.js index.html manifest.webmanifest manifest.en.webmanifest; do
             cmp "web/$file" "ios/App/App/public/$file"
           done
           diff -r web/assets ios/App/App/public/assets
@@ -48,6 +48,7 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           python3 scripts/smoke.py
+          python3 scripts/review-smoke.py
 
   swift-dependencies:
     if: github.event_name == 'pull_request'

@@ -1,4 +1,6 @@
 export const STORAGE_KEYS = {
+  transfer: "weightRainbow.transfer",
+  draft: "weightRainbow.draft",
   records: "weightRainbow.records",
   profile: "weightRainbow.profile",
   settings: "weightRainbow.settings",
@@ -19,6 +21,7 @@ export const THEME_LIST = [
   { id: "mint",     color: "#14b8a6" },
 ];
 
+// Legacy public API for callers choosing the old limit. Storage is unbounded.
 export const MAX_RECORDS = 180;
 export const WEIGHT_RANGE = { min: 20, max: 300 };
 export const HEIGHT_RANGE = { min: 80, max: 250 };
@@ -221,7 +224,7 @@ export function upsertRecord(records, record) {
   return next;
 }
 
-export function trimRecords(records, maxCount = MAX_RECORDS) {
+export function trimRecords(records, maxCount = records.length) {
   if (records.length <= maxCount) return records;
   return records.slice(records.length - maxCount);
 }
@@ -579,6 +582,7 @@ export function filterRecords(records, query, sourceLabel = source => source) {
   const q = query.normalize("NFKC").trim().toLowerCase();
   return records.filter((r) => {
     if (r.dt.includes(q)) return true;
+    if (r.tags?.some(tag=>tag.normalize("NFKC").toLowerCase().includes(q)))return true;
     if (r.note && r.note.normalize("NFKC").toLowerCase().includes(q)) return true;
     if (sourceLabel(r.source || "manual").toLowerCase().includes(q) || r.source?.toLowerCase().includes(q)) return true;
     if (String(r.wt).includes(q) || (Number.isInteger(r.wt) && r.wt.toFixed(1).includes(q))) return true;
@@ -680,12 +684,14 @@ export function filterRecordsByDateRange(records, fromDate, toDate) {
   });
 }
 
-export function parseCSVImport(csvText) {
+export function parseCSVImport(csvText, options={}) {
   if (!csvText || !csvText.trim()) return { records: [], errors: [] };
 
   // Strip UTF-8 BOM if present (Excel exports BOM-prefixed files)
   // Single-pass CSV parser handling quoted fields with newlines, commas, and escaped quotes
   const text = csvText.replace(/^\uFEFF/, "").trim();
+  const firstLine=text.split(/[\r\n]/,1)[0].replace(/"(?:[^"]|"")*"/g,"");
+  const delimiter=[",","\t",";"].sort((a,b)=>firstLine.split(b).length-firstLine.split(a).length)[0];
   const allRows = [];
   let fields = [];
   let field = "";
@@ -698,7 +704,7 @@ export function parseCSVImport(csvText) {
       else { field += ch; }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       fields.push(field); field = "";
     } else if (ch === "\r" && text[i + 1] === "\n") {
       fields.push(field); field = "";
@@ -717,8 +723,10 @@ export function parseCSVImport(csvText) {
   fields.push(field);
   allRows.push(fields);
 
+  if(options.headerOnly)return allRows[0];
+  if(Array.isArray(options.mapping))allRows[0]=options.mapping;
   const names = allRows[0].map(v => v.trim().toLowerCase().replace(/[\s_]/g, ""));
-  const aliases = [["date","dt","日付"],["weight","wt","weight(kg)","体重","体重(kg)"],
+  const aliases = [["date","dt","日付"],["weight","wt","weight(kg)","体重","体重(kg)","weight(lb)","体重(lb)"],
     ["bmi"],["bf","bodyfat","bodyfat(%)","体脂肪率","体脂肪率(%)"],["source","入力方法","記録元"],["note","メモ"]];
   const header = aliases.map(group => names.findIndex(v => group.includes(v)));
   const start = header.some(index => index >= 0) && !/^\d{4}-/.test(names[0]) ? 1 : 0;
@@ -728,11 +736,21 @@ export function parseCSVImport(csvText) {
   if (allRows.length <= start) return { records: [], errors: ["No data rows found"] };
   const records = [];
   const errors = [];
+  const pounds=options.unit==="lb"||options.headerPounds||names[header[1]]?.endsWith("(lb)");
   for (let i = start; i < allRows.length; i++) {
     if (allRows[i].every(v => !v.trim())) continue;
     const row = start ? header.map(index => allRows[i][index]) : allRows[i];
-    const dt = row[0]?.trim();
-    const wt = validateWeight(row[1]).weight;
+    let dt = row[0]?.trim();
+    const slash=dt?.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+    const iso=dt?.match(/^(\d{4})[\/年](\d{1,2})[\/月](\d{1,2})日?$/);
+    if(iso)dt=[iso[1],iso[2].padStart(2,"0"),iso[3].padStart(2,"0")].join("-");
+    if(slash&&["mdy","dmy"].includes(options.order)){
+      const m=options.order==="mdy"?1:2;
+      dt=[slash[3],slash[m].padStart(2,"0"),slash[3-m].padStart(2,"0")].join("-");
+    }
+    if(options.blanks)for(const i of [2,3])if(/^(?:-|—|未測定|N\/A)$/i.test(row[i]?.trim()))row[i]="";
+    const raw=row[1]?.trim()||"";
+    const wt=validateWeight(pounds?(/^\d+(?:\.\d+)?$/.test(raw)?Math.round(Number(raw)*45.359237)/100:NaN):row[1]).weight;
 
     if (!dt || !isValidISODate(dt)) {
       errors.push(`Row ${i + 1}: invalid date "${row[0]}"`);
@@ -756,6 +774,7 @@ export function parseCSVImport(csvText) {
     const rawSource = row[4]?.trim().toLowerCase() || "";
     const source = VALID_SOURCES.includes(rawSource) ? rawSource : "import";
     const record = {dt, wt, bmi: Number.isFinite(bmi) ? bmi : null};
+    if(pounds||slash)record.original=[row[0],raw+(pounds?" lb":" kg")].join(" · ");
     if (row[3] !== undefined) record.bf = bf;
     if (row[4] !== undefined) record.source = source;
     if (row[5] !== undefined) record.note = note;
@@ -810,11 +829,10 @@ export function calcLongestStreak(records) {
   return longest;
 }
 
-export function calcTrendForecast(records, forecastDays = 14) {
+export function calcTrendForecast(records, forecastDays = 14, asOf = null) {
   if (records.length < 7) return null;
-  // Use last 14 days to calculate linear regression
-  const cutoff = daysAgoStr(13);
-  const recent = records.filter((r) => r.dt >= cutoff);
+  const cutoff = asOf ? new Date(Date.parse(asOf)-13*86400000).toISOString().slice(0,10) : daysAgoStr(13);
+  const recent = records.filter((r) => r.dt >= cutoff && (!asOf || r.dt<=asOf));
   if (recent.length < 4) return null;
 
   // Simple linear regression: day index vs weight
@@ -1082,7 +1100,7 @@ export function calcTagImpact(records) {
   const tagData = {};
   for (let i = 1; i < records.length; i++) {
     if (Date.parse(records[i].dt) - Date.parse(records[i - 1].dt) !== 86400000) continue;
-    const note = records[i - 1].note || "";
+    const note = [records[i - 1].note,...records[i-1].tags||[]].join(" ");
     const diff = Math.round((records[i].wt - records[i - 1].wt) * 10) / 10;
     for (const tag of NOTE_TAGS) {
       if (note.split(/\s+/).includes(`#${tag}`)) {
@@ -1603,13 +1621,13 @@ export function calcBMIHistory(records) {
  * Calculates a weekly weight-change heatmap for the last 12 weeks.
  * Each cell represents one day with a change intensity level (0-4).
  */
-export function calcWeightHeatmap(records) {
+export function calcWeightHeatmap(records, anchor = new Date()) {
   if (records.length < 7) return null;
   const sorted = [...records].sort((a, b) => a.dt.localeCompare(b.dt));
   const byDate = new Map(sorted.map((r) => [r.dt, r.wt]));
 
   // Build last 12 weeks (84 days)
-  const today = new Date();
+  const today = new Date(anchor);
   const dayOfWeek = today.getDay(); // 0=Sun
   // Start from the beginning of the week 11 weeks ago
   const startOffset = dayOfWeek + 7 * 11;

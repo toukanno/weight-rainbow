@@ -14,6 +14,28 @@ function validStoredWeight(value) {
   return Math.abs(value - rounded) <= Number.EPSILON * Math.abs(value) * 2 && validateWeight(rounded).valid;
 }
 
+function readExtras(row) {
+  const extras={};
+  if(typeof row.scale==="string")extras.scale=row.scale.slice(0,32);
+  if(row.measured!=null){
+    if(typeof row.measured!=="string"||row.measured&&!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.measured))return null;
+    extras.measured=row.measured;
+  }
+  if(Array.isArray(row.tags))extras.tags=row.tags.filter(x=>typeof x==="string"&&/^#\S+$/.test(x));
+  if(typeof row.pinned==="boolean")extras.pinned=row.pinned;
+  if(["am","pm"].includes(row.period))extras.period=row.period;
+  if(row.alternate!=null){
+    const other=row.alternate;
+    const fat=validateBodyFat(other.bf);
+    if(!extras.period||!validStoredWeight(other.wt)||!fat.valid||typeof (other.note??"")!=="string")return null;
+    extras.alternate={wt:other.wt,bf:fat.bodyFat,bmi:validBMI(other.wt,other.bmi),
+      note:limitNote(other.note),source:["manual","voice","quick","photo"].includes(other.source)?other.source:"import",
+      imageName:typeof other.imageName==="string"?other.imageName.slice(0,255):"",
+      createdAt:typeof other.createdAt==="string"&&Number.isFinite(Date.parse(other.createdAt))?other.createdAt:null};
+  }
+  return extras;
+}
+
 // The last valid row wins within one file. Replacing local records is opt-in.
 export function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map(r => [r.dt, r]));
@@ -24,10 +46,11 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
   let skipped = parseErrors;
   for (const [index,row] of rows.entries()) {
     const fat = validateBodyFat(row?.bf);
+    const extras=row&&readExtras(row);
     const invalid = typeof row?.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ? "date"
       : !validStoredWeight(row.wt) ? "weight"
       : (row.bf != null && !["string","number"].includes(typeof row.bf)) || !fat.valid ? "bodyFat"
-      : row.note != null && typeof row.note !== "string" ? "note" : null;
+      : !extras?"alternate":row.note != null && typeof row.note !== "string" ? "note" : null;
     if (invalid) {
       skipped++;
       if (!reasons.has(invalid)) reasons.set(invalid, {first:index+1,count:0});
@@ -40,7 +63,7 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
     const mismatch = row.bmi != null && (!bmi || (expected && Math.abs(expected - bmi) > 0.11));
     if (mismatch) bmiWarnings.push(row.dt);
     const record = {
-      dt: row.dt, wt: row.wt, bf: fat.bodyFat,
+      ...extras,dt: row.dt, wt: row.wt, bf: fat.bodyFat,
       bmi: mismatch ? null : bmi,
       note: limitNote(row.note),
       source: ["manual", "voice", "quick", "photo"].includes(row.source) ? row.source : "import",
@@ -50,7 +73,7 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
     };
     if (typeof row.editedAt === "string" && Number.isFinite(Date.parse(row.editedAt))) record.editedAt = row.editedAt;
     if (row.note?.length > 100) longNotes.add(row.dt);
-    const absent = ["bf","note","imageName","source","createdAt"].filter(k=>!Object.prototype.hasOwnProperty.call(row,k));
+    const absent = ["bf","note","imageName","source","createdAt","period","alternate","tags","pinned","measured","scale"].filter(k=>!Object.prototype.hasOwnProperty.call(row,k));
     missing.set(record,absent);
     if (!variants.has(row.dt)) variants.set(row.dt,[]);
     variants.get(row.dt).push(record);
@@ -122,7 +145,12 @@ export function inspectHistory(rows) {
     }
     if (seen.has(row.dt)) duplicates++;
     seen.add(row.dt);
-    const clean = {...row};
+    const extras=readExtras(row);
+    if(!extras){invalid++;continue;}
+    const clean = {...row,...extras};
+    if(!Array.isArray(row.tags))delete clean.tags;
+    if(!Array.isArray(row.versions))delete clean.versions;
+    if(!extras.period)delete clean.period;
     if (row.bmi != null) clean.bmi = validBMI(row.wt, row.bmi);
     if (row.bf != null) clean.bf = validateBodyFat(row.bf).bodyFat;
     if (row.source != null && typeof row.source !== "string") clean.source = "import";
@@ -175,7 +203,7 @@ function recordSpan(records) {
 }
 
 export function backupPayload({records,profile,settings},mode) {
-  const payload = {formatVersion:1,exportedAt:new Date().toISOString(),...recordSpan(records),records};
+  const payload = {formatVersion:1,exportedAt:new Date().toISOString(),...recordSpan(records),records:records.map(({versions,...r})=>r)};
   if (mode === "records") return payload;
   payload.profile = {...profile};
   if (mode === "omitName") delete payload.profile.name;

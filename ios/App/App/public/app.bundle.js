@@ -9,7 +9,7 @@ var __export = (target, all) => {
 };
 
 // node_modules/@capacitor/core/dist/index.js
-var ExceptionCode, CapacitorException, getPlatformId, createCapacitor, initCapacitorGlobal, Capacitor, registerPlugin, WebPlugin, encode, decode, CapacitorCookiesPluginWeb, CapacitorCookies, readBlobAsBase64, normalizeHttpHeaders, buildUrlParams, buildRequestInit, CapacitorHttpPluginWeb, CapacitorHttp, SystemBarsStyle, SystemBarType, SystemBarsPluginWeb, SystemBars;
+var ExceptionCode, CapacitorException, getPlatformId, createCapacitor, initCapacitorGlobal, Capacitor, registerPlugin, WebPlugin, encode2, decode2, CapacitorCookiesPluginWeb, CapacitorCookies, readBlobAsBase64, normalizeHttpHeaders, buildUrlParams, buildRequestInit, CapacitorHttpPluginWeb, CapacitorHttp, SystemBarsStyle, SystemBarType, SystemBarsPluginWeb, SystemBars;
 var init_dist = __esm({
   "node_modules/@capacitor/core/dist/index.js"() {
     (function(ExceptionCode2) {
@@ -279,8 +279,8 @@ var init_dist = __esm({
         });
       }
     };
-    encode = (str) => encodeURIComponent(str).replace(/%(2[346B]|5E|60|7C)/g, decodeURIComponent).replace(/[()]/g, escape);
-    decode = (str) => str.replace(/(%[\dA-F]{2})+/gi, decodeURIComponent);
+    encode2 = (str) => encodeURIComponent(str).replace(/%(2[346B]|5E|60|7C)/g, decodeURIComponent).replace(/[()]/g, escape);
+    decode2 = (str) => str.replace(/(%[\dA-F]{2})+/gi, decodeURIComponent);
     CapacitorCookiesPluginWeb = class extends WebPlugin {
       async getCookies() {
         const cookies = document.cookie;
@@ -289,16 +289,16 @@ var init_dist = __esm({
           if (cookie.length <= 0)
             return;
           let [key, value] = cookie.replace(/=/, "CAP_COOKIE").split("CAP_COOKIE");
-          key = decode(key).trim();
-          value = decode(value).trim();
+          key = decode2(key).trim();
+          value = decode2(value).trim();
           cookieMap[key] = value;
         });
         return cookieMap;
       }
       async setCookie(options) {
         try {
-          const encodedKey = encode(options.key);
-          const encodedValue = encode(options.value);
+          const encodedKey = encode2(options.key);
+          const encodedValue = encode2(options.value);
           const expires = options.expires ? `; expires=${options.expires.replace("expires=", "")}` : "";
           const path = (options.path || "/").replace("path=", "");
           const domain = options.url != null && options.url.length > 0 ? `domain=${options.url}` : "";
@@ -746,71 +746,49 @@ var init_web = __esm({
   }
 });
 
-// src/reminder.js
-var notificationId = 90401;
-async function configureReminder(plugin, enabled, time, title, body, options = {}) {
-  const slots = Array.from({ length: 48 }, (_, i) => ({ id: notificationId + 1 + i }));
-  if (!enabled) {
-    await plugin.cancel({ notifications: [{ id: notificationId }, ...slots] });
-    return [];
-  }
-  let permission = await plugin.checkPermissions();
-  if (options.background && permission.display !== "granted") return;
-  if (permission.display === "prompt" || permission.display === "prompt-with-rationale") {
-    permission = await plugin.requestPermissions();
-  }
-  if (permission.display !== "granted") throw new Error("denied");
-  const [hour, minute] = time.split(":").map(Number);
-  if (options.skipRecorded) {
-    const now = options.now || /* @__PURE__ */ new Date();
-    const notifications = [];
-    for (const [index, slot] of slots.entries()) {
-      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + index, hour, minute);
-      if (at <= now || index === 0 && options.recorded) continue;
-      notifications.push({ ...slot, title, body, schedule: { at } });
-    }
-    await plugin.schedule({ notifications });
-    await plugin.cancel({ notifications: [{ id: notificationId }, ...notifications.length < slots.length ? [slots[0]] : []] });
-    return notifications.map((n) => n.id);
-  }
-  await plugin.schedule({ notifications: [{
-    id: notificationId,
-    title,
-    body,
-    schedule: { on: { hour, minute }, repeats: true }
-  }] });
-  await plugin.cancel({ notifications: slots });
-  return [notificationId];
+// src/backup.js
+var encode = (bytes) => {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384));
+  return btoa(text);
+};
+var decode = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+var utf8 = new TextEncoder();
+async function backupKey(password, salt, usage) {
+  const raw = await crypto.subtle.importKey("raw", utf8.encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", iterations: 6e5, salt },
+    raw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    [usage]
+  );
 }
-async function verifyReminders(plugin, enabled, skipRecorded, expectedIds) {
-  const { notifications } = await plugin.getPending();
-  const ids = new Set(notifications.map((n) => n.id).filter((id) => id >= notificationId && id <= notificationId + 48));
-  const correct = expectedIds ? ids.size === expectedIds.length && expectedIds.every((id) => ids.has(id)) : !enabled ? !ids.size : skipRecorded ? ids.size > 0 && !ids.has(notificationId) : ids.size === 1 && ids.has(notificationId);
-  if (!correct) throw Error("pending");
+async function protectBackup(payload, password) {
+  if (password.length < 12) throw Error("password");
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await backupKey(password, salt, "encrypt");
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    utf8.encode(JSON.stringify(payload))
+  );
+  return { rainbowEncrypted: 1, salt: encode(salt), iv: encode(iv), data: encode(new Uint8Array(encrypted)) };
 }
-
-// node_modules/@capacitor/local-notifications/dist/esm/index.js
-init_dist();
-
-// node_modules/@capacitor/local-notifications/dist/esm/definitions.js
-var Weekday;
-(function(Weekday2) {
-  Weekday2[Weekday2["Sunday"] = 1] = "Sunday";
-  Weekday2[Weekday2["Monday"] = 2] = "Monday";
-  Weekday2[Weekday2["Tuesday"] = 3] = "Tuesday";
-  Weekday2[Weekday2["Wednesday"] = 4] = "Wednesday";
-  Weekday2[Weekday2["Thursday"] = 5] = "Thursday";
-  Weekday2[Weekday2["Friday"] = 6] = "Friday";
-  Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
-})(Weekday || (Weekday = {}));
-
-// node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", {
-  web: () => Promise.resolve().then(() => (init_web(), web_exports)).then((m) => new m.LocalNotificationsWeb())
-});
+async function unlockBackup(file, password) {
+  if (file.rainbowEncrypted !== 1 || file.salt?.length !== 24 || file.iv?.length !== 16 || typeof file.data !== "string" || file.data.length > 16 * 1024 * 1024)
+    throw Error("format");
+  const salt = decode(file.salt), iv = decode(file.iv);
+  if (salt.length !== 16 || iv.length !== 12) throw Error("format");
+  const key = await backupKey(password, salt, "decrypt");
+  const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, decode(file.data));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
 
 // src/logic.js
 var STORAGE_KEYS = {
+  transfer: "weightRainbow.transfer",
+  draft: "weightRainbow.draft",
   records: "weightRainbow.records",
   profile: "weightRainbow.profile",
   settings: "weightRainbow.settings",
@@ -1064,10 +1042,10 @@ function calcGoalMilestones(records, goalWeight) {
   const totalToLose = firstWeight - goalWeight;
   if (totalToLose === 0) return null;
   const checkpoints = [25, 50, 75, 100];
-  return checkpoints.map((pct) => {
-    const targetWeight = firstWeight - totalToLose * pct / 100;
+  return checkpoints.map((pct2) => {
+    const targetWeight = firstWeight - totalToLose * pct2 / 100;
     const reached = totalToLose > 0 ? latestWeight <= targetWeight : latestWeight >= targetWeight;
-    return { pct, targetWeight: Math.round(targetWeight * 10) / 10, reached };
+    return { pct: pct2, targetWeight: Math.round(targetWeight * 10) / 10, reached };
   });
 }
 function calcStreak(records) {
@@ -1115,10 +1093,10 @@ function calcPeriodSummary(records, days, today = localDateStr()) {
   const filtered = filterRecordsByDateRange(records, from, to);
   if (!filtered.length) return null;
   const weights = filtered.map((r) => r.wt);
-  const avg = Math.round(weights.reduce((s, w) => s + w, 0) / weights.length * 10) / 10;
+  const avg2 = Math.round(weights.reduce((s, w) => s + w, 0) / weights.length * 10) / 10;
   return {
     count: filtered.length,
-    avg,
+    avg: avg2,
     min: Math.min(...weights),
     max: Math.max(...weights),
     change: filtered.length >= 2 ? Math.round((weights[weights.length - 1] - weights[0]) * 10) / 10 : 0
@@ -1179,11 +1157,11 @@ function calcMonthlyStats(records) {
   return months.map((key) => {
     const sorted = byMonth[key].sort((a, b) => a.dt.localeCompare(b.dt));
     const weights = sorted.map((r) => r.wt);
-    const avg = Math.round(weights.reduce((a, b) => a + b, 0) / weights.length * 10) / 10;
+    const avg2 = Math.round(weights.reduce((a, b) => a + b, 0) / weights.length * 10) / 10;
     const min = Math.round(Math.min(...weights) * 10) / 10;
     const max = Math.round(Math.max(...weights) * 10) / 10;
-    const change = Math.round((weights[weights.length - 1] - weights[0]) * 10) / 10;
-    return { month: key, count: weights.length, avg, min, max, change };
+    const change2 = Math.round((weights[weights.length - 1] - weights[0]) * 10) / 10;
+    return { month: key, count: weights.length, avg: avg2, min, max, change: change2 };
   });
 }
 var NOTE_TAGS = ["exercise", "diet", "cheatday", "sick", "travel", "stress", "sleep", "alcohol"];
@@ -1206,6 +1184,7 @@ function filterRecords(records, query, sourceLabel = (source) => source) {
   const q = query.normalize("NFKC").trim().toLowerCase();
   return records.filter((r) => {
     if (r.dt.includes(q)) return true;
+    if (r.tags?.some((tag) => tag.normalize("NFKC").toLowerCase().includes(q))) return true;
     if (r.note && r.note.normalize("NFKC").toLowerCase().includes(q)) return true;
     if (sourceLabel(r.source || "manual").toLowerCase().includes(q) || r.source?.toLowerCase().includes(q)) return true;
     if (String(r.wt).includes(q) || Number.isInteger(r.wt) && r.wt.toFixed(1).includes(q)) return true;
@@ -1242,11 +1221,11 @@ function calcWeightStability(records, days = 7) {
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 3) return null;
   const weights = recent.map((r) => r.wt);
-  const avg = weights.reduce((s, w) => s + w, 0) / weights.length;
-  const variance = weights.reduce((s, w) => s + (w - avg) ** 2, 0) / weights.length;
+  const avg2 = weights.reduce((s, w) => s + w, 0) / weights.length;
+  const variance = weights.reduce((s, w) => s + (w - avg2) ** 2, 0) / weights.length;
   const stdDev = Math.round(Math.sqrt(variance) * 100) / 100;
   const score = Math.max(0, Math.min(100, Math.round((1 - stdDev / 2) * 100)));
-  return { stdDev, score, count: recent.length, avg: Math.round(avg * 10) / 10 };
+  return { stdDev, score, count: recent.length, avg: Math.round(avg2 * 10) / 10 };
 }
 function detectMilestone(records, newWeight, heightCm) {
   if (!records.length) return null;
@@ -1290,9 +1269,11 @@ function filterRecordsByDateRange(records, fromDate, toDate) {
     return true;
   });
 }
-function parseCSVImport(csvText) {
+function parseCSVImport(csvText, options = {}) {
   if (!csvText || !csvText.trim()) return { records: [], errors: [] };
   const text = csvText.replace(/^\uFEFF/, "").trim();
+  const firstLine = text.split(/[\r\n]/, 1)[0].replace(/"(?:[^"]|"")*"/g, "");
+  const delimiter = [",", "	", ";"].sort((a, b) => firstLine.split(b).length - firstLine.split(a).length)[0];
   const allRows = [];
   let fields = [];
   let field = "";
@@ -1310,7 +1291,7 @@ function parseCSVImport(csvText) {
       }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       fields.push(field);
       field = "";
     } else if (ch === "\r" && text[i + 1] === "\n") {
@@ -1333,10 +1314,12 @@ function parseCSVImport(csvText) {
   }
   fields.push(field);
   allRows.push(fields);
+  if (options.headerOnly) return allRows[0];
+  if (Array.isArray(options.mapping)) allRows[0] = options.mapping;
   const names = allRows[0].map((v) => v.trim().toLowerCase().replace(/[\s_]/g, ""));
   const aliases = [
     ["date", "dt", "\u65E5\u4ED8"],
-    ["weight", "wt", "weight(kg)", "\u4F53\u91CD", "\u4F53\u91CD(kg)"],
+    ["weight", "wt", "weight(kg)", "\u4F53\u91CD", "\u4F53\u91CD(kg)", "weight(lb)", "\u4F53\u91CD(lb)"],
     ["bmi"],
     ["bf", "bodyfat", "bodyfat(%)", "\u4F53\u8102\u80AA\u7387", "\u4F53\u8102\u80AA\u7387(%)"],
     ["source", "\u5165\u529B\u65B9\u6CD5", "\u8A18\u9332\u5143"],
@@ -1350,11 +1333,23 @@ function parseCSVImport(csvText) {
   if (allRows.length <= start) return { records: [], errors: ["No data rows found"] };
   const records = [];
   const errors = [];
+  const pounds = options.unit === "lb" || options.headerPounds || names[header[1]]?.endsWith("(lb)");
   for (let i = start; i < allRows.length; i++) {
     if (allRows[i].every((v) => !v.trim())) continue;
     const row = start ? header.map((index) => allRows[i][index]) : allRows[i];
-    const dt = row[0]?.trim();
-    const wt = validateWeight(row[1]).weight;
+    let dt = row[0]?.trim();
+    const slash = dt?.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+    const iso = dt?.match(/^(\d{4})[\/年](\d{1,2})[\/月](\d{1,2})日?$/);
+    if (iso) dt = [iso[1], iso[2].padStart(2, "0"), iso[3].padStart(2, "0")].join("-");
+    if (slash && ["mdy", "dmy"].includes(options.order)) {
+      const m = options.order === "mdy" ? 1 : 2;
+      dt = [slash[3], slash[m].padStart(2, "0"), slash[3 - m].padStart(2, "0")].join("-");
+    }
+    if (options.blanks) {
+      for (const i2 of [2, 3]) if (/^(?:-|—|未測定|N\/A)$/i.test(row[i2]?.trim())) row[i2] = "";
+    }
+    const raw = row[1]?.trim() || "";
+    const wt = validateWeight(pounds ? /^\d+(?:\.\d+)?$/.test(raw) ? Math.round(Number(raw) * 45.359237) / 100 : NaN : row[1]).weight;
     if (!dt || !isValidISODate(dt)) {
       errors.push(`Row ${i + 1}: invalid date "${row[0]}"`);
       continue;
@@ -1375,6 +1370,7 @@ function parseCSVImport(csvText) {
     const rawSource = row[4]?.trim().toLowerCase() || "";
     const source = VALID_SOURCES.includes(rawSource) ? rawSource : "import";
     const record = { dt, wt, bmi: Number.isFinite(bmi) ? bmi : null };
+    if (pounds || slash) record.original = [row[0], raw + (pounds ? " lb" : " kg")].join(" \xB7 ");
     if (row[3] !== void 0) record.bf = bf;
     if (row[4] !== void 0) record.source = source;
     if (row[5] !== void 0) record.note = note;
@@ -1390,9 +1386,9 @@ function calcBodyFatStats(records) {
   const first = values[0];
   const min = Math.round(Math.min(...values) * 10) / 10;
   const max = Math.round(Math.max(...values) * 10) / 10;
-  const avg = Math.round(values.reduce((s, v) => s + v, 0) / values.length * 10) / 10;
-  const change = Math.round((latest - first) * 10) / 10;
-  return { latest, first, min, max, avg, change, count: withBF.length };
+  const avg2 = Math.round(values.reduce((s, v) => s + v, 0) / values.length * 10) / 10;
+  const change2 = Math.round((latest - first) * 10) / 10;
+  return { latest, first, min, max, avg: avg2, change: change2, count: withBF.length };
 }
 function calcDaysSinceLastRecord(records) {
   if (!records.length) return null;
@@ -1403,10 +1399,10 @@ function calcDaysSinceLastRecord(records) {
   const diffMs = today - last;
   return Math.max(0, Math.floor(diffMs / 864e5));
 }
-function calcTrendForecast(records, forecastDays = 14) {
+function calcTrendForecast(records, forecastDays = 14, asOf = null) {
   if (records.length < 7) return null;
-  const cutoff = daysAgoStr(13);
-  const recent = records.filter((r) => r.dt >= cutoff);
+  const cutoff = asOf ? new Date(Date.parse(asOf) - 13 * 864e5).toISOString().slice(0, 10) : daysAgoStr(13);
+  const recent = records.filter((r) => r.dt >= cutoff && (!asOf || r.dt <= asOf));
   if (recent.length < 4) return null;
   const startDate = /* @__PURE__ */ new Date(recent[0].dt + "T00:00:00");
   const points = recent.map((r) => {
@@ -1479,6 +1475,33 @@ function calcWeightPercentile(records) {
     total: sorted.length
   };
 }
+function calcRecordingTimeStats(records) {
+  const withTime = records.filter((r) => r.createdAt && Number.isFinite(Date.parse(r.createdAt)));
+  if (withTime.length < 3) return null;
+  const hours = withTime.map((r) => new Date(r.createdAt).getHours());
+  const buckets = { morning: 0, afternoon: 0, evening: 0, night: 0 };
+  for (const h of hours) {
+    if (h >= 5 && h < 12) buckets.morning++;
+    else if (h >= 12 && h < 17) buckets.afternoon++;
+    else if (h >= 17 && h < 22) buckets.evening++;
+    else buckets.night++;
+  }
+  const total = withTime.length;
+  const angle = (h) => h * Math.PI / 12;
+  const x = hours.reduce((s, h) => s + Math.cos(angle(h)), 0);
+  const y = hours.reduce((s, h) => s + Math.sin(angle(h)), 0);
+  const avgHour = Math.hypot(x, y) < 1e-8 ? null : (Math.round(Math.atan2(y, x) * 12 / Math.PI) + 24) % 24;
+  const most = Object.entries(buckets).sort((a, b) => b[1] - a[1])[0];
+  return {
+    morning: { count: buckets.morning, pct: Math.round(buckets.morning / total * 100) },
+    afternoon: { count: buckets.afternoon, pct: Math.round(buckets.afternoon / total * 100) },
+    evening: { count: buckets.evening, pct: Math.round(buckets.evening / total * 100) },
+    night: { count: buckets.night, pct: Math.round(buckets.night / total * 100) },
+    avgHour,
+    mostCommon: most?.[0] || "morning",
+    total
+  };
+}
 function calcMovingAverages(records, shortWindow = 7, longWindow = 30) {
   if (records.length < longWindow) return null;
   const weights = records.map((r) => r.wt);
@@ -1520,6 +1543,31 @@ function calcConsistencyStreak(records, tolerance = 0.5) {
     }
   }
   return { streak, best, tolerance, latest };
+}
+function calcDataHealth(records) {
+  if (records.length < 2) return null;
+  const issues = [];
+  for (let i = 1; i < records.length; i++) {
+    const prev = /* @__PURE__ */ new Date(records[i - 1].dt + "T00:00:00");
+    const curr = /* @__PURE__ */ new Date(records[i].dt + "T00:00:00");
+    const gap = Math.round((curr - prev) / (1e3 * 60 * 60 * 24));
+    if (gap > 7) {
+      issues.push({ type: "gap", days: gap, from: records[i - 1].dt, to: records[i].dt });
+    }
+  }
+  for (let i = 1; i < records.length - 1; i++) {
+    const avg2 = (records[i - 1].wt + records[i + 1].wt) / 2;
+    const diff = Math.abs(records[i].wt - avg2);
+    if (diff > 3) {
+      issues.push({ type: "outlier", date: records[i].dt, weight: records[i].wt, expected: Math.round(avg2 * 10) / 10 });
+    }
+  }
+  const missingBMI = records.filter((r) => r.bmi == null).length;
+  if (missingBMI > 0 && missingBMI === records.length) {
+    issues.push({ type: "noBMI", count: missingBMI });
+  }
+  const score = Math.max(0, 100 - issues.length * 15);
+  return { score, issues, total: records.length };
 }
 function calcWeekdayVsWeekend(records) {
   if (records.length < 5) return null;
@@ -1565,7 +1613,7 @@ function calcTagImpact(records) {
   const tagData = {};
   for (let i = 1; i < records.length; i++) {
     if (Date.parse(records[i].dt) - Date.parse(records[i - 1].dt) !== 864e5) continue;
-    const note = records[i - 1].note || "";
+    const note = [records[i - 1].note, ...records[i - 1].tags || []].join(" ");
     const diff = Math.round((records[i].wt - records[i - 1].wt) * 10) / 10;
     for (const tag of NOTE_TAGS) {
       if (note.split(/\s+/).includes(`#${tag}`)) {
@@ -1578,8 +1626,8 @@ function calcTagImpact(records) {
   const results = [];
   for (const [tag, data] of Object.entries(tagData)) {
     if (data.count < 3) continue;
-    const avg = Math.round(data.diffs.reduce((s, d) => s + d, 0) / data.count * 100) / 100;
-    results.push({ tag, avgChange: avg, count: data.count });
+    const avg2 = Math.round(data.diffs.reduce((s, d) => s + d, 0) / data.count * 100) / 100;
+    results.push({ tag, avgChange: avg2, count: data.count });
   }
   if (!results.length) return null;
   results.sort((a, b) => a.avgChange - b.avgChange);
@@ -1594,9 +1642,9 @@ function calcBestPeriod(records) {
     let bestStart = 0;
     for (let i = 0; i <= records.length - window2; i++) {
       if (Date.parse(records[i + window2 - 1].dt) - Date.parse(records[i].dt) !== (window2 - 1) * 864e5) continue;
-      const change = records[i + window2 - 1].wt - records[i].wt;
-      if (change < bestChange) {
-        bestChange = change;
+      const change2 = records[i + window2 - 1].wt - records[i].wt;
+      if (change2 < bestChange) {
+        bestChange = change2;
         bestStart = i;
       }
     }
@@ -1666,11 +1714,11 @@ function calcWeightVariance(records) {
   if (records.length < 5) return null;
   const last14 = records.slice(-14);
   const weights = last14.map((r) => r.wt);
-  const avg = weights.reduce((s, w) => s + w, 0) / weights.length;
-  if (avg === 0) return null;
-  const variance = weights.reduce((s, w) => s + (w - avg) ** 2, 0) / weights.length;
+  const avg2 = weights.reduce((s, w) => s + w, 0) / weights.length;
+  if (avg2 === 0) return null;
+  const variance = weights.reduce((s, w) => s + (w - avg2) ** 2, 0) / weights.length;
   const stdDev = Math.sqrt(variance);
-  const cv = stdDev / avg * 100;
+  const cv = stdDev / avg2 * 100;
   const maxSwing = Math.round((Math.max(...weights) - Math.min(...weights)) * 10) / 10;
   const diffs = [];
   for (let i = 1; i < weights.length; i++) {
@@ -1681,7 +1729,7 @@ function calcWeightVariance(records) {
   return {
     cv: Math.round(cv * 100) / 100,
     stdDev: Math.round(stdDev * 100) / 100,
-    avg: Math.round(avg * 10) / 10,
+    avg: Math.round(avg2 * 10) / 10,
     maxSwing,
     avgDailySwing,
     count: weights.length,
@@ -1695,7 +1743,7 @@ function calcWeightPlateau(records) {
   const min = Math.min(...weights);
   const max = Math.max(...weights);
   const range = Math.round((max - min) * 10) / 10;
-  const avg = Math.round(weights.reduce((s, w) => s + w, 0) / weights.length * 10) / 10;
+  const avg2 = Math.round(weights.reduce((s, w) => s + w, 0) / weights.length * 10) / 10;
   const first = recent[0];
   const last = recent[recent.length - 1];
   const daySpan = Math.max(1, (/* @__PURE__ */ new Date(last.dt + "T00:00:00") - /* @__PURE__ */ new Date(first.dt + "T00:00:00")) / 864e5);
@@ -1713,7 +1761,7 @@ function calcWeightPlateau(records) {
     isPlateau,
     days: Math.round(daySpan),
     range,
-    avg,
+    avg: avg2,
     recentChange: Math.round(recentChange * 10) / 10,
     previousRate
   };
@@ -2033,8 +2081,8 @@ function calcBMIHistory(records) {
   const latest = Math.round(bmis[bmis.length - 1] * 10) / 10;
   const min = Math.round(Math.min(...bmis) * 10) / 10;
   const max = Math.round(Math.max(...bmis) * 10) / 10;
-  const change = Math.round((latest - first) * 10) / 10;
-  const avg = Math.round(bmis.reduce((s, b) => s + b, 0) / bmis.length * 10) / 10;
+  const change2 = Math.round((latest - first) * 10) / 10;
+  const avg2 = Math.round(bmis.reduce((s, b) => s + b, 0) / bmis.length * 10) / 10;
   const zones = { under: 0, normal: 0, over: 0, obese: 0 };
   for (const b of bmis) {
     if (b < 18.5) zones.under++;
@@ -2050,14 +2098,14 @@ function calcBMIHistory(records) {
     obese: Math.round(zones.obese / total * 100)
   };
   const currentZone = latest < 18.5 ? "under" : latest < 25 ? "normal" : latest < 30 ? "over" : "obese";
-  const improving = change < 0 && first > 18.5;
-  return { first, latest, min, max, change, avg, zones: zonePcts, currentZone, improving, count: total };
+  const improving = change2 < 0 && first > 18.5;
+  return { first, latest, min, max, change: change2, avg: avg2, zones: zonePcts, currentZone, improving, count: total };
 }
-function calcWeightHeatmap(records) {
+function calcWeightHeatmap(records, anchor = /* @__PURE__ */ new Date()) {
   if (records.length < 7) return null;
   const sorted = [...records].sort((a, b) => a.dt.localeCompare(b.dt));
   const byDate = new Map(sorted.map((r) => [r.dt, r.wt]));
-  const today = /* @__PURE__ */ new Date();
+  const today = new Date(anchor);
   const dayOfWeek = today.getDay();
   const startOffset = dayOfWeek + 7 * 11;
   const weeks = [];
@@ -2075,13 +2123,13 @@ function calcWeightHeatmap(records) {
       prevDate.setDate(prevDate.getDate() - 1);
       const prevDs = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, "0")}-${String(prevDate.getDate()).padStart(2, "0")}`;
       const prevWt = byDate.get(prevDs) ?? null;
-      let change = null;
+      let change2 = null;
       if (wt != null && prevWt != null) {
-        change = Math.round((wt - prevWt) * 100) / 100;
-        totalChanges += Math.abs(change);
+        change2 = Math.round((wt - prevWt) * 100) / 100;
+        totalChanges += Math.abs(change2);
         changeCount++;
       }
-      week.push({ date: ds, weight: wt, change, isFuture: daysBack < 0 });
+      week.push({ date: ds, weight: wt, change: change2, isFuture: daysBack < 0 });
     }
     weeks.push(week);
   }
@@ -2201,7 +2249,7 @@ function calcGoalCountdown(records, goalWeight) {
   }
   const totalToLose = first - goalWeight;
   const lost = first - latest;
-  const pct = totalToLose !== 0 ? Math.max(0, Math.min(100, Math.round(lost / totalToLose * 100))) : 0;
+  const pct2 = totalToLose !== 0 ? Math.max(0, Math.min(100, Math.round(lost / totalToLose * 100))) : 0;
   const recent = sorted.slice(-14);
   let etaDays = null;
   if (recent.length >= 3) {
@@ -2219,9 +2267,133 @@ function calcGoalCountdown(records, goalWeight) {
     goal: goalWeight,
     remaining,
     absRemaining,
-    pct,
+    pct: pct2,
     etaDays,
     direction: remaining > 0 ? "lose" : "gain"
+  };
+}
+function calcStreakBadges(records) {
+  if (!records || records.length < 2) return null;
+  const sorted = [...records].sort((a, b) => a.dt.localeCompare(b.dt));
+  const dateSet = new Set(sorted.map((r) => r.dt));
+  const dates = [...dateSet].sort();
+  let longestStreak = 1;
+  let currentRun = 1;
+  for (let i = 1; i < dates.length; i++) {
+    const prev = /* @__PURE__ */ new Date(dates[i - 1] + "T00:00:00");
+    const curr = /* @__PURE__ */ new Date(dates[i] + "T00:00:00");
+    const diffDays = Math.round((curr - prev) / 864e5);
+    if (diffDays === 1) {
+      currentRun++;
+      longestStreak = Math.max(longestStreak, currentRun);
+    } else {
+      currentRun = 1;
+    }
+  }
+  let currentStreak = 1;
+  for (let i = dates.length - 1; i > 0; i--) {
+    const curr = /* @__PURE__ */ new Date(dates[i] + "T00:00:00");
+    const prev = /* @__PURE__ */ new Date(dates[i - 1] + "T00:00:00");
+    const diffDays = Math.round((curr - prev) / 864e5);
+    if (diffDays === 1) {
+      currentStreak++;
+    } else {
+      break;
+    }
+  }
+  const milestones = [3, 7, 14, 30, 60, 90];
+  const icons = ["\u{1F525}", "\u2B50", "\u{1F4AA}", "\u{1F3C6}", "\u{1F48E}", "\u{1F451}"];
+  const badges = milestones.map((days, i) => ({
+    days,
+    earned: longestStreak >= days,
+    icon: icons[i]
+  }));
+  return { badges, longestStreak, currentStreak };
+}
+function calcNoteWordFrequency(records, topN = 10) {
+  if (!records || records.length < 1) return null;
+  const withNotes = records.filter((r) => r.note && r.note.trim().length > 0);
+  if (withNotes.length < 2) return null;
+  const stopWords = /* @__PURE__ */ new Set([
+    "the",
+    "a",
+    "an",
+    "is",
+    "was",
+    "are",
+    "were",
+    "be",
+    "been",
+    "to",
+    "of",
+    "in",
+    "for",
+    "and",
+    "on",
+    "at",
+    "it",
+    "by",
+    "with",
+    "as",
+    "or",
+    "but",
+    "not",
+    "no",
+    "so",
+    "if",
+    "my",
+    "i",
+    "me",
+    "we",
+    "he",
+    "she",
+    "they",
+    "this",
+    "that",
+    "from",
+    "had",
+    "has",
+    "have",
+    "\u306E",
+    "\u306F",
+    "\u304C",
+    "\u3092",
+    "\u306B",
+    "\u3067",
+    "\u3068",
+    "\u3082",
+    "\u305F",
+    "\u3066",
+    "\u3057",
+    "\u306A",
+    "\u3060",
+    "\u3059\u308B",
+    "\u3057\u305F",
+    "\u3067\u3059",
+    "\u307E\u3059",
+    "\u306A\u3044",
+    "\u3042\u308B",
+    "\u3044\u308B",
+    "\u3053\u3068",
+    "\u3082\u306E",
+    "\u305D\u306E",
+    "\u3053\u306E"
+  ]);
+  const freq = {};
+  for (const r of withNotes) {
+    const cleaned = r.note.replace(/#\w+/g, "").trim();
+    const words = cleaned.split(/[\s,、。.!?！？\-/]+/).filter((w) => w.length >= 2 && !stopWords.has(w.toLowerCase()));
+    for (const w of words) {
+      const key = w.toLowerCase();
+      freq[key] = (freq[key] || 0) + 1;
+    }
+  }
+  const sorted = Object.entries(freq).filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1]).slice(0, topN).map(([text, count]) => ({ text, count }));
+  if (sorted.length === 0) return null;
+  return {
+    words: sorted,
+    totalNotes: withNotes.length,
+    totalWords: Object.values(freq).reduce((s, c) => s + c, 0)
   };
 }
 function calcShareText(records, goalWeight, heightCm) {
@@ -2229,9 +2401,9 @@ function calcShareText(records, goalWeight, heightCm) {
   const sorted = [...records].sort((a, b) => a.dt.localeCompare(b.dt));
   const first = sorted[0];
   const latest = sorted[sorted.length - 1];
-  const change = +(latest.wt - first.wt).toFixed(1);
+  const change2 = +(latest.wt - first.wt).toFixed(1);
   const days = Math.max(1, Math.round((new Date(latest.dt) - new Date(first.dt)) / 864e5));
-  const sign = change > 0 ? "+" : "";
+  const sign = change2 > 0 ? "+" : "";
   const dates = new Set(sorted.map((r) => r.dt));
   const streak = countConsecutiveDateSet(dates, /* @__PURE__ */ new Date(`${latest.dt}T00:00:00`));
   let bmi = null;
@@ -2243,7 +2415,7 @@ function calcShareText(records, goalWeight, heightCm) {
   return {
     currentWt: +latest.wt.toFixed(1),
     startWt: +first.wt.toFixed(1),
-    change,
+    change: change2,
     sign,
     days,
     streak,
@@ -2282,13 +2454,13 @@ function calcDailyFluctuation(records) {
   }
   if (!fluctuations.length) return null;
   const values = fluctuations.map((f) => f.change);
-  const avg = Math.round(values.reduce((a, b) => a + b, 0) / values.length * 100) / 100;
+  const avg2 = Math.round(values.reduce((a, b) => a + b, 0) / values.length * 100) / 100;
   const max = Math.max(...values);
   const min = Math.min(...values);
   const stableDays = values.filter((v) => v <= 0.3).length;
   const stablePct = Math.round(stableDays / values.length * 100);
   return {
-    avgFluctuation: avg,
+    avgFluctuation: avg2,
     maxFluctuation: Math.round(max * 100) / 100,
     minFluctuation: Math.round(min * 100) / 100,
     fluctuations: fluctuations.slice(-14),
@@ -2313,12 +2485,12 @@ function calcWeekOverWeek(records) {
   const thisWeek = sorted.filter((r) => r.dt >= thisMon);
   const lastWeek = sorted.filter((r) => r.dt >= lastMon && r.dt < thisMon);
   if (thisWeek.length === 0 || lastWeek.length === 0) return null;
-  const avg = (arr) => Math.round(arr.reduce((s, r) => s + r.wt, 0) / arr.length * 10) / 10;
-  const thisWeekAvg = avg(thisWeek);
-  const lastWeekAvg = avg(lastWeek);
-  const change = Math.round((thisWeekAvg - lastWeekAvg) * 10) / 10;
-  const direction = change < 0 ? "down" : change > 0 ? "up" : "flat";
-  return { thisMon, lastMon, thisWeekAvg, lastWeekAvg, change, direction, thisWeekCount: thisWeek.length, lastWeekCount: lastWeek.length };
+  const avg2 = (arr) => Math.round(arr.reduce((s, r) => s + r.wt, 0) / arr.length * 10) / 10;
+  const thisWeekAvg = avg2(thisWeek);
+  const lastWeekAvg = avg2(lastWeek);
+  const change2 = Math.round((thisWeekAvg - lastWeekAvg) * 10) / 10;
+  const direction = change2 < 0 ? "down" : change2 > 0 ? "up" : "flat";
+  return { thisMon, lastMon, thisWeekAvg, lastWeekAvg, change: change2, direction, thisWeekCount: thisWeek.length, lastWeekCount: lastWeek.length };
 }
 function calcTrendSummary(records) {
   if (!records || records.length < 2) return null;
@@ -2386,8 +2558,8 @@ function calcMonthlyChange(records, numMonths = 3) {
     }
     const startWt = monthRecords[0].wt;
     const endWt = monthRecords[monthRecords.length - 1].wt;
-    const change = Math.round((endWt - startWt) * 10) / 10;
-    months.push({ yearMonth: ym, startWt, endWt, change });
+    const change2 = Math.round((endWt - startWt) * 10) / 10;
+    months.push({ yearMonth: ym, startWt, endWt, change: change2 });
   }
   const withChange = months.filter((m) => m.change !== null);
   const bestMonth = withChange.length > 0 ? withChange.reduce((a, b) => a.change < b.change ? a : b).yearMonth : null;
@@ -2419,14 +2591,14 @@ function calcDataCompleteness(records, totalDays = 30) {
   const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
   const uniqueDays = new Set(sorted.filter((r) => r.dt >= cutoffStr).map((r) => r.dt));
   const recordedDays = uniqueDays.size;
-  const pct = Math.round(recordedDays / totalDays * 100);
+  const pct2 = Math.round(recordedDays / totalDays * 100);
   let grade;
-  if (pct >= 90) grade = "A";
-  else if (pct >= 70) grade = "B";
-  else if (pct >= 50) grade = "C";
-  else if (pct >= 30) grade = "D";
+  if (pct2 >= 90) grade = "A";
+  else if (pct2 >= 70) grade = "B";
+  else if (pct2 >= 50) grade = "C";
+  else if (pct2 >= 30) grade = "D";
   else grade = "F";
-  return { recordedDays, totalDays, pct, grade };
+  return { recordedDays, totalDays, pct: pct2, grade };
 }
 function calcPersonalBest(records) {
   if (!records || records.length < 2) return null;
@@ -2453,16 +2625,561 @@ function calcPersonalBest(records) {
   return { allTimeLow, allTimeHigh, currentWt, isNewLow, isNewHigh, distFromLow, distFromHigh, lowDt, highDt };
 }
 
-// src/history.js
-function chartWindow(records, period, today) {
-  if (period === "all") return records;
-  const { from, to } = recentRange(today, Number(period));
-  return filterRecordsByDateRange(records, from, to);
+// src/review.js
+function shift(day, n) {
+  if (!isValidISODate(day)) return "";
+  const date = new Date(day);
+  date.setUTCDate(date.getUTCDate() + n);
+  return date.toISOString().slice(0, 10);
 }
+var daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+var monday = (day) => shift(day, -((new Date(day).getUTCDay() + 6) % 7));
+var avg = (values) => values.length ? Math.round(values.reduce((s, v) => s + v, 0) * 100 / values.length) / 100 : null;
+var tagsOf = (text) => [...new Set((text || "").split(/\s+/).filter((t2) => /^#\S+$/u.test(t2)))];
+function groups(rows, key) {
+  const result = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const id = key(r);
+    if (!result.has(id)) result.set(id, []);
+    result.get(id).push(r);
+  }
+  return result;
+}
+function aggregate(rows, mode) {
+  if (!mode) return rows;
+  const by = groups(rows, (r) => mode === "week" ? monday(r.dt) : r.dt.slice(0, 7));
+  return [...by.values()].map((list) => ({
+    dt: list.at(-1).dt,
+    start: list[0].dt,
+    count: list.length,
+    wt: avg(list.map((r) => r.wt)),
+    bf: avg(list.map((r) => r.bf).filter(Number.isFinite)),
+    bmi: avg(list.map((r) => r.bmi).filter(Number.isFinite))
+  }));
+}
+function refine(rows, f, history) {
+  if (!f.scale && !f.hour && !f.bmiMin && !f.bmiMax && !f.weekday && !f.delta && !f.tagQuery && !f.noTags && !f.pinned)
+    return rows;
+  const previous = new Map(history.map((r, i) => [r.dt, history[i - 1]]));
+  return rows.filter((r) => {
+    if (f.scale && r.scale !== f.scale) return false;
+    if (f.hour && r.measured?.slice(0, 2) !== f.hour) return false;
+    if (f.weekday && String(new Date(r.dt).getUTCDay()) !== f.weekday) return false;
+    if ((f.bmiMin || f.bmiMax) && (r.bmi == null || f.bmiMin && r.bmi < +f.bmiMin || f.bmiMax && r.bmi > +f.bmiMax))
+      return false;
+    if (f.delta && (!previous.get(r.dt) || Math.abs(r.wt - previous.get(r.dt).wt) + 1e-8 < +f.delta)) return false;
+    if (f.pinned && !r.pinned) return false;
+    const tags = tagsOf([r.note, ...r.tags || []].join(" "));
+    if (f.noTags && tags.length) return false;
+    const terms = (f.tagQuery || "").trim().split(/\s+/).filter(Boolean);
+    return !terms.length || terms[f.anyTag ? "some" : "every"]((s) => tags.includes(s.startsWith("#") ? s : "#" + s));
+  });
+}
+function bulkChange(rows, dates, action, value) {
+  if (action === "remove") return rows.filter((r) => !dates.has(r.dt));
+  return rows.map((r) => {
+    if (!dates.has(r.dt)) return r;
+    if (action === "clear") {
+      const { versions, ...record } = r;
+      return {
+        ...record,
+        note: "",
+        ...record.alternate ? { alternate: { ...record.alternate, note: "" } } : {}
+      };
+    }
+    if (tagsOf(r.note).includes(value)) return r;
+    const note = [r.note, value].filter(Boolean).join(" ");
+    if (note.length > 100) throw Error("length");
+    return { ...r, note };
+  });
+}
+function revision(record, next) {
+  const { versions = [], ...old } = record;
+  const editedAt = (/* @__PURE__ */ new Date()).toISOString();
+  return { ...next, editedAt, versions: [{ at: editedAt, before: old }, ...versions].slice(0, 10) };
+}
+function splitHistory(rows) {
+  const monthly = groups(rows, (r) => r.dt.slice(0, 7));
+  return [...monthly].map(([month, list]) => {
+    const values = list.map((r) => r.wt);
+    return {
+      month,
+      n: list.length,
+      first: values[0],
+      last: values.at(-1),
+      avg: avg(values),
+      min: Math.min(...values),
+      max: Math.max(...values)
+    };
+  });
+}
+function restAdjusted(rows, from, to, today) {
+  const dates = new Set(rows.map((r) => r.dt));
+  let day = dates.has(today) ? today : shift(today, -1), actual = 0, adjusted = 0, skipped = 0;
+  const paused = from && to && from <= to;
+  while (dates.has(day)) {
+    actual++;
+    day = shift(day, -1);
+  }
+  day = dates.has(today) ? today : shift(today, -1);
+  while (day && rows.length && day >= rows[0].dt) {
+    if (dates.has(day)) adjusted++;
+    else if (paused && day >= from && day <= to) skipped++;
+    else break;
+    day = shift(day, -1);
+  }
+  return { actual, adjusted, skipped };
+}
+
+// src/reports.js
+var round = (n) => Math.round(n * 100) / 100;
+var average = (list) => avg(list.map((r) => r.wt));
+var change = (list) => list.length > 1 ? round(list.at(-1).wt - list[0].wt) : "\u2014";
+function spread(list) {
+  const mean = average(list);
+  return round(Math.sqrt(list.reduce((s, r) => s + (r.wt - mean) ** 2, 0) / list.length));
+}
+var pct = (a, b) => b ? round(100 * a / b) + "%" : "\u2014";
+var classify = (rows, key) => [...groups(rows, key)].map(([id, list]) => [
+  id,
+  list.length,
+  average(list),
+  list[0].wt,
+  list.at(-1).wt,
+  change(list)
+]);
+function reportTables(rows, kind, today, lang2, dayName, prefs = {}) {
+  if (!rows.length) return [];
+  const reports = [];
+  const add = (title, labels, data) => {
+    if (data.length) reports.push({ title, labels, data });
+  };
+  const first = rows[0], last = rows.at(-1);
+  const count = lang2("\u4EF6\u6570", "Count"), date = lang2("\u65E5\u4ED8", "Date"), mean = lang2("\u5E73\u5747", "Mean"), difference = lang2("\u5909\u5316", "Change");
+  const columns = [lang2("\u671F\u9593", "Period"), count, mean, lang2("\u6700\u521D", "First"), lang2("\u6700\u5F8C", "Last"), difference];
+  const week = monday(today);
+  const since = (day) => rows.filter((r) => r.dt >= day && r.dt <= today);
+  const deltas = rows.slice(1).map((r, i) => ({ dt: r.dt, gap: daysBetween(rows[i].dt, r.dt), wt: round(r.wt - rows[i].wt) }));
+  if (kind === "month") {
+    const months = splitHistory(rows).reverse();
+    add(
+      lang2("\u6708\u5225 (kg)", "Monthly (kg)"),
+      [...columns, lang2("\u6700\u5C0F", "Low"), lang2("\u6700\u5927", "High")],
+      months.map((m) => [m.month, m.n, m.avg, m.first, m.last, round(m.last - m.first), m.min, m.max])
+    );
+    add(
+      lang2("\u6708\u5185\u306E\u5E73\u5747 (kg)", "Monthly thirds (kg)"),
+      [columns[0], "1\u201310", "11\u201320", "21\u2013"],
+      [...groups(rows, (r) => r.dt.slice(0, 7))].reverse().map(([month, list]) => [
+        month,
+        ...[0, 1, 2].map(
+          (i) => average(list.filter((r) => Math.min(2, Math.floor((+r.dt.slice(8) - 1) / 10)) === i)) ?? "\u2014"
+        )
+      ])
+    );
+    add(
+      lang2("\u56DB\u534A\u671F (kg)", "Quarterly (kg)"),
+      columns,
+      classify(rows, (r) => r.dt.slice(0, 4) + " Q" + Math.ceil(+r.dt.slice(5, 7) / 3)).reverse()
+    );
+    add(
+      lang2("\u540C\u3058\u6708\u306E\u6BD4\u8F03 (kg)", "Compare across years (kg)"),
+      [lang2("\u6708", "Month"), lang2("\u5E74", "Year"), mean, count],
+      [...months].sort((a, b) => a.month.slice(5).localeCompare(b.month.slice(5))).map((m) => [m.month.slice(5), m.month.slice(0, 4), m.avg, m.n])
+    );
+  }
+  if (kind === "week") {
+    add(
+      lang2("\u9031\u5225 (kg)\u30FB\u6708\u66DC\u59CB\u307E\u308A", "Weekly (kg) from Monday"),
+      columns,
+      classify(rows, (r) => monday(r.dt)).reverse()
+    );
+    const same = rows.filter((r) => r.dt >= shift(week, -7) && r.dt <= shift(today, -7));
+    add(lang2("\u540C\u3058\u66DC\u65E5\u307E\u3067 (kg)", "Through the same weekday (kg)"), columns, [
+      ...classify(since(week), () => week),
+      ...classify(same, () => shift(week, -7))
+    ]);
+    const span = daysBetween(first.dt, today) + 1;
+    add(
+      lang2("\u66DC\u65E5\u5225", "By weekday"),
+      [lang2("\u66DC\u65E5", "Day"), count, lang2("\u8A18\u9332\u7387", "Coverage"), "kg"],
+      Array.from({ length: 7 }, (_, i) => {
+        const list = rows.filter((r) => new Date(r.dt).getUTCDay() === i);
+        const total = Math.floor(span / 7) + Number((i + 7 - new Date(first.dt).getUTCDay()) % 7 < span % 7);
+        return [dayName(i), list.length, pct(list.length, total), average(list) ?? "\u2014"];
+      })
+    );
+  }
+  if (kind === "details") {
+    const data = rows.filter((r) => r.measured);
+    const span = circularSpread(data);
+    if (span != null)
+      add(
+        lang2("\u6E2C\u5B9A\u6642\u523B\u3092\u542B\u3080\u6700\u77ED\u306E\u6642\u9593\u5E45", "Smallest time span covering measurement times"),
+        [count, lang2("\u5206", "Minutes")],
+        [[data.length, span]]
+      );
+    add(
+      lang2("\u6E2C\u5B9A\u6642\u523B\u5225 (kg)", "By measurement hour (kg)"),
+      columns,
+      classify(data, (r) => r.measured.slice(0, 2) + ":00").sort((a, b) => a[0].localeCompare(b[0]))
+    );
+    add(lang2("\u79FB\u52D5\u5E73\u5747\u306E\u4EA4\u5DEE (kg)", "Moving average crossings (kg)"), [date, "7", "14"], crossings(rows));
+    if (!prefs.noForecast)
+      add(
+        lang2("\u904E\u53BB\u6642\u70B9\u3067\u306E\u518D\u8A66\u7B97 (kg)", "Historical forecasts (kg)"),
+        [lang2("\u57FA\u6E96", "As of"), date, lang2("\u63A8\u5B9A", "Estimate"), "kg", "\u0394"],
+        forecastChecks(rows).reverse()
+      );
+    if (prefs.goalStart)
+      add(
+        lang2("\u76EE\u6A19\u8A2D\u5B9A\u5F8C (kg)", "Since goal start (kg)"),
+        columns,
+        classify(since(prefs.goalStart), () => prefs.goalStart)
+      );
+    if (prefs.band) {
+      const { low, high } = prefs.band;
+      const { data: data2, run } = bandStats(rows, low, high);
+      add(
+        low + " \u2013 " + high + " kg \xB7 " + lang2("\u6700\u7D42\u8A18\u9332\u65E5\u307E\u3067\u3002\u7A7A\u767D\u3067\u30EA\u30BB\u30C3\u30C8", "Through last entry. Gaps reset streak"),
+        ["<", lang2("\u7BC4\u56F2\u5185", "Inside"), ">", lang2("\u9023\u7D9A\u65E5", "Streak"), date],
+        [[...data2, run, last.dt]]
+      );
+    }
+    const allowed = prefs.reminderDays?.length ? prefs.reminderDays : [1, 2, 3, 4, 5];
+    const days = daysBetween(first.dt, today) + 1;
+    const total = Math.floor(days / 7) * allowed.length + Array.from(
+      { length: days % 7 },
+      (_, i) => allowed.includes((new Date(first.dt).getUTCDay() + i) % 7)
+    ).filter(Boolean).length;
+    const matches = rows.filter((r) => allowed.includes(new Date(r.dt).getUTCDay())).length;
+    add(
+      lang2("\u6307\u5B9A\u66DC\u65E5\u306E\u8A18\u9332\u7387", "Coverage on selected weekdays"),
+      [date, count, lang2("\u5BFE\u8C61\u65E5", "Eligible days"), "%"],
+      [[allowed.map(dayName).join(" "), matches, total, pct(matches, total)]]
+    );
+  }
+  if (kind === "notes") {
+    const tags = /* @__PURE__ */ new Map();
+    for (const row of rows)
+      for (const tag of tagsOf([row.note, ...row.tags || []].join(" "))) tags.set(tag, (tags.get(tag) || 0) + 1);
+    add(
+      lang2("\u30BF\u30B0\u3092\u4F7F\u3063\u305F\u65E5\u6570", "Tagged days"),
+      [lang2("\u30BF\u30B0", "Tag"), count],
+      [...tags].sort((a, b) => b[1] - a[1])
+    );
+    add(
+      lang2("\u30E1\u30E2\u306E\u983B\u51FA\u8A9E", "Frequent words"),
+      [lang2("\u8A9E", "Word"), count],
+      (calcNoteWordFrequency(rows)?.words || []).map(({ text, count: count2 }) => [text, count2])
+    );
+    const times = rows.filter((r) => r.createdAt && Number.isFinite(Date.parse(r.createdAt)));
+    add(
+      lang2("\u4F5C\u6210\u6642\u523B\u5225 (kg)", "By entry creation time (kg)"),
+      columns,
+      classify(times, (r) => String(new Date(r.createdAt).getHours()).padStart(2, "0") + ":00").sort(
+        (a, b) => a[0].localeCompare(b[0])
+      )
+    );
+    const notes = rows.filter((r) => r.note?.trim()).length, fat = rows.filter((r) => Number.isFinite(r.bf)).length;
+    add(
+      lang2("\u5165\u529B\u72B6\u6CC1", "Completion"),
+      ["", count, "%"],
+      [
+        [lang2("\u30E1\u30E2", "Note"), notes, pct(notes, rows.length)],
+        [lang2("\u4F53\u8102\u80AA\u7387", "Body fat"), fat, pct(fat, rows.length)]
+      ]
+    );
+  }
+  if (kind === "changes") {
+    const sorted = [...deltas].sort((a, b) => Math.abs(b.wt) - Math.abs(a.wt));
+    add(
+      lang2("\u524D\u56DE\u5DEE\u306E\u5927\u304D\u3044\u9806 (kg)", "Largest absolute changes (kg)"),
+      [date, difference, lang2("\u9593\u9694\uFF08\u65E5\uFF09", "Gap days"), lang2("\u8981\u78BA\u8A8D", "Check")],
+      sorted.map((r) => [r.dt, r.wt, r.gap, Math.abs(r.wt) >= 2 ? "\u2691" : ""])
+    );
+    const bins = [
+      ...groups(
+        deltas.filter((r) => r.gap === 1),
+        (r) => Math.floor(r.wt * 2) / 2
+      )
+    ].sort(([a], [b]) => a - b);
+    add(
+      lang2("\u9023\u7D9A\u65E5\u306E\u5897\u6E1B\u5206\u5E03 (kg)", "Daily change distribution (kg)"),
+      ["\u2265", "<", count],
+      bins.map(([k, g]) => [k, k + 0.5, g.length])
+    );
+    add(
+      lang2("\u671F\u9593\u3054\u3068\u306E\u30DA\u30FC\u30B9\u3068\u3070\u3089\u3064\u304D", "Rate and spread"),
+      [lang2("\u65E5\u6570", "Days"), count, difference, "kg / " + lang2("\u65E5", "day"), "\u03C3 kg", "%"],
+      [7, 14, 30, 90, 180, 365].map((n) => {
+        const list = since(shift(today, 1 - n));
+        if (list.length < 2) return null;
+        return [
+          n,
+          list.length,
+          change(list),
+          round(change(list) / daysBetween(list[0].dt, list.at(-1).dt)),
+          spread(list),
+          pct(change(list), list[0].wt)
+        ];
+      }).filter(Boolean)
+    );
+    for (const width of [0.5, 1]) {
+      const histogram = [...groups(rows, (r) => Math.floor(r.wt / width) * width)].sort(([a], [b]) => a - b);
+      add(
+        lang2("\u4F53\u91CD\u5206\u5E03", "Distribution") + " \xB7 " + width + " kg",
+        ["\u2265", "<", count],
+        histogram.map(([a, list]) => [a, a + width, list.length])
+      );
+    }
+    const runs = [];
+    for (const r of deltas) {
+      if (r.gap !== 1) continue;
+      const sign = Math.sign(r.wt), prior = runs.at(-1);
+      if (prior && prior.sign === sign && shift(prior.end, 1) === r.dt) {
+        prior.end = r.dt;
+        prior.n++;
+        prior.sum += r.wt;
+      } else runs.push({ start: shift(r.dt, -1), end: r.dt, sign, n: 1, sum: r.wt });
+    }
+    add(
+      lang2("\u540C\u3058\u65B9\u5411\u306E\u9023\u7D9A\u65E5", "Consecutive changes"),
+      [columns[3], columns[4], lang2("\u56DE", "Steps"), "kg"],
+      runs.reverse().filter((r) => r.n > 1).map((r) => [r.start, r.end, r.n, round(r.sum)])
+    );
+  }
+  if (kind === "habits") {
+    const badges = calcStreakBadges(rows);
+    const stops = [1, 10, 30, 50, 100, 180, 365, 730, 1e3];
+    for (let n = 1500; n <= rows.length; n += 500) stops.push(n);
+    const points = stops.filter((n) => n <= rows.length).map((n) => [n, rows[n - 1].dt]);
+    add(lang2("\u7BC0\u76EE\u306E\u5E74\u8868", "Milestone timeline"), [count, date], points);
+    add(
+      lang2("\u9031\u3054\u3068\u306E\u8A18\u9332\u76EE\u6A19", "Weekly goal"),
+      [columns[0], count, lang2("\u76EE\u6A19", "Goal"), "%"],
+      prefs.weeklyTarget > 0 ? [...groups(rows, (r) => monday(r.dt))].reverse().map(([k, list]) => [k, list.length, prefs.weeklyTarget, pct(list.length, +prefs.weeklyTarget)]) : []
+    );
+    for (const [key, list] of groups(rows, (r) => r.dt.slice(0, 4))) {
+      if (key === first.dt.slice(0, 4)) continue;
+      const dt = key + first.dt.slice(4), anniversary = Number.isNaN(Date.parse(dt)) ? dt : new Date(dt).toISOString().slice(0, 10);
+      if (anniversary <= today)
+        add(
+          lang2("\u8A18\u9332\u958B\u59CB\u306E\u5468\u5E74\uFF082\u670829\u65E5\u306F\u5E73\u5E743\u67081\u65E5\uFF09", "Anniversary (Feb 29 moves to March 1)"),
+          [date, lang2("\u5E74", "Years"), lang2("\u305D\u306E\u5E74\u306E\u4EF6\u6570", "Entries that year")],
+          [[anniversary, +key - Number(first.dt.slice(0, 4)), list.length]]
+        );
+    }
+    add(
+      lang2("\u9023\u7D9A\u65E5\u6570", "Streak milestones"),
+      [lang2("\u65E5\u6570", "Days"), lang2("\u9054\u6210", "Earned")],
+      (badges?.badges || []).map((b) => [b.days, b.earned ? b.icon : "\u2014"])
+    );
+    const next = [1, 10, 30, 50, 100, 180, 365, 730, 1e3].find((n) => n > rows.length) || Math.ceil((rows.length + 1) / 500) * 500;
+    add(lang2("\u6B21\u306E\u7BC0\u76EE", "Next milestone"), [count, lang2("\u6B8B\u308A", "Remaining")], [[next, next - rows.length]]);
+    const past = rows.find((r) => r.dt === +last.dt.slice(0, 4) - 1 + last.dt.slice(4));
+    if (past)
+      add(
+        lang2("1\u5E74\u524D\u306E\u540C\u65E5", "Year ago"),
+        [date, "kg", difference],
+        [
+          [past.dt, past.wt, "\u2014"],
+          [last.dt, last.wt, round(last.wt - past.wt)]
+        ]
+      );
+  }
+  return reports;
+}
+function periodComparison(rows, a, b, n) {
+  return [a, b].map((from) => {
+    const to = shift(from, n - 1), list = rows.filter((r) => r.dt >= from && r.dt <= to);
+    return { from, to, count: list.length, delta: change(list), mean: average(list) };
+  });
+}
+function stableRanges(rows, n, limit) {
+  const result = [];
+  for (let i = n - 1; i < rows.length; i++) {
+    const first = rows[i - n + 1], last = rows[i];
+    if (daysBetween(first.dt, last.dt) !== n - 1) continue;
+    const values = rows.slice(i - n + 1, i + 1).map((r) => r.wt);
+    const span = round(Math.max(...values) - Math.min(...values));
+    if (span <= limit) result.push([first.dt, last.dt, span]);
+  }
+  return result;
+}
+function bandStats(rows, low, high) {
+  const data = [0, 0, 0];
+  let run = 0, previous;
+  for (const r of rows) {
+    const group = r.wt < low ? 0 : r.wt > high ? 2 : 1;
+    data[group]++;
+    run = group === 1 ? previous && daysBetween(previous, r.dt) === 1 ? run + 1 : 1 : 0;
+    previous = r.dt;
+  }
+  return { data, run };
+}
+function circularSpread(rows) {
+  const minutes = rows.filter((r) => r.measured).map((r) => Number(r.measured.slice(0, 2)) * 60 + Number(r.measured.slice(3))).sort((a, b) => a - b);
+  if (minutes.length < 2) return null;
+  return 1440 - Math.max(...minutes.map((x, i) => (minutes[i + 1] ?? minutes[0] + 1440) - x));
+}
+function crossings(rows) {
+  const result = [];
+  let prev;
+  for (let i = 13; i < rows.length; i++) {
+    const a = average(rows.slice(i - 6, i + 1)), b = average(rows.slice(i - 13, i + 1));
+    if (prev && (a - b) * prev < 0) result.push([rows[i].dt, a, b]);
+    if (a !== b) prev = a - b;
+  }
+  return result;
+}
+function forecastChecks(rows) {
+  const result = [];
+  for (let i = 7; i < rows.length; i++) {
+    const prior = rows[i - 1], current = rows[i], gap = daysBetween(prior.dt, current.dt);
+    if (gap > 14) continue;
+    const forecast = calcTrendForecast(rows.slice(Math.max(0, i - 14), i), gap, prior.dt);
+    const expected = forecast?.forecast.at(-1);
+    if (expected?.dayOffset === gap)
+      result.push([prior.dt, current.dt, expected.weight, current.wt, round(current.wt - expected.weight)]);
+  }
+  return result;
+}
+
+// src/reminder.js
+var notificationId = 90401;
+function usesSlots(s) {
+  return !!(s.retryTime || s.snoozeAt || Number.isFinite(s.fixedOffset) || s.skipRecorded || s.weekendTime || s.pauseThrough || s.reminderDays?.length < 7);
+}
+function upcoming(time, options = {}, limit = 48) {
+  const now = options.now || /* @__PURE__ */ new Date(), result = [];
+  const fixed = Number.isFinite(options.fixedOffset);
+  const wall = fixed ? new Date(now.getTime() - options.fixedOffset * 6e4) : now;
+  const year = fixed ? wall.getUTCFullYear() : wall.getFullYear(), month = fixed ? wall.getUTCMonth() : wall.getMonth(), date = fixed ? wall.getUTCDate() : wall.getDate();
+  for (let i = 0; i < limit; i++) {
+    const day = new Date(Date.UTC(year, month, date + i));
+    const weekday = day.getUTCDay(), iso = day.toISOString().slice(0, 10);
+    if (options.pauseThrough && iso <= options.pauseThrough) continue;
+    if (options.reminderDays && !options.reminderDays.includes(weekday)) continue;
+    const recorded = i === 0 && options.recorded;
+    if (recorded && options.skipRecorded) continue;
+    const selected = (weekday === 0 || weekday === 6) && options.weekendTime || time;
+    const times = options.retryTime && !recorded && options.retryTime > selected ? [selected, options.retryTime] : [selected];
+    if (!i && options.snoozeAt && options.snoozeDay === iso) {
+      const later = new Date(options.snoozeAt);
+      if (later > now) result.push({ index: result.length, at: later });
+      continue;
+    }
+    for (const value of times) {
+      const [hour, minute] = value.split(":").map(Number);
+      const at = fixed ? new Date(day.getTime() + (hour * 60 + minute + options.fixedOffset) * 6e4) : new Date(year, month, date + i, hour, minute);
+      if (at > now) result.push({ index: options.retryTime ? result.length : i, at });
+      if (result.length >= limit) return result;
+    }
+  }
+  return result;
+}
+async function configureReminder(plugin, enabled, time, title, body, options = {}) {
+  const slots = Array.from({ length: 48 }, (_, i) => ({ id: notificationId + 1 + i }));
+  if (!enabled) {
+    await plugin.cancel({ notifications: [{ id: notificationId }, ...slots] });
+    return [];
+  }
+  let permission = await plugin.checkPermissions();
+  if (options.background && permission.display !== "granted") return;
+  if (permission.display === "prompt" || permission.display === "prompt-with-rationale") {
+    permission = await plugin.requestPermissions();
+  }
+  if (permission.display !== "granted") throw new Error("denied");
+  const sound = options.soundOn ? { sound: "default" } : {};
+  const [hour, minute] = time.split(":").map(Number);
+  if (usesSlots(options)) {
+    const notifications = upcoming(time, options).map(({ index, at }) => ({
+      ...slots[index],
+      ...sound,
+      title,
+      body,
+      schedule: { at }
+    }));
+    if (notifications.length) await plugin.schedule({ notifications });
+    const keep = new Set(notifications.map((n) => n.id));
+    await plugin.cancel({ notifications: [{ id: notificationId }, ...slots.filter((s) => !keep.has(s.id))] });
+    return [...keep];
+  }
+  await plugin.schedule({
+    notifications: [
+      {
+        id: notificationId,
+        ...sound,
+        title,
+        body,
+        schedule: { on: { hour, minute }, repeats: true }
+      }
+    ]
+  });
+  await plugin.cancel({ notifications: slots });
+  return [notificationId];
+}
+async function verifyReminders(plugin, enabled, skipRecorded, expectedIds) {
+  const { notifications } = await plugin.getPending();
+  const ids = new Set(
+    notifications.map((n) => n.id).filter((id) => id >= notificationId && id <= notificationId + 48)
+  );
+  const correct = expectedIds ? ids.size === expectedIds.length && expectedIds.every((id) => ids.has(id)) : !enabled ? !ids.size : skipRecorded ? !ids.has(notificationId) : ids.size === 1 && ids.has(notificationId);
+  if (!correct) throw Error("pending");
+}
+
+// node_modules/@capacitor/local-notifications/dist/esm/index.js
+init_dist();
+
+// node_modules/@capacitor/local-notifications/dist/esm/definitions.js
+var Weekday;
+(function(Weekday2) {
+  Weekday2[Weekday2["Sunday"] = 1] = "Sunday";
+  Weekday2[Weekday2["Monday"] = 2] = "Monday";
+  Weekday2[Weekday2["Tuesday"] = 3] = "Tuesday";
+  Weekday2[Weekday2["Wednesday"] = 4] = "Wednesday";
+  Weekday2[Weekday2["Thursday"] = 5] = "Thursday";
+  Weekday2[Weekday2["Friday"] = 6] = "Friday";
+  Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
+})(Weekday || (Weekday = {}));
+
+// node_modules/@capacitor/local-notifications/dist/esm/index.js
+var LocalNotifications = registerPlugin("LocalNotifications", {
+  web: () => Promise.resolve().then(() => (init_web(), web_exports)).then((m) => new m.LocalNotificationsWeb())
+});
+
+// src/history.js
 function validStoredWeight(value) {
   if (!Number.isFinite(value)) return false;
   const rounded = Math.round(value * 100) / 100;
   return Math.abs(value - rounded) <= Number.EPSILON * Math.abs(value) * 2 && validateWeight(rounded).valid;
+}
+function readExtras(row) {
+  const extras = {};
+  if (typeof row.scale === "string") extras.scale = row.scale.slice(0, 32);
+  if (row.measured != null) {
+    if (typeof row.measured !== "string" || row.measured && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.measured)) return null;
+    extras.measured = row.measured;
+  }
+  if (Array.isArray(row.tags)) extras.tags = row.tags.filter((x) => typeof x === "string" && /^#\S+$/.test(x));
+  if (typeof row.pinned === "boolean") extras.pinned = row.pinned;
+  if (["am", "pm"].includes(row.period)) extras.period = row.period;
+  if (row.alternate != null) {
+    const other = row.alternate;
+    const fat = validateBodyFat(other.bf);
+    if (!extras.period || !validStoredWeight(other.wt) || !fat.valid || typeof (other.note ?? "") !== "string") return null;
+    extras.alternate = {
+      wt: other.wt,
+      bf: fat.bodyFat,
+      bmi: validBMI(other.wt, other.bmi),
+      note: limitNote(other.note),
+      source: ["manual", "voice", "quick", "photo"].includes(other.source) ? other.source : "import",
+      imageName: typeof other.imageName === "string" ? other.imageName.slice(0, 255) : "",
+      createdAt: typeof other.createdAt === "string" && Number.isFinite(Date.parse(other.createdAt)) ? other.createdAt : null
+    };
+  }
+  return extras;
 }
 function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map((r) => [r.dt, r]));
@@ -2473,7 +3190,8 @@ function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   let skipped = parseErrors;
   for (const [index, row] of rows.entries()) {
     const fat = validateBodyFat(row?.bf);
-    const invalid = typeof row?.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ? "date" : !validStoredWeight(row.wt) ? "weight" : row.bf != null && !["string", "number"].includes(typeof row.bf) || !fat.valid ? "bodyFat" : row.note != null && typeof row.note !== "string" ? "note" : null;
+    const extras = row && readExtras(row);
+    const invalid = typeof row?.dt !== "string" || !isValidISODate(row.dt) || row.dt > today ? "date" : !validStoredWeight(row.wt) ? "weight" : row.bf != null && !["string", "number"].includes(typeof row.bf) || !fat.valid ? "bodyFat" : !extras ? "alternate" : row.note != null && typeof row.note !== "string" ? "note" : null;
     if (invalid) {
       skipped++;
       if (!reasons.has(invalid)) reasons.set(invalid, { first: index + 1, count: 0 });
@@ -2486,6 +3204,7 @@ function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
     const mismatch = row.bmi != null && (!bmi || expected && Math.abs(expected - bmi) > 0.11);
     if (mismatch) bmiWarnings.push(row.dt);
     const record = {
+      ...extras,
       dt: row.dt,
       wt: row.wt,
       bf: fat.bodyFat,
@@ -2497,7 +3216,7 @@ function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
     };
     if (typeof row.editedAt === "string" && Number.isFinite(Date.parse(row.editedAt))) record.editedAt = row.editedAt;
     if (row.note?.length > 100) longNotes.add(row.dt);
-    const absent = ["bf", "note", "imageName", "source", "createdAt"].filter((k) => !Object.prototype.hasOwnProperty.call(row, k));
+    const absent = ["bf", "note", "imageName", "source", "createdAt", "period", "alternate", "tags", "pinned", "measured", "scale"].filter((k) => !Object.prototype.hasOwnProperty.call(row, k));
     missing.set(record, absent);
     if (!variants.has(row.dt)) variants.set(row.dt, []);
     variants.get(row.dt).push(record);
@@ -2569,7 +3288,15 @@ function inspectHistory(rows) {
     }
     if (seen.has(row.dt)) duplicates++;
     seen.add(row.dt);
-    const clean = { ...row };
+    const extras = readExtras(row);
+    if (!extras) {
+      invalid++;
+      continue;
+    }
+    const clean = { ...row, ...extras };
+    if (!Array.isArray(row.tags)) delete clean.tags;
+    if (!Array.isArray(row.versions)) delete clean.versions;
+    if (!extras.period) delete clean.period;
     if (row.bmi != null) clean.bmi = validBMI(row.wt, row.bmi);
     if (row.bf != null) clean.bf = validateBodyFat(row.bf).bodyFat;
     if (row.source != null && typeof row.source !== "string") clean.source = "import";
@@ -2613,7 +3340,7 @@ function recordSpan(records) {
   return { count: records.length, first: dates[0] ?? null, last: dates.at(-1) ?? null };
 }
 function backupPayload({ records, profile, settings }, mode) {
-  const payload = { formatVersion: 1, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), ...recordSpan(records), records };
+  const payload = { formatVersion: 1, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), ...recordSpan(records), records: records.map(({ versions, ...r }) => r) };
   if (mode === "records") return payload;
   payload.profile = { ...profile };
   if (mode === "omitName") delete payload.profile.name;
@@ -4208,10 +4935,11 @@ function createTranslator(language) {
 // src/native-speech.js
 init_dist();
 var NativeSpeechRecognition = registerPlugin("SpeechRecognition");
+var RainbowDevice = registerPlugin("RainbowDevice");
 
 // src/app.js
 var app = document.getElementById("app");
-var APP_VERSION = "1.1.0";
+var APP_VERSION = false ? "dev" : "1.1.0";
 function escHtml(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -4232,7 +4960,9 @@ window.addEventListener("unhandledrejection", function(e) {
 var isNativePlatform = Capacitor.isNativePlatform();
 var BrowserSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 var supportsSpeech = isNativePlatform || Boolean(BrowserSpeechRecognition && "processLocally" in BrowserSpeechRecognition.prototype);
-var supportsTextDetection = "TextDetector" in window;
+var supportsTextDetection = isNativePlatform || "TextDetector" in window;
+var ocrMarks = /* @__PURE__ */ new Map();
+var ocrHighlight = null;
 var snapshot = /* @__PURE__ */ new Map();
 var blocked = 0;
 var conflict = false;
@@ -4257,6 +4987,10 @@ var reminderNotified = "";
 var rangeTimer;
 var weightSource = "manual";
 var voiceTranscript = "";
+var voiceChoices = [];
+var voiceClock = null;
+var lastSpoken = 0;
+var voiceStart = 0;
 var imagePreviewUrl = "";
 var detectedWeights = [];
 var activeEntryMode = "manual";
@@ -4291,9 +5025,22 @@ var recordDateTo = "";
     const tenths = Math.round(lastRecord.wt * 10);
     state.form.pickerInt = Math.floor(tenths / 10);
     state.form.pickerDec = tenths % 10;
-    state.form.weight = (tenths / 10).toFixed(1);
+    state.form.weight = Number.isInteger(lastRecord.wt * 10) ? (tenths / 10).toFixed(1) : lastRecord.wt.toFixed(2);
   }
 }
+var simpleRevealed = false;
+var graphFilter = null;
+var compareStart = null;
+var heatDate = "";
+var weekFocus = "";
+var oldImage = "";
+var recentRect = null;
+var lastSavedDay = "";
+var customRange = null;
+var grouping = "";
+var chosenDays = /* @__PURE__ */ new Set();
+if (["graph", "settings", "records", "calendar"].includes(state.settings.startTab)) activeTab = state.settings.startTab;
+if (["photo", "voice"].includes(state.settings.startMode)) activeEntryMode = state.settings.startMode;
 try {
   if (!window.localStorage.getItem(STORAGE_KEYS.firstLaunchDone)) {
     showFirstLaunchModal();
@@ -4308,11 +5055,30 @@ try {
     <button onclick="location.reload()" style="margin-top:16px;padding:8px 24px;border-radius:8px;border:none;background:#ff5f6d;color:#fff;font-size:1rem;">${t("error.reload")}</button>
   </div>`;
 }
+removeExpired();
 initReminder();
+if (isNativePlatform) LocalNotifications.addListener("localNotificationActionPerformed", (e) => {
+  if (e.notification?.id >= 90401 && e.notification.id <= 90449) {
+    activeTab = "input";
+    state.form.date = todayLocal();
+    explicitDate = false;
+    render();
+    window.scrollTo(0, 0);
+  }
+});
+if (isNativePlatform) {
+  window.addEventListener("rainbow-entry", consumeEntry);
+  void consumeEntry();
+}
 checkReminderPermission();
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopVoice();
-  else {
+  if (document.hidden) {
+    stopVoice();
+    if (simpleRevealed && state.settings.simpleHome) {
+      simpleRevealed = false;
+      render();
+    }
+  } else {
     syncDate();
     refreshReminder();
     checkReminderPermission();
@@ -4351,10 +5117,23 @@ function loadState() {
   blocked += history.invalid + history.duplicates;
   const profile = safeParse(STORAGE_KEYS.profile, {});
   if (!validateProfile(profile).valid) profile.heightCm = profile.age = "";
+  const transfer = safeParse(STORAGE_KEYS.transfer, {});
+  for (const k of ["log", "trash", "dates", "copies"]) if (transfer[k] != null) transfer[k] = Array.isArray(transfer[k]) ? transfer[k].filter(Boolean) : [];
+  if (typeof transfer.at !== "string") delete transfer.at;
+  const settings = { ...createDefaultSettings(), ...safeParse(STORAGE_KEYS.settings, {}) };
+  for (const key of ["goalHistory", "reminderDays", "filePresets", "tagPrefs", "heights", "goalSteps", "events7", "areas"]) if (!Array.isArray(settings[key])) delete settings[key];
+  for (const k of ["tagPrefs", "heights", "filePresets", "goalSteps", "events7", "areas"]) if (settings[k]) settings[k] = settings[k].filter((x) => x && typeof x === "object");
+  if (settings.goalHistory) settings.goalHistory = settings.goalHistory.filter((x) => x && typeof x === "object");
+  for (const key of ["fixedAxis", "band"]) {
+    const range = settings[key];
+    if (!Number.isFinite(range?.low) || !Number.isFinite(range?.high) || range.low >= range.high) delete settings[key];
+  }
   return {
+    transfer,
+    draft: safeParse(STORAGE_KEYS.draft, {}),
     records: history.records,
     profile: { ...createDefaultProfile(), ...profile },
-    settings: { ...createDefaultSettings(), ...safeParse(STORAGE_KEYS.settings, {}) },
+    settings,
     form: {
       weight: "",
       date: todayLocal(),
@@ -4404,10 +5183,10 @@ async function exportForRecovery() {
     if (error.name !== "AbortError") setStatus(t("export.error"), "error");
     return;
   }
-  if (conflict || snapshot.size !== 3) return;
+  if (conflict || snapshot.size < 5) return;
   const repairs = {};
   const choices = [];
-  for (const key of ["profile", "settings", "records"]) {
+  for (const key of ["profile", "settings", "records", "draft", "transfer"]) {
     const raw = snapshot.get(STORAGE_KEYS[key]);
     if (raw === null) continue;
     let value;
@@ -4417,19 +5196,19 @@ async function exportForRecovery() {
       value = null;
     }
     if (!value || typeof value !== "object" || Array.isArray(value) !== (key === "records")) {
-      repairs[key] = key === "records" ? [] : key === "profile" ? createDefaultProfile() : createDefaultSettings();
+      repairs[key] = ["draft", "transfer"].includes(key) ? {} : key === "records" ? [] : key === "profile" ? createDefaultProfile() : createDefaultSettings();
       continue;
     }
     if (key !== "records") continue;
     const { records, invalid, duplicates } = inspectHistory(value);
     if (!invalid && !duplicates) continue;
     repairs.records = records;
-    const groups = /* @__PURE__ */ new Map();
+    const groups2 = /* @__PURE__ */ new Map();
     for (const [index, row] of records.entries()) {
-      if (!groups.has(row.dt)) groups.set(row.dt, []);
-      groups.get(row.dt).push(index);
+      if (!groups2.has(row.dt)) groups2.set(row.dt, []);
+      groups2.get(row.dt).push(index);
     }
-    for (const [date, indices] of groups) {
+    for (const [date, indices] of groups2) {
       if (indices.length < 2) continue;
       choices.push(`<fieldset><legend>${date} \xB7 ${lang("\u6B8B\u3059\u8A18\u9332\u3092\u9078\u629E", "Choose entry to keep")}</legend>
         ${indices.map((i) => `<label class="replace-option"><input required type="radio" name="${date}" value="${i}">${records[i].wt}kg \xB7 ${records[i].bf ?? "\u2014"}% \xB7 ${escapeAttr(records[i].note || "")}</label>`).join("")}</fieldset>`);
@@ -4462,15 +5241,20 @@ function applyRestored(profile, settings) {
     t = createTranslator(settings.language);
   }
 }
-function commitRecords(records, profile, settings) {
+function commitRecords(records, profile, settings, transfer) {
   const keys = ["records"];
   if (profile) keys.push("profile");
   if (settings) keys.push("settings");
-  if (!persist({ records, profile, settings }, keys)) {
+  if (transfer) keys.push("transfer");
+  if (!persist({ records, profile, settings, transfer }, keys)) {
     setStatus(t("status.storageError"), "error");
     return false;
   }
-  lastUndoState = { records: state.records, quickWeight, settings: settings ? state.settings : null, profile: profile ? state.profile : null };
+  lastSavedDay = "";
+  chosenDays.clear();
+  compareStart = null;
+  lastUndoState = { transfer: transfer ? state.transfer : null, records: state.records, quickWeight, settings: settings ? state.settings : null, applied: settings, profile: profile ? state.profile : null };
+  if (transfer) state.transfer = transfer;
   state.records = records;
   applyRestored(profile, settings);
   refreshReminder();
@@ -4485,6 +5269,8 @@ function showFirstLaunchModal() {
         <div style="font-size:2.4rem;margin-bottom:8px;" aria-hidden="true">\u{1F308}</div>
         <h2 id="langModalTitle">\u3088\u3046\u3053\u305D / Welcome</h2>
         <p>\u8A00\u8A9E\u3092\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044<br>Choose your language</p>
+        <p class="helper">\u65E5\u4ED8\u3068\u4F53\u91CD\u3092\u5165\u529B\u3057\u3066\u4FDD\u5B58\u3057\u3001\u5C65\u6B74\u3067\u78BA\u8A8D\u3002\u8A18\u9332\u306F\u7AEF\u672B\u5185\u306B\u6B8B\u308A\u307E\u3059\u3002\u8A2D\u5B9A\u304B\u3089JSON\u3067\u9000\u907F\u3067\u304D\u307E\u3059\u3002<br>Enter date and weight, save, then check History. Data stays on this device. Export JSON in Settings.</p>
+        <details><summary>\u6A5F\u7A2E\u5909\u66F4 / Move devices</summary><p>\u65E7\u7AEF\u672B\u306E\u8A2D\u5B9A\u3067JSON\u3092\u4FDD\u5B58\u3057\u3001\u65B0\u7AEF\u672B\u306E\u8A2D\u5B9A\u304B\u3089\u8AAD\u307F\u8FBC\u307F\u3001\u5C65\u6B74\u306E\u4EF6\u6570\u3068\u671F\u9593\u3092\u78BA\u8A8D\u3057\u307E\u3059\u3002<br>Export JSON in Settings on the old device. Import on the new device, then check history counts and dates.</p></details>
         <div class="lang-modal-buttons">
           <button type="button" data-lang="ja">\u{1F1EF}\u{1F1F5} \u65E5\u672C\u8A9E</button>
           <button type="button" data-lang="en">\u{1F1EC}\u{1F1E7} English</button>
@@ -4492,7 +5278,7 @@ function showFirstLaunchModal() {
       </div>
     </div>
   `;
-  app.querySelector("[data-lang]")?.focus();
+  app.querySelector(navigator.language?.startsWith("ja") ? '[data-lang="ja"]' : '[data-lang="en"]')?.focus();
   app.querySelectorAll("[data-lang]").forEach((button) => {
     button.addEventListener("click", () => {
       const settings = { ...state.settings, language: button.dataset.lang };
@@ -4509,6 +5295,7 @@ function showFirstLaunchModal() {
       }
       applyRestored(null, settings);
       render();
+      if (isNativePlatform) void consumeEntry();
     });
   });
 }
@@ -4533,18 +5320,24 @@ function recordCount(n) {
   return lang(n + "\u4EF6", n + (n === 1 ? " record" : " records"));
 }
 function formatWeight(weight) {
-  return `${Number(weight).toFixed(1)}kg`;
+  if (state.settings.displayUnit === "lb") return (Number(weight) / 0.45359237).toFixed(2) + " lb";
+  return Number(weight).toFixed(Number.isInteger(Number(weight) * 10) ? 1 : 2) + "kg";
 }
 function formatBMI(bmi) {
   return bmi ? bmi.toFixed(1) : t("chart.none");
 }
 function formatNote(note) {
-  return escapeAttr(note).replace(/#([\w\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uFF66-\uFF9F]+)/g, '<span class="note-hashtag">#$1</span>');
+  const word = recordSearchQuery.trim();
+  if (word && note.toLowerCase().includes(word.toLowerCase()) && !word.startsWith("#")) {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return note.split(new RegExp("(" + escaped + ")", "ig")).map((s, i) => i % 2 ? "<mark>" + escapeAttr(s) + "</mark>" : escapeAttr(s)).join("");
+  }
+  return escapeAttr(note).replace(/#([\w\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uFF66-\uFF9F]+)/g, '<button type="button" class="note-hashtag chip" data-find-tag="#$1">#$1</button>');
 }
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
   if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
-  const lossGoal = state.settings.goalWeight != null && state.settings.goalWeight < records[0]?.wt;
+  const lossGoal = state.settings.goalMode !== "maintain" && state.settings.goalWeight != null && state.settings.goalWeight < goalRows()[0]?.wt;
   if (lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
@@ -4570,18 +5363,23 @@ function chartPanel(plotted) {
             ${plotted.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
           </div>
           <div class="summary-tabs" style="margin-bottom:10px;" role="tablist" aria-label="${t("section.chart")}">
-            <button type="button" class="summary-tab ${chartPeriod === "7" ? "active" : ""}" data-chart-period="7" role="tab" aria-selected="${chartPeriod === "7"}">${t("chart.period.7")}</button>
-            <button type="button" class="summary-tab ${chartPeriod === "30" ? "active" : ""}" data-chart-period="30" role="tab" aria-selected="${chartPeriod === "30"}">${t("chart.period.30")}</button>
-            <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
-            <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
+            <button type="button" class="summary-tab ${!customRange && chartPeriod === "7" ? "active" : ""}" data-chart-period="7" role="tab" aria-selected="${!customRange && chartPeriod === "7"}">${t("chart.period.7")}</button>
+            <button type="button" class="summary-tab ${!customRange && chartPeriod === "30" ? "active" : ""}" data-chart-period="30" role="tab" aria-selected="${!customRange && chartPeriod === "30"}">${t("chart.period.30")}</button>
+            <button type="button" class="summary-tab ${!customRange && chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${!customRange && chartPeriod === "90"}">${t("chart.period.90")}</button>
+            <button type="button" class="summary-tab ${!customRange && chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${!customRange && chartPeriod === "all"}">${t("chart.period.all")}</button>
           </div>
-          <canvas id="chart" tabindex="0" aria-describedby="chartHelp chartTooltip" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")} \xB7 ${t("chart.period." + chartPeriod)}${chartStats ? ` \u2014 ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${recordCount(plotted.length)}` : ""}"></canvas>
+          ${graphControls(plotted)}
+          <canvas id="chart" tabindex="0" aria-describedby="chartHelp chartTooltip" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")} \xB7 ${customRange ? escapeAttr([customRange.from, customRange.to].join(" \u2013 ")) : t("chart.period." + chartPeriod)}${chartStats ? ` \u2014 ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${recordCount(plotted.length)}` : ""}"></canvas>
           <p id="chartHelp" class="helper">${lang("\u70B9\u304B\u308930px\u4EE5\u5185\u3092\u30BF\u30C3\u30D7\u3001\u307E\u305F\u306F\u5DE6\u53F3\u30AD\u30FC\u3067\u8A18\u9332\u3092\u78BA\u8A8D\u3067\u304D\u307E\u3059\u3002", "Tap within 30 px of a point or use the arrow keys to inspect records.")}</p>
+          <p class="helper">${lang("\u70B9\u7DDA\u306F\u672A\u8A18\u9332\u65E5\u3092\u307E\u305F\u3050\u533A\u9593\u3067\u3059\u3002", "Dotted segments cross missing days.")}</p>
+          <details id="table7" class="options7"><summary>${lang("\u6570\u5024\u8868", "Data table")}</summary><div class="scroll7"></div></details>
+          <details id="body7" class="options7"><summary>${lang("\u4F53\u7D44\u6210\u306E\u63A8\u79FB", "Body composition")}</summary><div></div></details>
+          ${grouping ? "" : `<button type="button" hidden class="chip" id="editPoint">${t("records.edit")}</button>`}
           <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
           ${plotted.length ? `<div class="chart-legend">
             <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
-            <span data-line="average" class="chart-legend-item"><span class="chart-legend-line dashed accent3"></span>${t("chart.legend.movingAvg")}</span>
-            ${Number.isFinite(goalWeight) ? `<span data-line="goal" class="chart-legend-item"><span class="chart-legend-line dashed ok"></span>${t("chart.legend.goal")}</span>` : ""}
+            <span data-line="average" class="chart-legend-item"><span class="chart-legend-line dashed accent3"></span>${escapeAttr(state.settings.averageWindow || 7) + lang("\u4EF6\u79FB\u52D5\u5E73\u5747", "-entry moving average")}</span>
+            ${!state.settings.logOnly && Number.isFinite(goalWeight) ? `<span data-line="goal" class="chart-legend-item"><span class="chart-legend-line dashed ok"></span>${t("chart.legend.goal")}</span>` : ""}
             <span data-line="forecast" class="chart-legend-item"><span class="chart-legend-line dashed accent2"></span>${t("chart.legend.forecast")}</span>
           </div>` : ""}
           <div class="stat-grid">
@@ -4595,11 +5393,18 @@ function chartPanel(plotted) {
 function bindChart() {
   const panel = app.querySelector("#historyChart");
   if (!panel) return;
+  graphEvents(panel);
+  panel.querySelector("#body7").ontoggle = (e) => {
+    e.target.lastElementChild.innerHTML = e.target.open ? bodyCharts() : "";
+    if (e.target.open) bindBodyCharts(e.target);
+  };
   panel.querySelector('[data-action="share-chart"]')?.addEventListener("click", shareChart);
   panel.querySelectorAll("[data-chart-period]").forEach((button) => {
     button.onclick = () => {
+      graphFilter = null;
+      customRange = null;
       chartPeriod = button.dataset.chartPeriod;
-      const plotted = chartWindow(state.records, chartPeriod, todayLocal());
+      const plotted = graphRows();
       panel.outerHTML = chartPanel(plotted);
       bindChart();
       drawChart(plotted);
@@ -4611,7 +5416,12 @@ function render() {
   clearTimeout(rangeTimer);
   try {
     document.documentElement.lang = state.settings.language;
+    document.documentElement.style.fontSize = ([115, 130].includes(+state.settings.fontScale) ? state.settings.fontScale : 100) + "%";
+    for (const k of ["contrast", "compact", "stickySave", "colorSource"]) document.body.classList.toggle(k, !!state.settings[k]);
     document.title = t("app.title");
+    const manifest = document.querySelector('link[rel="manifest"]');
+    const path = state.settings.language === "en" ? "./manifest.en.webmanifest" : "./manifest.webmanifest";
+    if (manifest && manifest.getAttribute("href") !== path) manifest.href = path;
     const description = document.querySelector('meta[name="description"]');
     if (description) description.setAttribute("content", t("app.description"));
     document.body.dataset.theme = state.settings.theme;
@@ -4621,28 +5431,32 @@ function render() {
       const accent = getComputedStyle(document.body).getPropertyValue("--accent").trim();
       if (accent) themeColor.setAttribute("content", accent);
     }
-    const plotted = activeTab === "graph" ? chartWindow(state.records, chartPeriod, todayLocal()) : [];
+    const plotted = activeTab === "graph" ? graphRows() : [];
     const stats = activeTab === "input" ? calcStats(state.records, state.profile) : null;
-    const dailyDiff = calcDailyDiff(state.records);
+    const dailyDiff = activeTab === "input" && !state.settings.logOnly ? calcDailyDiff(state.records) : null;
     const goalWeight = validateWeight(state.settings.goalWeight).weight;
-    const goalProgress = calcGoalProgress(state.records, goalWeight);
-    const goalPrediction = calcGoalPrediction(state.records, goalWeight);
-    const goalMilestones = calcGoalMilestones(state.records, goalWeight);
+    const goalProgress = state.settings.logOnly ? null : calcGoalProgress(goalRows(), goalWeight);
+    const goalPrediction = activeTab !== "settings" || state.settings.logOnly || state.settings.noForecast || state.settings.goalMode === "maintain" ? null : calcGoalPrediction(goalRows(), goalWeight);
+    const goalMilestones = activeTab !== "settings" ? null : calcGoalMilestones(goalRows(), goalWeight);
     const periodDays = summaryPeriod === "week" ? 7 : 30;
-    const periodSummary = calcPeriodSummary(state.records, periodDays);
-    const streak = calcStreak(state.records);
-    const trend = calcWeightTrend(state.records);
-    const weeklyRate = calcWeeklyRate(state.records);
-    const motivation = getMotivationalMessage(streak, trend, state.records, goalProgress);
-    const daysSinceLast = calcDaysSinceLastRecord(state.records);
+    const periodSummary = activeTab === "graph" ? calcPeriodSummary(state.records, periodDays) : null;
+    const streak = activeTab === "input" ? calcStreak(state.records) : 0;
+    const trend = activeTab === "input" && !state.settings.logOnly ? calcWeightTrend(state.records) : null;
+    const weeklyRate = activeTab === "graph" ? calcWeeklyRate(state.records) : null;
+    const motivation = state.settings.logOnly || state.settings.quiet || state.settings.noGoal ? "" : getMotivationalMessage(streak, trend, state.records, goalProgress);
+    const daysSinceLast = activeTab === "input" ? calcDaysSinceLastRecord(state.records) : null;
     const selectedDate = state.form.date || todayLocal();
-    const existingRecord = state.records.find((r) => r.dt === selectedDate);
+    const existingRecord = activeTab === "input" ? state.records.find((r) => r.dt === selectedDate) : null;
     app.innerHTML = `
-    <main class="app-shell tab-layout">
+    ${state.settings.simpleHome && !simpleRevealed && activeTab === "input" && !state.settings.hideNumbers ? `<div class="cover7"><p>${state.records.some((r) => r.dt === todayLocal()) ? lang("\u672C\u65E5\u8A18\u9332\u6E08\u307F", "Recorded today") : lang("\u672C\u65E5\u672A\u8A18\u9332", "No entry today")}</p>${cmd("reveal7", "\u958B\u304F", "Open")}</div>` : ""}
+    ${state.settings.hideNumbers ? `<div class="cover7">${cmd("uncover", "\u30BF\u30C3\u30D7\u3057\u3066\u8868\u793A", "Tap to show")}</div>` : ""}
+    <main class="app-shell tab-layout" ${state.settings.hideNumbers || state.settings.simpleHome && !simpleRevealed && activeTab === "input" ? "inert aria-hidden=true" : ""}>
       ${activeTab === "input" ? "" : `<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">${t("tab." + activeTab)}</h1>`}
       <!-- Tab Content -->
       ${activeTab === "input" ? `
       <div class="tab-page tab-input">
+        ${backupDue()}
+        ${homeReview()}${releaseNotes(true)}
         <!-- Mini status header -->
         <div class="input-header">
           <h1 class="input-title">${t("app.title")}</h1>
@@ -4650,9 +5464,13 @@ function render() {
           ${dailyDiff ? `<div class="input-diff ${dailyDiff.diff > 0 ? "positive" : dailyDiff.diff < 0 ? "negative" : "zero"}">${dailyDiff.diff > 0 ? "+" : ""}${dailyDiff.diff.toFixed(1)} kg</div>` : ""}
           <div class="input-meta-row">
             ${streak > 0 ? `<span class="streak-badge-sm${streak >= 7 ? " rainbow" : ""}">${streak >= 7 ? "\u{1F308}" : "\u{1F525}"} ${streak}${t("streak.days")}</span>` : ""}
-            ${trend ? `<span class="trend-sm ${trend}">${trend === "down" ? "\u{1F4C9}" : trend === "up" ? "\u{1F4C8}" : "\u27A1\uFE0F"}</span>` : ""}
+            ${trend ? `<details><summary class="trend-sm ${trend}">${trend === "down" ? "\u{1F4C9}" : trend === "up" ? "\u{1F4C8}" : "\u27A1\uFE0F"} \xB7 7${t("sht.days")}</summary>${[7, 30, 90].map((n) => {
+      const rows = state.records.filter((r) => r.dt >= shift(todayLocal(), 1 - n));
+      return rows.length < 2 ? "" : `<p>${n}${t("sht.days")} \xB7 ${recordCount(rows.length)} \xB7 ${rows[0].dt} \u2192 ${rows.at(-1).dt} \xB7 ${signedWeight(rows.at(-1).wt - rows[0].wt)}</p>`;
+    }).join("")}</details>` : ""}
             ${daysSinceLast !== null && daysSinceLast >= 1 ? `<span class="freshness-sm">${daysSinceLast === 1 ? t("freshness.yesterday") : t("freshness.days").replace("{days}", daysSinceLast)}</span>` : ""}
           </div>
+          ${daysSinceLast >= 7 ? `<p>${lang("\u4ECA\u65E5\u304B\u3089\u307E\u305F\u8A18\u9332\u3067\u304D\u307E\u3059\u3002", "Ready whenever you want to resume.")}</p>` : ""}
           ${motivation ? `<p class="motivation-sm">${motivation}</p>` : ""}
         </div>
 
@@ -4693,18 +5511,22 @@ function render() {
                   <button type="button" class="date-shortcut" data-date-shortcut="yesterday">${t("diff.yesterday")}</button>
                 </div>
               </div>
-              <div class="field">
+              <div class="field" ${state.settings.hideFat ? 'style="display:none"' : ""}>
                 <label for="bodyFat">${t("bodyFat.label")}</label>
                 <input id="bodyFat" name="bodyFat" inputmode="decimal" autocomplete="off" placeholder="${escapeAttr(t("bodyFat.hint"))}" value="${escapeAttr(state.form.bodyFat)}" />
               </div>
             </div>
             <div class="field">
               <label for="entryNote">${t("entry.note")} <small id="noteLeft">${100 - state.form.note.length}/100</small></label>
-              <input id="entryNote" name="note" type="text" maxlength="100" placeholder="${escapeAttr(t("entry.noteHint"))}" value="${escapeAttr(state.form.note)}" />
+              <textarea id="entryNote" name="note" rows="2" maxlength="100" placeholder="${escapeAttr(t("entry.noteHint"))}">${escapeAttr(state.form.note)}</textarea>
+              <label>${lang("\u8FFD\u52A0\u30BF\u30B0\uFF08\u672C\u6587\u3068\u5225\uFF09", "Separate tags")}<input id="tags7" maxlength="300" placeholder="#tag" value="${escapeAttr(state.form.tags)}"></label>
+              <label>${lang("\u6E2C\u5B9A\u6642\u523B\uFF08\u4EFB\u610F\uFF09", "Measured at (optional)")}<input type="time" id="measured7" value="${escapeAttr(state.form.measured)}"></label>
+              <label>${lang("\u4F7F\u7528\u3057\u305F\u4F53\u91CD\u8A08\uFF08\u4EFB\u610F\uFF09", "Scale (optional)")}<select id="scale7">${scaleOptions(state.form.scale)}</select></label>
+              ${entryExtras()}
               <div class="note-tags-row" role="group" aria-label="${t("note.tags")}">
-                ${NOTE_TAGS.map((tag) => {
+                ${tagOptions().map(({ key: tag, label }) => {
       const active = (state.form.note || "").split(/\s+/).includes(`#${tag}`);
-      return `<button type="button" class="note-tag${active ? " active" : ""}" data-note-tag="${tag}" aria-pressed="${active}">${t("note.tag." + tag)}</button>`;
+      return `<button type="button" class="note-tag${active ? " active" : ""}" data-note-tag="${escapeAttr(tag)}" aria-pressed="${active}">${escapeAttr(label)}</button>`;
     }).join("")}
               </div>
             </div>
@@ -4718,11 +5540,17 @@ function render() {
                 </button>
                 ${voiceActive ? `<span class="voice-active-indicator">${t("status.listening")}</span>` : ""}
               </div>
+              <label class="toggle7"><input type="checkbox" id="decimalSpeech" ${state.settings.decimalSpeech ? "checked" : ""}>${lang("\u5C0F\u6570\u90E8\u3060\u3051\u3092\u8A71\u3059\uFF081\u301C2\u6841\uFF09", "Speak only 1\u20132 fractional digits")} \xB7 ${Math.floor(+state.form.weight || state.form.pickerInt)} kg</label>
+              ${voiceActive ? `<output id="voiceTime"></output>` : ""}
+              ${voiceChoices.map((w) => `<button class="chip" type="button" data-voice-wt="${w}">${w} kg \xB7 ${lang("\u78BA\u5B9A", "Use")}</button>`).join("")}
+              ${cmd("manual", "\u624B\u5165\u529B\u306B\u623B\u308B", "Back to manual")}
               <div class="voice-transcript">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
             </div>
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
               <h2>${t("entry.photo")}</h2>
+              ${cmd("manual", "\u624B\u5165\u529B\u306B\u623B\u308B", "Back to manual")}
+              ${isNativePlatform ? `<p class="helper">${lang("\u64AE\u5F71\u306B\u306F\u30AB\u30E1\u30E9\u3001\u5199\u771F\u9078\u629E\u306B\u306F\u30E9\u30A4\u30D6\u30E9\u30EA\u306E\u9078\u629E\u753B\u9762\u3092\u4F7F\u3044\u307E\u3059\u3002", "Capture uses the camera. Choose from the library to select a photo.")}</p>` : ""}
               <p class="helper">${lang("\u53CD\u5C04\u3092\u907F\u3051\u3001\u4F53\u91CD\u8A08\u306E\u6570\u5B57\u306B\u30D4\u30F3\u30C8\u3092\u5408\u308F\u305B\u3066\u304F\u3060\u3055\u3044\u3002", "Avoid reflections and focus on the digits on the scale.")}</p>
               <p>${supportsTextDetection ? t("entry.photoHint") : t("photo.manualHint")}</p>
               <div class="row" style="margin-top: 12px;">
@@ -4732,11 +5560,19 @@ function render() {
               </div>
               ${imagePreviewUrl ? `
                 <button type="button" class="chip" data-action="detach-photo">${lang("\u5199\u771F\u3092\u5916\u3057\u3066\u624B\u5165\u529B", "Remove photo and enter manually")}</button>
-                <img class="photo-preview" src="${imagePreviewUrl}" alt="${t("entry.photoPreview")}" data-action="zoom-photo" />
-                <p class="helper hint-small" style="margin-top: 4px; text-align: center;">${t("photo.zoomHint")}</p>
+                <div style="position:relative">
+                  <img id="ocrImage" draggable="false" style="width:100%;display:block;touch-action:none" src="${escapeAttr(imagePreviewUrl)}" alt="${t("entry.photoPreview")}">
+                  <span id="ocrBox" ${ocrHighlight ? `style="${boxStyle(ocrHighlight)}"` : "hidden"}></span>
+                </div>
+                <p class="helper">${lang("\u6570\u5B57\u306E\u5468\u308A\u3092\u30C9\u30E9\u30C3\u30B0\u3057\u3066\u5207\u308A\u629C\u304D\u3001\u518D\u8A8D\u8B58\u3067\u304D\u307E\u3059\u3002", "Drag around digits to crop and recognize again.")}</p>
+                ${oldImage ? `<details><summary>${lang("\u51E6\u7406\u524D\u3068\u6BD4\u8F03", "Compare original")}</summary><img style="width:100%" alt="${lang("\u51E6\u7406\u524D", "Before")}" src="${escapeAttr(oldImage)}"><button type="button" id="restoreImage7" class="chip">${lang("\u51E6\u7406\u524D\u306B\u623B\u3059", "Restore")}</button></details>` : ""}
+                ${recentRect ? `<label>${lang("\u5207\u308A\u629C\u304D\u67A0\u306E\u540D\u524D", "Crop preset name")}<input id="cropName" maxlength="24"></label><button class="chip" type="button" id="saveArea7">${lang("\u67A0\u3060\u3051\u8A18\u61B6", "Keep rectangle only")}</button>` : ""}
+                ${(state.settings.areas || []).map((a, i) => `<button class="chip" type="button" data-area7="${i}">${escapeAttr(a.name)}</button>`).join("")}
+                <button type="button" class="chip" id="rotate7">\u21BB 90\xB0</button>
+                <button type="button" class="chip" data-action="zoom-photo">${lang("\u62E1\u5927", "Zoom")}</button>
                 ${!supportsTextDetection && !detectedWeights.length ? `<p class="helper" style="margin-top: 8px; text-align: center;">${t("photo.manualHint")}</p>` : ""}
               ` : ""}
-              ${detectedWeights.length ? `<div style="margin-top: 12px;"><div class="helper">${t("entry.photoDetected")}</div><div class="chip-row" style="margin-top: 8px;">${detectedWeights.map((weight) => `<button type="button" class="chip" data-pick-weight="${weight}">${formatWeight(weight)}</button>`).join("")}</div></div>` : ""}
+              ${detectedWeights.length ? `<div style="margin-top: 12px;"><div class="helper">${t("entry.photoDetected")} \xB7 ${lang("\u524D\u56DE", "Last")} ${state.records.at(-1)?.wt ?? "\u2014"} kg</div><div class="chip-row" style="margin-top: 8px;">${detectedWeights.map((weight) => `<button type="button" class="chip" data-pick-weight="${weight}">${formatWeight(weight)}</button>`).join("")}</div></div>` : ""}
               ${!supportsTextDetection && !imagePreviewUrl ? `<span class="helper">${t("entry.photoFallback")}</span>` : ""}
             </div>
 
@@ -4758,28 +5594,28 @@ function render() {
             <div class="quick-section">
               <h2>${t("quick.title")}</h2>
               <p class="helper">${t("quick.hint")}</p>
-              <div class="quick-display" id="quickDisplay">${quickWeight.toFixed(1)} kg</div>
+              <div class="quick-display" id="quickDisplay">${quickWeight.toFixed(Number.isInteger(quickWeight * 10) ? 1 : 2)} kg</div>
               <div class="quick-buttons" role="group" aria-label="${t("quick.title")}">
-                <button type="button" data-quick-adj="-1.0" aria-label="-1.0 kg">-1.0</button>
-                <button type="button" data-quick-adj="-0.5" aria-label="-0.5 kg">-0.5</button>
-                <button type="button" data-quick-adj="-0.1" aria-label="-0.1 kg">-0.1</button>
-                <button type="button" data-quick-adj="+0.1" aria-label="+0.1 kg">+0.1</button>
-                <button type="button" data-quick-adj="+0.5" aria-label="+0.5 kg">+0.5</button>
-                <button type="button" data-quick-adj="+1.0" aria-label="+1.0 kg">+1.0</button>
+                ${[-10, -5, -1, 1, 5, 10].map((n) => {
+      const step = +(state.settings.step || 0.1);
+      const label = (n > 0 ? "+" : "") + (n * step).toFixed(Number.isInteger(step * 10) ? 1 : 2);
+      return `<button type="button" data-quick-adj="${label}" aria-label="${label} kg">${label}</button>`;
+    }).join("")}
               </div>
               <div class="quick-buttons" style="margin-top:10px;">
-                <button type="button" class="quick-save" data-action="quick-save">${t("quick.save")} \xB7 ${quickWeight.toFixed(1)}kg</button>
+                <button type="button" class="quick-save" data-action="quick-save">${t("quick.save")} \xB7 ${quickWeight.toFixed(Number.isInteger(quickWeight * 10) ? 1 : 2)}kg</button>
               </div>
             </div>
           </div>
 
         </section>
 
+        <aside class="sideHistory"><h2>${t("tab.records")}</h2>${state.records.slice(-10).reverse().map((r) => `<p>${displayDate(r.dt)} \xB7 ${formatWeight(r.wt)}</p>`).join("")}</aside>
         <!-- Goal progress on input tab -->
-        ${goalProgress ? `
+        ${goalProgress && !state.settings.noGoal ? `
         <div class="goal-mini">
           <div class="goal-mini-label">${t("goal.title")}: ${Number.isFinite(goalWeight) ? formatWeight(goalWeight) : ""}</div>
-          <div class="progress-bar-track" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-bar-track${state.settings.ring ? " ring7" : ""}" style="--progress:${goalProgress.percent}%" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
           <div class="goal-mini-text">${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
@@ -4791,6 +5627,9 @@ function render() {
       ${activeTab === "graph" ? `
       <div class="tab-page tab-graph">
         ${chartPanel(plotted)}
+        ${insights("top")}
+        ${insights("menu")}
+        ${state.settings.logOnly ? "" : reportMenu()}
         <!-- Summary Panel -->
         <section class="panel">
           <div class="summary-tabs" role="tablist" aria-label="${t("summary.title")}">
@@ -4804,57 +5643,20 @@ function render() {
                 ${renderStat(t("summary.change"), signedWeight(periodSummary.change))}
               </div>
               <div class="helper" style="margin-top: 10px;">${t("summary.count")}: ${periodSummary.count}</div>` : `<div class="helper">${t("summary.noData")}</div>`}
-          <div class="rate-box">
+          <div class="rate-box" ${state.settings.logOnly ? "hidden" : ""}>
             <div class="label">${t("rate.title")}</div>
             ${weeklyRate ? `<div class="rate-value ${weeklyRate.weeklyRate < 0 ? "loss" : weeklyRate.weeklyRate > 0 ? "gain" : "neutral"}">${weeklyRate.weeklyRate > 0 ? "+" : ""}${t("rate.value").replace("{rate}", weeklyRate.weeklyRate.toFixed(2))}</div>
                 <div class="helper">${t("rate.period").replace("{days}", weeklyRate.totalDays).replace("{change}", (weeklyRate.totalChange > 0 ? "+" : "") + weeklyRate.totalChange.toFixed(1))}</div>` : `<div class="helper">${t("rate.insufficient")}</div>`}
           </div>
-          ${renderMomentumScore()}
-          ${renderStreakRewards()}
-          ${renderWeightVelocity()}
-          ${renderCalorieEstimate()}
-          ${renderBodyFatStats()}
-          ${renderShareProgress()}
-          ${renderEntryCountByMonth()}
-          ${renderDailyFluctuation()}
-          ${renderGoalCountdown()}
-          ${renderWeekOverWeek()}
-          ${renderTrendSummary()}
-          ${renderTrackingAnniversary()}
-          ${renderWeightConfidence()}
-          ${renderMonthlyChange()}
-          ${renderWeightSparkline()}
-          ${renderDataCompleteness()}
-          ${renderPersonalBest()}
-          ${state.records.length >= 3 ? `
+          ${insights("main")}
+          ${!state.settings.logOnly && state.records.length >= 3 ? `
           <div class="analytics-toggle-section">
             <button type="button" class="btn ghost full-width-btn" data-action="toggle-analytics" aria-expanded="${showAdvancedAnalytics}">
               ${showAdvancedAnalytics ? t("analytics.showLess") : t("analytics.showMore")}
             </button>
             ${showAdvancedAnalytics ? `
             <div class="advanced-analytics">
-              ${renderDayOfWeekAvg()}
-              ${renderStability()}
-              ${renderBMIDistribution()}
-              ${renderNextMilestones()}
-              ${renderWeekdayWeekend()}
-              ${renderConsistencyStreak()}
-              ${renderWeightPercentile()}
-              ${renderMovingAverages()}
-              ${renderWeightRange()}
-              ${renderTagImpact()}
-              ${renderBestPeriod()}
-              ${renderWeeklyFrequency()}
-              ${renderWeightVariance()}
-              ${renderWeightPlateau()}
-              ${renderRecordGaps()}
-              ${renderSeasonality()}
-              ${renderWeightDistribution()}
-              ${renderDayOfWeekChange()}
-              ${renderPersonalRecords()}
-              ${renderWeightRegression()}
-              ${renderBMIHistory()}
-              ${renderWeightHeatmap()}
+              ${insights("detail")}
             </div>
             ` : ""}
           </div>
@@ -4872,7 +5674,7 @@ function render() {
               <p>${t("calendar.action")}</p>
             </div>
           </div>
-          ${renderCalendar()}
+          ${cmd("week7view", "\u9031\u30FB\u6708\u3092\u5207\u66FF", "Switch week / month")}${weekFocus ? weeklyCalendar() : calendarTools() + renderCalendar()}
         </section>
         ${renderMonthlyStats()}
       </div>
@@ -4888,6 +5690,8 @@ function render() {
           </div>
           <div class="input-grid">
             <div class="field">
+              <p class="helper">${lang("\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u306F\u5168\u9805\u76EE\u4EFB\u610F\u3067\u3059\u3002", "All profile fields are optional.")}</p>
+              <label class="toggle7"><input type="checkbox" id="recalcBMI">${lang("\u8EAB\u9577\u5909\u66F4\u6642\u306B\u904E\u53BB\u306EBMI\u3082\u518D\u8A08\u7B97", "Recalculate past BMI when height changes")}</label>
               <label for="name">${t("profile.name")}</label>
               <input id="name" name="name" maxlength="40" value="${escapeAttr(profileDraft.name)}" />
             </div>
@@ -4912,7 +5716,7 @@ function render() {
         </section>
 
         <!-- Goal Weight -->
-        <section class="panel">
+        <section class="panel" ${state.settings.logOnly ? "hidden" : ""}>
           <div class="section-header">
             <div><h2>${t("goal.title")}</h2></div>
             <button type="button" class="btn secondary" data-action="save-goal">${t("goal.save")}</button>
@@ -4921,6 +5725,7 @@ function render() {
             <label for="goalWeight">${t("goal.set")}</label>
             <input id="goalWeight" name="goalWeight" inputmode="decimal" autocomplete="off" value="${escapeAttr(goalDraft)}" />
           </div>
+          ${goalControls()}
           ${goalProgress ? `
           <div class="goal-detail" style="margin-top:12px;">
             <div class="progress-bar-track" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
@@ -4985,6 +5790,19 @@ function render() {
           </div>
           <p class="helper">${t(isNativePlatform ? "reminder.ios" : "reminder.web")}</p>
           ${isNativePlatform ? `<label class="replace-option"><input id="skipRecorded" type="checkbox" ${reminderDraft.skipRecorded ? "checked" : ""}>${lang("\u8A18\u9332\u6E08\u307F\u306E\u65E5\u306F\u901A\u77E5\u3057\u306A\u3044\uFF08\u8D77\u52D5\u304B\u308948\u65E5\u5206\u3092\u4E88\u7D04\uFF09", "Skip recorded days (48 days scheduled on launch)")}</label>` : ""}
+          <details class="options7"><summary>${lang("\u66DC\u65E5\u30FB\u9031\u672B\u6642\u523B\u30FB\u4F11\u6B62", "Days, weekend time and pause")}</summary>
+          <p class="helper">${lang("\u66DC\u65E5\u3084\u4F11\u6B62\u3092\u6307\u5B9A\u3059\u308B\u3068\u3001iOS\u306F\u8D77\u52D5\u304B\u308948\u65E5\u5148\u307E\u3067\u4E88\u7D04\u3057\u307E\u3059\u300248\u65E5\u3092\u8D85\u3048\u3066\u4F11\u6B62\u3059\u308B\u3068\u3001\u4F11\u6B62\u7D42\u4E86\u5F8C\u306B\u30A2\u30D7\u30EA\u306E\u8D77\u52D5\u304C\u5FC5\u8981\u3067\u3059\u3002", "Custom iOS schedules cover 48 days from launch. After a longer pause, reopen the app to resume.")}</p>
+  <div class="range-actions">${Array.from({ length: 7 }, (_, i) => `<label class="toggle7"><input type="checkbox" data-weekday="${i}" ${!reminderDraft.reminderDays || reminderDraft.reminderDays.includes(i) ? "checked" : ""}>${t("day." + i)}</label>`).join("")}</div>
+          <label>${lang("\u571F\u65E5\u3060\u3051\u5225\u306E\u6642\u523B\uFF08\u4EFB\u610F\uFF09", "Saturday and Sunday override")}<input type="time" id="weekendTime" value="${escapeAttr(reminderDraft.weekendTime)}"></label>
+          <label>${lang("\u3053\u306E\u65E5\u307E\u3067\u4F11\u6B62", "Pause through")}<input type="date" id="pauseThrough" value="${escapeAttr(reminderDraft.pauseThrough)}"></label>
+          ${isNativePlatform ? `<label class="toggle7"><input type="checkbox" id="soundOn" ${reminderDraft.soundOn ? "checked" : ""}>${lang("\u901A\u77E5\u97F3\u3092\u9CF4\u3089\u3059", "Play sound")}</label>
+          <label class="toggle7"><input type="checkbox" id="fixedOffset" ${Number.isFinite(reminderDraft.fixedOffset) ? "checked" : ""}>${lang("\u4FDD\u5B58\u6642\u306E\u6642\u5DEE\u3067\u56FA\u5B9A\uFF08\u30AA\u30D5\u3067\u73FE\u5730\u6642\u523B\uFF09", "Keep UTC offset at save time (off for local time)")}</label>
+          <label>${lang("\u672A\u8A18\u9332\u6642\u306E\u4E88\u5099\u901A\u77E5\uFF08\u901A\u5E38\u3088\u308A\u9045\u3044\u6642\u523B\uFF09", "Fallback if not recorded (later time)")}<input type="time" id="retryTime" value="${escapeAttr(reminderDraft.retryTime)}"></label>
+          <p>${lang("\u500B\u5225\u4E88\u7D04\u306F\u6700\u592748\u4EF6\u3002\u8D77\u52D5\u6642\u306B\u66F4\u65B0\u3057\u307E\u3059\u3002", "Up to 48 individual reminders. Refreshed at launch.")}</p>` : ""}
+          <label class="toggle7"><input type="checkbox" id="neutralReminder" ${reminderDraft.neutralReminder ? "checked" : ""}>${lang("\u901A\u77E5\u6587\u304B\u3089\u4F53\u91CD\u306E\u8868\u8A18\u3092\u5916\u3059", "Use discreet reminder text")}</label>
+          </details>
+          ${state.settings.reminderEnabled ? `<p class="helper">${lang("\u6B21\u56DE\u4E88\u5B9A", "Next planned")} \xB7 ${upcoming(state.settings.reminderTime || "21:00", { ...state.settings, skipRecorded: !isNativePlatform || state.settings.skipRecorded, recorded: state.records.at(-1)?.dt === todayLocal() })[0]?.at.toLocaleString() || lang("48\u65E5\u4EE5\u5185\u306B\u306A\u3057", "None within 48 days")}</p>` : ""}
+          ${isNativePlatform ? `<div class="range-actions">${state.settings.reminderEnabled ? cmd("snooze7", "\u4ECA\u65E5\u3060\u305130\u5206\u5F8C\u306B\u901A\u77E5", "Remind me in 30 minutes today") : ""}<button class="chip" type="button" id="testReminder">${lang("10\u79D2\u5F8C\u306B\u30C6\u30B9\u30C8\u901A\u77E5", "Test in 10 seconds")}</button><button class="chip" type="button" id="deviceSettings">${lang("\u7AEF\u672B\u8A2D\u5B9A", "Device settings")}</button></div>` : ""}
           <div class="reminder-grid">
             <div class="field">
               <label for="reminderEnabled">${t("reminder.enable")}</label>
@@ -5003,8 +5821,19 @@ function render() {
           </div>
         </section>
 
+        ${deviceControls()}
+        ${displayOptions()}
         <!-- Data management -->
         <section class="panel">
+          ${backupInfo()}
+          <details class="options7"><summary>${lang("\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u306E\u4FDD\u8B77\u30FB\u7AEF\u672B\u5185\u306E\u63A7\u3048", "Protect exports and keep local copies")}</summary>
+          <p>${lang("\u4FDD\u8B77\u3059\u308B\u306E\u306F\u6B21\u306EJSON\u30D5\u30A1\u30A4\u30EB\u3060\u3051\u3067\u3059\u3002\u5FD8\u308C\u305F\u30D1\u30B9\u30D5\u30EC\u30FC\u30BA\u306F\u5FA9\u5143\u3067\u304D\u307E\u305B\u3093\u3002\u7AEF\u672B\u5185\u306E\u63A7\u3048\u306F\u6697\u53F7\u5316\u3055\u308C\u307E\u305B\u3093\u3002", "Only this JSON export is protected. Lost passphrases cannot be recovered. Local copies are unencrypted.")}</p>
+          ${cmd("protected7", "\u9078\u629E\u5185\u5BB9\u3092\u6697\u53F7\u5316\u3057\u3066\u4FDD\u5B58", "Export selected JSON with password")}
+          ${choice7("copyLimit", "\u7AEF\u672B\u5185\u306E\u63A7\u3048\u306E\u4E0A\u9650", "Local copy limit", ["1", "2", "3"].map((n) => [n, n, n]))}
+          ${cmd("snapshot7", "\u5168\u8A18\u9332\u306E\u63A7\u3048\u3092\u4F5C\u308B", "Keep local copy of all records")}
+          ${(state.transfer.copies || []).map((item, i) => `<p>${escapeAttr(item.exportedAt)} \xB7 ${Number(item.count)} <button type="button" class="chip" data-copy7="${i}">${lang("\u78BA\u8A8D", "Preview")}</button> <button type="button" class="chip" data-remove-copy="${i}">${lang("\u524A\u9664", "Delete")}</button></p>`).join("")}
+          </details>
+          ${trashPanel()}
           <label for="backupMode">${lang("JSON\u306E\u4FDD\u5B58\u5185\u5BB9", "JSON backup contents")}</label>
           <select id="backupMode">
             <option value="all">${lang("\u5168\u8A18\u9332\u30FB\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u30FB\u8A2D\u5B9A", "Records, profile and settings")}</option>
@@ -5029,7 +5858,7 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("section.records")}</h2>
-              <p id="recordSummary" role="status"></p>
+              <p id="recordSummary" role="status"></p><div id="matchPlot"></div>
             </div>
             ${state.records.length > 5 ? `<button type="button" class="btn secondary" data-action="toggle-records">${showAllRecords ? t("records.showLess") : t("records.showAll")}</button>` : ""}
           </div>
@@ -5044,15 +5873,22 @@ function render() {
               <label>${t("records.to")}<input type="date" id="dateRangeTo" value="${recordDateTo}"></label>
             </div>
             <div class="range-actions">
+              <button type="button" class="chip" data-month-filter="">${lang("\u4ECA\u6708", "This month")}</button>
+              <button type="button" class="chip" data-month-filter="prev">${lang("\u5148\u6708", "Last month")}</button>
+              <button type="button" class="chip" data-days="90">${lang("90\u65E5", "90 days")}</button>
+              <button type="button" class="chip" data-days="365">${lang("365\u65E5", "365 days")}</button>
               <button class="chip" type="button" data-days="7">${t("velocity.week")}</button>
               <button class="chip" type="button" data-days="30">${t("velocity.month")}</button>
               <button class="chip" type="button" data-action="reset-filters">${t("records.clearRange")}</button>
             </div>
           </div>` : ""}
+          ${state.records.length ? historyTools() : ""}
           <div class="record-list"></div>
           ${renderSourceBreakdown()}
           <p class="helper" id="exportCount"></p>
+          ${fileControls()}
           <div class="export-grid">
+            <button type="button" class="btn secondary" data-action="export-text">${lang("\u30C6\u30AD\u30B9\u30C8", "Text")}</button>
             <button type="button" class="btn secondary" data-action="export-excel">${t("export.excel")}</button>
             <button type="button" class="btn secondary" data-action="export-csv">${t("export.csv")}</button>
             <p class="helper">${lang("CSV\u306B\u306F\u4F5C\u6210\u65E5\u6642\u3068\u5199\u771F\u540D\u304C\u542B\u307E\u308C\u307E\u305B\u3093\u3002\u5B8C\u5168\u306A\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u306B\u306F\u8A2D\u5B9A\u306EJSON\u3092\u4F7F\u3063\u3066\u304F\u3060\u3055\u3044\u3002", "CSV omits timestamps and photo filenames. For a full backup use JSON in Settings.")}</p>
@@ -5066,6 +5902,7 @@ function render() {
       ${statusMessage ? `<div id="feedback" class="status ${statusKind === "error" ? "warn" : ""}" role="${statusKind === "error" ? "alert" : "status"}">
         <span>${escapeAttr(statusMessage)}</span>
         ${statusKind === "error" ? `<button class="chip" data-action="dismiss" aria-label="${lang("\u9589\u3058\u308B", "Dismiss")}">\xD7</button>` : ""}
+        ${lastSavedDay && lastUndoState && activeTab === "input" ? cmd("saved", "\u5C65\u6B74", "View") : ""}
         ${lastUndoState ? `<button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button>` : ""}
       </div>` : ""}
       <!-- Bottom Tab Bar -->
@@ -5115,10 +5952,23 @@ function render() {
       app.prepend(notice);
     }
     bindEvents();
+    bindOptions();
+    watchSpeech();
+    bindHistory();
+    bindInsights();
+    bindDevice();
+    bindReports();
+    bindExtras();
+    bindHealth();
+    bindCustom();
+    app.querySelectorAll("[data-forget]").forEach((el) => el.onclick = () => {
+      if (updateTransfer({ log: state.transfer.log.filter((_, i) => i !== +el.dataset.forget) })) render();
+      else setStatus(t("status.storageError"), "error");
+    });
     drawChart(plotted);
     if (rainbowVisible) {
       spawnConfetti();
-      if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+      if (!state.settings.silent && navigator.vibrate) navigator.vibrate([100, 50, 100]);
       setTimeout(() => {
         const overlay = document.getElementById("rainbowOverlay");
         if (overlay) {
@@ -5183,23 +6033,34 @@ function renderCalendar() {
   let html = `<div class="calendar-nav">
     <button type="button" data-action="cal-prev" aria-label="${lang("\u524D\u306E\u6708", "Previous month")}">${t("calendar.prev")}</button>
     <span class="calendar-label">${new Date(calendarYear, calendarMonth).toLocaleDateString(state.settings.language === "ja" ? "ja-JP" : "en-US", { year: "numeric", month: "long" })}</span>
-    <button type="button" data-action="cal-next" aria-label="${lang("\u6B21\u306E\u6708", "Next month")}">${t("calendar.next")}</button>
+    <button type="button" ${isCurrentMonthView ? "disabled" : ""} data-action="cal-next" aria-label="${lang("\u6B21\u306E\u6708", "Next month")}">${t("calendar.next")}</button>
     ${!isCurrentMonthView ? `<button type="button" class="btn ghost" data-action="cal-today" style="margin-left:4px;font-size:0.72rem;">${t("diff.today")}</button>` : ""}
   </div>`;
   const ym = data.label;
   const missing = data.days.filter((d) => d.wt === null && d.dt <= todayLocal() && d.dt >= state.records[0]?.dt);
   html += `<div class="chart-tools">
-    <input id="jumpMonth" type="month" value="${ym}" aria-label="${lang("\u5E74\u6708\u3092\u6307\u5B9A", "Jump to month")}">
+    <input id="jumpMonth" type="month" max="${todayLocal().slice(0, 7)}" value="${ym}" aria-label="${lang("\u5E74\u6708\u3092\u6307\u5B9A", "Jump to month")}">
     ${state.records.length ? `<button type="button" class="chip" data-action="oldest">${lang("\u6700\u521D\u306E\u6708", "First month")}</button>` : ""}
     <button type="button" class="chip" data-action="month-records">${lang("\u6708\u306E\u5C65\u6B74", "Month history")}</button>
   </div>
   ${missing.length ? `<details><summary>${lang("\u672A\u8A18\u9332\u65E5", "Missing days")} \xB7 ${missing.length}</summary>
     <div class="chart-tools">${missing.map((d) => `<button class="chip" data-missing="${d.dt}">${d.dt}</button>`).join("")}</div></details>` : ""}`;
+  const byDate = new Map(state.records.map((r) => [r.dt, r]));
+  const monthRows = state.records.filter((r) => r.dt.startsWith(ym));
+  if (monthRows.length > 1) html += `<p class="helper">${monthRows[0].dt} \u2192 ${monthRows.at(-1).dt} \xB7 ${signedWeight(monthRows.at(-1).wt - monthRows[0].wt)}</p>`;
+  html += `<details class="options7"><summary>${lang("\u6708\u3092\u9078\u3076\u30FB\u8868\u793A\u8A2D\u5B9A", "Months and display")}</summary>
+    <select id="monthList" aria-label="${lang("\u8A18\u9332\u306E\u3042\u308B\u6708", "Months with entries")}"><option value="">${lang("\u8A18\u9332\u306E\u3042\u308B\u6708", "Months with entries")}</option>
+    ${[...new Set(state.records.map((r) => r.dt.slice(0, 7)))].reverse().map((k) => renderOption(k, ym, k)).join("")}</select>
+    ${flag("mondayFirst", "\u6708\u66DC\u59CB\u307E\u308A", "Start Monday")}
+    ${flag("calendarFat", "\u4F53\u8102\u80AA\u7387\u3092\u4F75\u8A18", "Show body fat")}
+    ${flag("presence", "\u5897\u6E1B\u8272\u3092\u4F7F\u308F\u306A\u3044", "Color by entry only")}
+    <p>\u270E ${lang("\u30E1\u30E2\u3042\u308A", "Note")} \xB7 \u2605 ${lang("\u6700\u521D\u306E\u8A18\u9332", "First record")}</p></details>`;
+  if (state.settings.mondayFirst) dayNames.push(dayNames.shift());
   html += `<div class="calendar-grid">`;
   for (const key of dayNames) {
     html += `<div class="calendar-header">${t(key)}</div>`;
   }
-  for (let i = 0; i < data.startDow; i++) {
+  for (let i = 0; i < (state.settings.mondayFirst ? (data.startDow + 6) % 7 : data.startDow); i++) {
     html += `<div class="calendar-cell empty"></div>`;
   }
   const todayDate = /* @__PURE__ */ new Date();
@@ -5209,27 +6070,33 @@ function renderCalendar() {
   for (const d of data.days) {
     const hasRecord = d.wt !== null;
     const isToday = isCurrentMonth && d.day === todayDay;
-    const change = changeMap[d.dt];
+    const change2 = changeMap[d.dt];
     let bg = "";
     let changeLabel = "";
-    if (hasRecord && change !== void 0) {
-      if (change < 0) {
-        const alpha = Math.min(50, Math.round(Math.abs(change) * 30 + 15));
+    if (hasRecord && change2 !== void 0) {
+      if (change2 < 0) {
+        const alpha = Math.min(32, Math.round(Math.abs(change2) * 30 + 15));
         bg = `background: color-mix(in srgb, var(--ok, #10b981) ${alpha}%, transparent)`;
-      } else if (change > 0) {
-        const alpha = Math.min(50, Math.round(change * 30 + 15));
+      } else if (change2 > 0) {
+        const alpha = Math.min(32, Math.round(change2 * 30 + 15));
         bg = `background: color-mix(in srgb, var(--warn, #f59e0b) ${alpha}%, transparent)`;
       } else {
         bg = `background: color-mix(in srgb, var(--accent) 20%, transparent)`;
       }
-      changeLabel = ` (${change > 0 ? "+" : ""}${change.toFixed(1)})`;
+      changeLabel = ` (${change2 > 0 ? "+" : ""}${change2.toFixed(1)})`;
     } else if (hasRecord) {
       const intensity = d.intensity !== null ? d.intensity : 0;
-      bg = `background: color-mix(in srgb, var(--accent) ${Math.round(20 + intensity * 60)}%, transparent)`;
+      bg = `background: color-mix(in srgb, var(--accent) ${Math.round(15 + intensity * 17)}%, transparent)`;
     }
+    const entry = byDate.get(d.dt);
+    const dayTags = entry && state.settings.tagColors ? tagsOf([entry.note, ...entry.tags || []].join(" ")) : [];
+    if (entry && state.settings.presence) bg = "background:color-mix(in srgb,var(--accent) 24%,transparent)";
+    if (dayTags.length) bg = `background:hsl(${Array.from(dayTags[0]).reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 0)} 65% ${document.body.dataset.theme === "midnight" ? "23%" : "90%"})`;
     html += `<button type="button" data-day="${d.dt}" ${isToday ? 'aria-current="date"' : ""} ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day} ${d.wt}kg${changeLabel}"` : ` aria-label="${d.day} \xB7 ${d.dt} ${d.dt > todayLocal() ? "" : lang("\u8A18\u9332\u3092\u8FFD\u52A0", "Add record")}"`}>
-      <span class="calendar-day">${d.day}${change > 0 ? "\u2191" : change < 0 ? "\u2193" : ""}</span>
+      <span class="calendar-day">${d.day}${change2 > 0 ? "\u2191" : change2 < 0 ? "\u2193" : ""}</span>
       ${hasRecord ? `<span class="calendar-wt">${d.wt}</span>` : ""}
+      ${state.settings.calendarFat && entry?.bf != null ? `<span class="calendar-wt">${entry.bf}%</span>` : ""}
+      ${dayTags.length ? "#" + dayTags.length : ""}${entry?.note?.trim() ? "\u270E" : ""}${state.records[0]?.dt === d.dt ? "\u2605" : ""}
     </button>`;
   }
   html += `</div>`;
@@ -5248,30 +6115,36 @@ function renderTab(mode, label) {
   return `<button type="button" class="tab ${isActive ? "active" : ""}" data-mode="${mode}" role="tab" aria-selected="${isActive}" tabindex="${isActive ? "0" : "-1"}">${label}</button>`;
 }
 function renderRecord(record, prevRecord, badge) {
-  const bmiText = record.bmi ? `${record.bmi.toFixed(1)} / ${t(getBMIStatus(record.bmi))}` : t("chart.none");
+  const bmiText = state.settings.logOnly ? record.bmi ?? "\u2014" : record.bmi ? `${record.bmi.toFixed(1)} / ${t(getBMIStatus(record.bmi))}` : t("chart.none");
   let diffHtml = "";
   if (prevRecord) {
-    const diff = Math.round((record.wt - prevRecord.wt) * 10) / 10;
+    const diff = Math.round((record.wt - prevRecord.wt) * 100) / 100;
     if (diff !== 0) {
       const cls = diff < 0 ? "negative" : "positive";
-      diffHtml = `<span class="record-diff ${cls}">${diff > 0 ? "+" : ""}${diff.toFixed(1)}</span>`;
+      diffHtml = `<span class="record-diff ${cls}">${signedWeight(diff)}</span>`;
     }
   }
   const badgeHtml = badge ? ` <span class="record-badge record-badge-${badge.type}" title="${badge.label}">${badge.icon}</span>` : "";
   return `
-    <div class="record-item${badge ? ` record-${badge.type}` : ""}">
+    <div data-origin="${escapeAttr(record.source || "manual")}" class="record-item${badge ? ` record-${badge.type}` : ""}">
       <div class="record-row">
         <div class="tag tag-${escapeAttr(record.source || "manual")}">${escapeAttr(t(`entry.source.${record.source || "manual"}`))}${badgeHtml}</div>
         <div>
-          <div class="record-weight">${Number.isInteger(record.wt * 10) ? formatWeight(record.wt) : record.wt + "kg"} ${diffHtml}</div>
+          <div class="record-weight">${formatWeight(record.wt)} ${diffHtml}</div>
           ${prevRecord && (recordSearchQuery || recordDateFrom || recordDateTo) ? `<div class="helper">${lang("\u6BD4\u8F03\u5143", "Compared with")} ${prevRecord.dt} \xB7 ${prevRecord.wt}kg</div>` : ""}
           ${typeof record.editedAt === "string" ? `<div class="helper">${lang("\u7DE8\u96C6\u6E08\u307F", "Edited")} ${escapeAttr(record.editedAt.slice(0, 10))}</div>` : ""}
-          <div class="helper">${escapeAttr(record.dt)} (${t("day." + (/* @__PURE__ */ new Date(record.dt + "T00:00:00")).getDay())})${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
+          <div class="helper">${displayDate(record.dt)} ${escapeAttr(record.measured)} ${escapeAttr(record.scale)}${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
         </div>
         <div class="helper">${t("bmi.title")}: ${bmiText}${record.bf ? ` / ${t("bodyFat.label")}: ${Number(record.bf).toFixed(1)}%` : ""}</div>
-        ${record.note ? `<div class="helper record-note">\u{1F4DD} ${formatNote(record.note)}</div>` : ""}
+        ${record.tags?.length ? `<div class="helper">${formatNote(record.tags.join(" "))}</div>` : ""}
+        ${record.period ? `<div class="helper">${record.period === "pm" ? lang("\u591C", "PM") : lang("\u671D", "AM")}${record.alternate ? " \xB7 " + (record.period === "pm" ? lang("\u671D", "AM") : lang("\u591C", "PM")) + " " + Number(record.alternate.wt) + "kg" : ""}</div>` : ""}
+        ${record.note ? `<div class="helper record-note">\u{1F4DD} ${record.note.length > 45 ? `<details><summary>${escapeAttr(Array.from(record.note).slice(0, 36).join(""))}\u2026</summary>${formatNote(record.note)}</details>` : formatNote(record.note)}</div>` : ""}
       </div>
       <div class="record-actions">
+      <input type="checkbox" style="width:22px;height:22px" aria-label="${lang("\u9078\u629E", "Select")} ${record.dt}" data-choose="${record.dt}" ${chosenDays.has(record.dt) ? "checked" : ""}>
+      <button type="button" class="chip" data-pair="${record.dt}">${lang("\u671D\u30FB\u591C", "AM / PM")}</button>
+      <button type="button" class="chip" data-details="${record.dt}">${lang("\u8A73\u7D30", "Details")}</button>
+      <button type="button" class="chip" aria-pressed="${!!record.pinned}" aria-label="${lang("\u30D4\u30F3\u7559\u3081", "Pin")}" data-pin="${record.dt}">${record.pinned ? "\u2605" : "\u2606"}</button>
       <button type="button" class="chip" data-edit-date="${escapeAttr(record.dt)}" aria-label="${t("records.edit")} ${escapeAttr(record.dt)}">${t("records.edit")}</button>
       <button type="button" class="record-delete" data-delete-date="${escapeAttr(record.dt)}" aria-label="${t("records.delete")} ${escapeAttr(record.dt)} ${record.wt.toFixed(1)}kg">${t("records.delete")}</button>
       </div>
@@ -5289,8 +6162,8 @@ function renderSourceBreakdown() {
       <div class="source-breakdown-row">
         ${entries.map(([src, count]) => {
     const icon = sourceIcons[src] || "\u{1F4CA}";
-    const pct = Math.round(count / state.records.length * 100);
-    return `<span class="source-chip"><span class="source-icon">${icon}</span> ${escapeAttr(t("entry.source." + src))} <strong>${count}</strong> (${pct}%)</span>`;
+    const pct2 = Math.round(count / state.records.length * 100);
+    return `<span class="source-chip"><span class="source-icon">${icon}</span> ${escapeAttr(t("entry.source." + src))} <strong>${count}</strong> (${pct2}%)</span>`;
   }).join("")}
       </div>
     </div>
@@ -5321,6 +6194,29 @@ function renderWeekdayWeekend() {
         </div>
       </div>
       <div class="helper hint-small" style="margin-top:4px;">${t("wdwe.heavier." + wdwe.heavier)}</div>
+    </div>
+  `;
+}
+function renderDataHealth() {
+  const health = calcDataHealth(state.records);
+  if (!health) return "";
+  const level = health.score >= 80 ? "high" : health.score >= 50 ? "medium" : "low";
+  const issueHtml = health.issues.length === 0 ? `<div class="helper hint-small" style="color:var(--ok,#10b981);font-weight:600;">${t("health.perfect")}</div>` : health.issues.slice(0, 3).map((issue) => {
+    if (issue.type === "gap") return `<div class="health-issue">\u{1F4C5} ${t("health.gap").replace("{days}", issue.days).replace("{from}", issue.from).replace("{to}", issue.to)}</div>`;
+    if (issue.type === "outlier") return `<div class="health-issue">\u{1F4CA} ${t("health.outlier").replace("{date}", issue.date).replace("{weight}", issue.weight).replace("{expected}", issue.expected)}</div>`;
+    if (issue.type === "noBMI") return `<div class="health-issue">\u{1F4CF} ${t("health.noBMI")}</div>`;
+    return "";
+  }).join("");
+  return `
+    <div class="health-section">
+      <div class="helper">${t("health.title")}</div>
+      <div class="health-display">
+        <div class="health-score ${level}" role="meter" aria-valuenow="${health.score}" aria-valuemin="0" aria-valuemax="100" aria-label="${t("health.title")}">${health.score}</div>
+        <div class="health-details">
+          <div class="helper hint-small">${t("health.score").replace("{score}", health.score)}</div>
+          ${issueHtml}
+        </div>
+      </div>
     </div>
   `;
 }
@@ -5395,8 +6291,8 @@ function renderWeeklyFrequency() {
   if (!freq) return "";
   const hasPerfect = freq.buckets.some((b) => b.count >= 7);
   const bars = freq.buckets.map((b) => {
-    const pct = Math.round(b.count / freq.maxCount * 100);
-    return `<div class="freq-bar-col"><div class="freq-bar" style="height:${Math.max(pct, 4)}%">${b.active ? b.count : "\u2014"}</div></div>`;
+    const pct2 = Math.round(b.count / freq.maxCount * 100);
+    return `<div class="freq-bar-col"><div class="freq-bar" style="height:${Math.max(pct2, 4)}%">${b.active ? b.count : "\u2014"}</div></div>`;
   }).join("");
   return `
     <div class="freq-section">
@@ -5514,15 +6410,18 @@ function renderCalorieEstimate() {
   `;
 }
 function renderMomentumScore() {
+  if (state.settings.goalMode === "maintain" || state.settings.quiet) return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
   if (!m) return "";
   const color = m.level === "great" ? "var(--ok, #10b981)" : m.level === "good" ? "var(--accent)" : m.level === "fair" ? "var(--warn, #f59e0b)" : "var(--error, #ef4444)";
-  const pct = m.score;
+  const pct2 = m.score;
   return `
     <div class="momentum-section">
-      <div class="helper">${t("momentum.title")}</div>
+      <div class="helper">${t("momentum.title")}</div><details><summary>${lang("\u70B9\u6570\u306E\u5185\u8A33", "Score details")}</summary>
+      <p>${lang("\u57FA\u6E9650\u70B9\u3002\u76F4\u8FD17\u4EF6\u306E\u5909\u5316\u30017\u65E5\u9593\u306E\u8A18\u9332\u983B\u5EA6\u3001\u76F4\u8FD15\u4EF6\u306E\u3070\u3089\u3064\u304D\u3001\u76EE\u6A19\u3068\u306E\u5DEE\u3092\u5408\u8A08\u3057\u307E\u3059\u3002", "Base 50. Change over 7 readings, frequency over 7 days, variation over 5 readings and goal distance.")}</p>
+      ${m.factors.map((k) => ({ trendGood: "+20", trendOk: "+10", trendBad: "\u221215", consistencyHigh: "+15", consistencyMed: "+5", consistencyLow: "\u221210", stable: "+10", volatile: "\u221210", nearGoal: "+5" })[k]).join(" \xB7 ")}</details>
       <div class="momentum-bar-track">
-        <div class="momentum-bar-fill" style="width:${pct}%;background:${color};"></div>
+        <div class="momentum-bar-fill" style="width:${pct2}%;background:${color};"></div>
       </div>
       <div class="momentum-info">
         <span class="momentum-score" style="color:${color};font-weight:700;">${t("momentum.score").replace("{score}", m.score)}</span>
@@ -5553,12 +6452,12 @@ function renderNextMilestones() {
 function renderSeasonality() {
   const s = calcSeasonality(state.records);
   if (!s) return "";
-  const bars = s.monthAvgs.map((avg, i) => {
-    if (avg === null) return `<div class="season-bar-wrap"><div class="season-bar-label">${t("season.month." + (i + 1))}</div><div class="season-bar" style="height:0"></div></div>`;
-    const diff = avg - s.overallAvg;
-    const pct = Math.min(100, Math.max(5, 50 + diff * 10));
+  const bars = s.monthAvgs.map((avg2, i) => {
+    if (avg2 === null) return `<div class="season-bar-wrap"><div class="season-bar-label">${t("season.month." + (i + 1))}</div><div class="season-bar" style="height:0"></div></div>`;
+    const diff = avg2 - s.overallAvg;
+    const pct2 = Math.min(100, Math.max(5, 50 + diff * 10));
     const color = i === s.lightestMonth ? "var(--ok, #10b981)" : i === s.heaviestMonth ? "var(--warn, #f59e0b)" : "var(--accent)";
-    return `<div class="season-bar-wrap"><div class="season-bar" style="height:${pct}%;background:${color};" title="${avg}kg"></div><div class="season-bar-label">${t("season.month." + (i + 1))}</div></div>`;
+    return `<div class="season-bar-wrap"><div class="season-bar" style="height:${pct2}%;background:${color};" title="${avg2}kg"></div><div class="season-bar-label">${t("season.month." + (i + 1))}</div></div>`;
   }).join("");
   return `
     <div class="season-section">
@@ -5577,13 +6476,13 @@ function renderWeightDistribution() {
   const d = calcWeightDistribution(state.records);
   if (!d) return "";
   const bars = d.buckets.map((b, i) => {
-    const pct = d.maxCount > 0 ? Math.round(b.count / d.maxCount * 100) : 0;
+    const pct2 = d.maxCount > 0 ? Math.round(b.count / d.maxCount * 100) : 0;
     const isCurrent = i === d.latestBucket;
     const isMode = i === d.modeBucket;
     const color = isCurrent ? "var(--accent)" : isMode ? "var(--ok, #10b981)" : "color-mix(in srgb, var(--accent) 40%, transparent)";
     return `<div class="dist-bar-wrap">
       ${isCurrent ? `<div class="dist-current-marker">${t("dist.current")}</div>` : ""}
-      <div class="dist-bar" style="height:${Math.max(2, pct)}%;background:${color};" title="${b.start}-${b.end}kg: ${b.count}"></div>
+      <div class="dist-bar" style="height:${Math.max(2, pct2)}%;background:${color};" title="${b.start}-${b.end}kg: ${b.count}"></div>
       <div class="dist-bar-label">${b.start}</div>
     </div>`;
   }).join("");
@@ -5602,17 +6501,17 @@ function renderDayOfWeekChange() {
   const dayKeys = [0, 1, 2, 3, 4, 5, 6];
   const maxAbs = Math.max(...d.avgs.filter((a) => a !== null).map((a) => Math.abs(a)), 0.1);
   const bars = dayKeys.map((i) => {
-    const avg = d.avgs[i];
-    if (avg === null) return `<div class="dow-change-col"><div class="dow-change-label">${t("day." + i)}</div></div>`;
-    const pct = Math.round(Math.abs(avg) / maxAbs * 50);
-    const isGain = avg > 0.01;
-    const isLoss = avg < -0.01;
+    const avg2 = d.avgs[i];
+    if (avg2 === null) return `<div class="dow-change-col"><div class="dow-change-label">${t("day." + i)}</div></div>`;
+    const pct2 = Math.round(Math.abs(avg2) / maxAbs * 50);
+    const isGain = avg2 > 0.01;
+    const isLoss = avg2 < -0.01;
     const color = isLoss ? "var(--ok, #10b981)" : isGain ? "var(--warn, #f59e0b)" : "var(--text)";
     const isBest = i === d.bestDay;
     const isWorst = i === d.worstDay;
     return `<div class="dow-change-col ${isBest ? "best" : ""} ${isWorst ? "worst" : ""}">
-      <div class="dow-change-val" style="color:${color};">${avg > 0 ? "+" : ""}${avg}</div>
-      <div class="dow-change-bar-track"><div class="dow-change-bar" style="height:${pct}%;background:${color};"></div></div>
+      <div class="dow-change-val" style="color:${color};">${avg2 > 0 ? "+" : ""}${avg2}</div>
+      <div class="dow-change-bar-track"><div class="dow-change-bar" style="height:${pct2}%;background:${color};"></div></div>
       <div class="dow-change-label">${t("day." + i)}</div>
     </div>`;
   }).join("");
@@ -5700,7 +6599,7 @@ function renderBMIHistory() {
   `;
 }
 function renderWeightHeatmap() {
-  const hm = calcWeightHeatmap(state.records);
+  const hm = calcWeightHeatmap(state.records, heatDate ? /* @__PURE__ */ new Date(heatDate + "T12:00:00") : /* @__PURE__ */ new Date());
   if (!hm) return "";
   const dayLabels = ["S", "M", "T", "W", "T", "F", "S"];
   const rows = dayLabels.map((label, dayIdx) => {
@@ -5714,7 +6613,7 @@ function renderWeightHeatmap() {
     return `<div class="heatmap-row"><span class="heatmap-label">${label}</span>${cells}</div>`;
   }).join("");
   return `
-    <div class="heatmap-section">
+    <div class="heatmap-section"><label>${hm.weeks[0][0].date} \u2013 ${heatDate || todayLocal()}<input type="month" id="heat7" max="${todayLocal().slice(0, 7)}" value="${(heatDate || todayLocal()).slice(0, 7)}"></label>${cmd("todayHeat", "\u4ECA\u65E5\u306B\u623B\u308B", "Today")}
       <div class="helper">${t("heatmap.title")}</div>
       <div class="heatmap-grid">${rows}</div>
       <div class="heatmap-legend">
@@ -5738,7 +6637,7 @@ function renderStreakRewards() {
   if (!sr || sr.streak < 1) return "";
   const icons = { starter: "\u{1F331}", beginner: "\u{1F33F}", steady: "\u{1F333}", committed: "\u{1F4AA}", dedicated: "\u{1F525}", expert: "\u2B50", master: "\u{1F451}", legend: "\u{1F3C6}" };
   const icon = icons[sr.level] || "\u{1F331}";
-  const pct = sr.next ? Math.round(sr.streak / sr.next * 100) : 100;
+  const pct2 = sr.next ? Math.round(sr.streak / sr.next * 100) : 100;
   return `
     <div class="streak-reward-section">
       <div class="helper">${t("streakReward.title")}</div>
@@ -5750,10 +6649,28 @@ function renderStreakRewards() {
         </div>
       </div>
       <div class="streak-reward-progress-track">
-        <div class="streak-reward-progress-fill" style="width:${pct}%"></div>
+        <div class="streak-reward-progress-fill" style="width:${pct2}%"></div>
       </div>
       ${sr.next ? `<div class="streak-reward-next">${t("streakReward.next").replace("{next}", sr.next).replace("{remaining}", sr.nextRemaining)}</div>` : ""}
       <div class="helper hint-small">${t("streakReward.hint")}</div>
+    </div>
+  `;
+}
+function renderRecordingTime() {
+  const timeStats = calcRecordingTimeStats(state.records);
+  if (!timeStats) return "";
+  const periods = ["morning", "afternoon", "evening", "night"];
+  const icons = { morning: "\u{1F305}", afternoon: "\u2600\uFE0F", evening: "\u{1F306}", night: "\u{1F319}" };
+  return `
+    <div class="time-stats-section">
+      <div class="helper">${t("timeStats.title")}</div>
+      <div class="time-stats-bar">
+        ${periods.filter((p) => timeStats[p].pct > 0).map((p) => `<div class="time-stats-segment time-${p}" style="width:${timeStats[p].pct}%" title="${t("timeStats." + p)}: ${timeStats[p].count} (${timeStats[p].pct}%)"></div>`).join("")}
+      </div>
+      <div class="time-stats-legend">
+        ${periods.map((p) => `<span class="time-stats-item">${icons[p]} ${t("timeStats." + p)} ${timeStats[p].pct}%</span>`).join("")}
+      </div>
+      <div class="helper hint-small" style="margin-top:4px;">${t("timeStats.most").replace("{period}", t("timeStats." + timeStats.mostCommon))}</div>
     </div>
   `;
 }
@@ -5873,13 +6790,13 @@ function renderDayOfWeekAvg() {
     <div class="dow-avg-section">
       <div class="helper">${t("dowAvg.title")}</div>
       <div class="dow-avg-row">
-        ${dowData.avgs.map((avg, i) => {
-    if (avg === null) return "";
-    const diff = Math.round((avg - dowData.overallAvg) * 10) / 10;
+        ${dowData.avgs.map((avg2, i) => {
+    if (avg2 === null) return "";
+    const diff = Math.round((avg2 - dowData.overallAvg) * 10) / 10;
     const cls = diff < -0.1 ? "loss" : diff > 0.1 ? "gain" : "neutral";
-    return `<div class="dow-avg-item">
+    return `<div class="dow-avg-item" role="button" tabindex="0" data-dow7="${i}">
             <span class="dow-label">${t("day." + i)}</span>
-            <span class="dow-value">${avg.toFixed(1)}</span>
+            <span class="dow-value">${avg2.toFixed(1)}</span>
             <span class="dow-diff ${cls}">${diff > 0 ? "+" : ""}${diff.toFixed(1)}</span>
           </div>`;
   }).join("")}
@@ -5888,16 +6805,17 @@ function renderDayOfWeekAvg() {
   `;
 }
 function shareLines() {
-  const goal = Number(state.settings.goalWeight);
+  const goal = state.settings.logOnly ? 0 : Number(state.settings.goalWeight);
   const heightCm = state.profile?.heightCm || 0;
   const data = calcShareText(state.records, goal, heightCm);
   if (!data) return [];
   return [
-    `${t("sht.current")}: ${data.currentWt}kg`,
+    `${t("sht.current")}: ${data.currentWt}kg${daysBetween(state.records.at(-1).dt, todayLocal()) >= 7 ? " \xB7 " + state.records.at(-1).dt : ""}`,
     `${t("sht.change")}: ${data.sign}${data.change}kg (${data.days}${t("sht.days")})`,
-    data.streak > 1 ? `${state.records.at(-1).dt} ${t("sht.streak")}: ${data.streak}${t("sht.days")}` : "",
+    data.streak > 0 ? `${t("sht.streak")}: ${data.streak}${t("sht.days")}` : "",
     data.bmi ? `BMI: ${data.bmi}` : "",
-    data.goalPct != null ? `${t("sht.goal")}: ${data.goalPct}%` : ""
+    goal && goalRows().length ? `${t("sht.goal")}: ${calcGoalProgress(goalRows(), goal).percent}%` : "",
+    goal && state.settings.goalMode ? { gain: lang("\u5897\u91CF", "Gain"), loss: lang("\u6E1B\u91CF", "Loss"), maintain: lang("\u7DAD\u6301", "Maintenance") }[state.settings.goalMode] : ""
   ].filter(Boolean);
 }
 function renderShareProgress() {
@@ -5906,7 +6824,11 @@ function renderShareProgress() {
   return `
     <div class="sht-section">
       <div class="helper">${t("sht.title")}</div>
-      <div class="sht-preview">${lines.join(" | ")}</div>
+      <label class="toggle7"><input type="checkbox" id="relative7">${lang("\u5171\u6709\u6587\u3092\u5909\u5316\u91CF\u3068\u65E5\u6570\u3060\u3051\u306B\u3059\u308B\uFF08\u753B\u50CF\u306F\u5225\uFF09", "Share only change and days in text (images separate)")}</label>
+      <details><summary>${lang("\u5171\u6709\u9805\u76EE\u3092\u9078\u629E", "Choose what to share")}</summary>
+      ${lines.map((line) => `<label class="toggle7"><input type="checkbox" data-share-item checked value="${escapeAttr(line)}">${escapeAttr(line)}</label>`).join("")}</details>
+      <div class="sht-preview" style="white-space:pre-line"></div>
+      ${navigator.share ? cmd("shareText", "\u5171\u6709\u30B7\u30FC\u30C8\u3092\u958B\u304F", "Open share sheet") : ""}
       <button type="button" class="btn ghost sht-btn" data-action="copy-share">${t("sht.btn")}</button>
     </div>
   `;
@@ -5915,10 +6837,10 @@ function renderEntryCountByMonth() {
   const data = calcEntryCountByMonth(state.records);
   if (!data) return "";
   const bars = data.months.map((m) => {
-    const pct = Math.round(m.count / data.maxCount * 100);
+    const pct2 = Math.round(m.count / data.maxCount * 100);
     const label = m.yearMonth.slice(5);
     return `<div class="ecm-col">
-      <div class="ecm-bar-wrap"><div class="ecm-bar" style="height:${pct}%"></div></div>
+      <div class="ecm-bar-wrap"><div class="ecm-bar" style="height:${pct2}%"></div></div>
       <div class="ecm-count">${m.count}</div>
       <div class="ecm-label">${label}</div>
     </div>`;
@@ -5935,9 +6857,9 @@ function renderDailyFluctuation() {
   if (!data) return "";
   const barMax = data.maxFluctuation || 1;
   const bars = data.fluctuations.map((f) => {
-    const pct = Math.round(f.change / barMax * 100);
+    const pct2 = Math.round(f.change / barMax * 100);
     const color = f.change <= 0.3 ? "var(--accent)" : f.change <= 0.5 ? "var(--warning, orange)" : "var(--danger, #ef4444)";
-    return `<div class="dfl-bar" style="height:${pct}%;background:${color}" title="${f.dt}: ${f.change}kg"></div>`;
+    return `<div role="button" tabindex="0" data-fluctuation="${f.dt}" aria-label="${f.dt} \xB7 ${f.change} kg" class="dfl-bar" style="min-height:5px;height:${pct2}%;background:${color}" title="${f.dt}: ${f.change}kg"></div>`;
   }).join("");
   return `
     <div class="dfl-section">
@@ -5954,8 +6876,9 @@ function renderDailyFluctuation() {
 }
 function renderGoalCountdown() {
   const goal = Number(state.settings.goalWeight);
-  if (!goal) return "";
-  const data = calcGoalCountdown(state.records, goal);
+  if (!goal || state.settings.goalMode === "maintain") return "";
+  if (state.settings.goalMode === "maintain") return "";
+  const data = calcGoalCountdown(goalRows(), goal);
   if (!data) return "";
   if (data.reached) {
     return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t("gcd.reached")}</div></div>`;
@@ -6129,6 +7052,16 @@ function historyFilters() {
     </div></fieldset>`;
   return `<details id="advanced" ${Object.keys(f).length > 1 || f.sources.length ? "open" : ""}>
     <summary>${lang("\u8A73\u7D30\u6761\u4EF6\u3068\u4E26\u3079\u66FF\u3048", "Filters and sorting")}</summary>
+    <label>${lang("\u958B\u59CB\u6708\u304B\u30891\u5E74\u9593", "One year from")}<input type="month" id="yearFrom"></label>
+    ${cmd("tagNotes", "\u6307\u5B9A\u30BF\u30B0\u306E\u30E1\u30E2\u3060\u3051\u51FA\u529B", "Export tagged notes only")}
+    <label>${lang("\u4F53\u91CD\u8A08", "Scale")}<select data-filter="scale">${scaleOptions(f.scale, true)}</select></label>
+    <label>${lang("\u6E2C\u5B9A\u6642\u523B", "Measurement hour")}<select data-filter="hour">${renderOption("", f.hour ?? "", "\u2014")}${Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((h) => renderOption(h, f.hour, h + ":00")).join("")}</select></label>
+    ${tagOptions().map(({ key, label }) => `<button type="button" class="chip" data-tag-filter="${escapeAttr(key)}">${escapeAttr(label)}</button>`).join("")}
+    ${bounds("bmi", "BMI")}
+    <label>${lang("\u524D\u56DE\u3068\u306E\u5DEE\u306E\u7D76\u5BFE\u5024\uFF08kg\u4EE5\u4E0A\uFF09", "Minimum absolute change (kg)")}<input type="number" min="0" step="any" data-filter="delta" value="${escapeAttr(f.delta)}"></label>
+    <label>${lang("\u66DC\u65E5", "Weekday")}<select data-filter="weekday">${renderOption("", f.weekday ?? "", lang("\u3059\u3079\u3066", "All"))}${Array.from({ length: 7 }, (_, i) => renderOption(i, f.weekday ?? "", t("day." + i))).join("")}</select></label>
+    <label>${lang("\u30BF\u30B0\uFF08\u7A7A\u767D\u533A\u5207\u308A\uFF09", "Tags separated by spaces")}<input data-filter="tagQuery" value="${escapeAttr(f.tagQuery)}"></label>
+    ${[["anyTag", "\u3044\u305A\u308C\u304B\u306B\u4E00\u81F4", "Any tag"], ["noTags", "\u30BF\u30B0\u306A\u3057", "No tags"], ["pinned", "\u30D4\u30F3\u7559\u3081\u306E\u307F", "Pinned"]].map(([k, j, e]) => `<label class="toggle7"><input type="checkbox" data-filter="${k}" ${f[k] ? "checked" : ""}>${lang(j, e)}</label>`).join("")}
     ${bounds("w", lang("\u4F53\u91CD", "Weight") + " (kg)")}${bounds("b", lang("\u4F53\u8102\u80AA\u7387", "Body fat") + " (%)")}
     <label class="replace-option"><input type="checkbox" data-filter="emptyFat" ${f.emptyFat ? "checked" : ""}>${lang("\u4F53\u8102\u80AA\u7387\u304C\u7A7A\u6B04\u306E\u307F", "Missing body fat only")}</label>
     <fieldset><legend>${lang("\u5165\u529B\u65B9\u6CD5\uFF08\u8907\u6570\u53EF\uFF09", "Sources")}</legend>
@@ -6139,7 +7072,7 @@ function historyFilters() {
 }
 function matchingRecords() {
   const matches = filterRecords(state.records, recordSearchQuery, (key) => String(t("entry.source." + key)));
-  return selectHistory(recordDateFrom || recordDateTo ? filterRecordsByDateRange(matches, recordDateFrom, recordDateTo) : matches, extraFilters);
+  return refine(selectHistory(recordDateFrom || recordDateTo ? filterRecordsByDateRange(matches, recordDateFrom, recordDateTo) : matches, extraFilters), extraFilters, state.records);
 }
 function updateRecordList() {
   const list = app.querySelector(".record-list");
@@ -6153,25 +7086,35 @@ function updateRecordList() {
   const toggle = app.querySelector('[data-action="toggle-records"]');
   if (toggle) toggle.style.display = hasFilter ? "none" : "";
   const count = t(hasFilter ? "records.searchResult" : "records.total").replace("{count}", filtered.length) + (hasFilter ? " / " + recordCount(state.records.length) + lang("\uFF08\u9664\u5916 ", " (excluded ") + (state.records.length - filtered.length) + ")" : "");
-  const average = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
-  app.querySelector("#recordSummary").textContent = (average === null ? count : count + " \xB7 " + t("chart.avg") + " " + formatWeight(average)) + extraFilters.sources.map((k) => " \xB7 " + t("entry.source." + k)).join("");
+  const average2 = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
+  app.querySelector("#recordSummary").textContent = (average2 === null ? count : count + " \xB7 " + t("chart.avg") + " " + formatWeight(average2)) + extraFilters.sources.map((k) => " \xB7 " + t("entry.source." + k)).join("");
+  app.querySelector("#matchPlot").innerHTML = filtered.length > 1 && hasFilter ? miniLine(filtered, "wt", lang("\u691C\u7D22\u7D50\u679C", "Matches") + " kg") : "";
+  if (filtered.length > 1 && hasFilter) app.querySelector("#recordSummary").textContent += " \xB7 " + filtered[0].dt + " \u2192 " + filtered.at(-1).dt + " " + signedWeight(filtered.at(-1).wt - filtered[0].wt);
   if (!filtered.length) {
-    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
+    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")} ${hasFilter ? lang("\u671F\u9593\u3092\u5E83\u3052\u308B\u304B\u6761\u4EF6\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Widen the dates or clear filters.") : ""}</div>`;
     return;
   }
   const size = showAllRecords || hasFilter ? 50 : 5;
   pageIndex = Math.min(pageIndex, Math.floor((filtered.length - 1) / size));
   const displayed = historyPage(filtered, pageIndex, size, extraFilters.sort);
+  if (extraFilters.hour || extraFilters.scale || extraFilters.tagQuery) {
+    const rank = /* @__PURE__ */ new Map();
+    [...filtered].sort((a, b) => a.wt - b.wt).forEach((r, i) => {
+      if (!rank.has(r.wt)) rank.set(r.wt, i + 1);
+    });
+    app.querySelector("#matchPlot").insertAdjacentHTML("beforeend", `<details><summary>${lang("\u6761\u4EF6\u5185\u3067\u8EFD\u3044\u9806\uFF08\u3053\u306E\u30DA\u30FC\u30B8\uFF09", "Ranks by weight, ascending (this page)")}</summary>${displayed.map((r) => `<p>${r.dt} \xB7 ${rank.get(r.wt)} / ${filtered.length}</p>`).join("")}</details>`);
+  }
   if (indexed?.rows !== state.records) indexed = indexHistory(state.records);
   const { low, high, positions } = indexed;
-  list.innerHTML = displayed.map((record) => {
+  const renderRow = (record) => {
     const idx = positions.get(record) ?? -1;
     const prevRecord = idx > 0 ? state.records[idx - 1] : null;
     let badge = null;
     if (state.records.length >= 3 && low !== high && record.wt === low) badge = { type: "best", icon: "\u2193", label: lang("\u6700\u5C0F\u5024", "Minimum") };
     else if (state.records.length >= 3 && low !== high && record.wt === high) badge = { type: "highest", icon: "\u{1F4CD}", label: t("records.highest") };
     return renderRecord(record, prevRecord, badge);
-  }).join("");
+  };
+  list.innerHTML = state.settings.weekGroups ? [...groups(displayed, (r) => monday(r.dt))].map(([day, items]) => `<details><summary>${day} \xB7 ${recordCount(items.length)} \xB7 ${avg(items.map((r) => r.wt))}kg</summary>${items.map(renderRow).join("")}</details>`).join("") : displayed.map(renderRow).join("");
   if (size === 50 && filtered.length > size) {
     const pages = Math.ceil(filtered.length / size);
     list.insertAdjacentHTML("beforeend", `<div class="row"><button class="btn secondary" data-page="-1" ${pageIndex ? "" : "disabled"}>${lang("\u524D\u3078", "Previous")}</button>
@@ -6200,10 +7143,28 @@ function renderPickerDecOptions(selected) {
 function bindEvents() {
   const jump = (ym) => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return;
+    if (ym > todayLocal().slice(0, 7)) return render();
     calendarYear = Number(ym.slice(0, 4));
     calendarMonth = Number(ym.slice(5)) - 1;
     render();
   };
+  const grid = app.querySelector(".calendar-grid");
+  if (grid) {
+    let start;
+    grid.ontouchstart = (e) => {
+      start = e.touches.length === 1 ? e.touches[0] : null;
+    };
+    grid.ontouchend = (e) => {
+      if (!start) return;
+      const dx = e.changedTouches[0].clientX - start.clientX, dy = e.changedTouches[0].clientY - start.clientY;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) {
+        e.preventDefault();
+        app.querySelector(dx > 0 ? '[data-action="cal-prev"]' : '[data-action="cal-next"]').click();
+      }
+      start = null;
+    };
+    app.querySelector("#monthList").onchange = (e) => jump(e.target.value);
+  }
   app.querySelector("#jumpMonth")?.addEventListener("change", (e) => jump(e.target.value));
   app.querySelector('[data-action="oldest"]')?.addEventListener("click", () => jump(state.records[0].dt.slice(0, 7)));
   app.querySelector('[data-action="month-records"]')?.addEventListener("click", () => {
@@ -6276,7 +7237,7 @@ function bindEvents() {
     reminderDraft.skipRecorded = e.target.checked;
   });
   app.querySelector('[data-action="reset-all"]')?.addEventListener("click", () => resetData(true));
-  app.querySelector(".calendar-grid")?.addEventListener("click", (event) => {
+  app.querySelector(".calendar-grid, #weekCalendar7")?.addEventListener("click", (event) => {
     const date = event.target.closest("[data-day]")?.dataset.day;
     if (!date || date > todayLocal()) return;
     if (state.records.some((r) => r.dt === date)) return editRecord(date);
@@ -6295,6 +7256,7 @@ function bindEvents() {
     button.addEventListener("click", () => {
       if (!lastUndoState) statusMessage = "";
       if (activeTab === "input" && button.dataset.tab !== "input") stopCapture();
+      simpleRevealed = false;
       activeTab = button.dataset.tab;
       render();
       window.scrollTo(0, 0);
@@ -6348,7 +7310,7 @@ function bindEvents() {
     render();
   });
   app.querySelector('[data-action="copy-share"]')?.addEventListener("click", () => {
-    const txt = shareLines().join("\n");
+    const txt = app.querySelector(".sht-preview").textContent;
     const fallback = () => openSheet(
       lang("\u624B\u52D5\u3067\u30B3\u30D4\u30FC", "Copy manually"),
       `<textarea readonly rows="6">${escapeAttr(txt)}</textarea>`,
@@ -6374,7 +7336,7 @@ function bindEvents() {
     const key = target.dataset.filter;
     if (key) extraFilters[key] = target.type === "checkbox" ? target.checked : target.value;
     else extraFilters.sources = Array.from(app.querySelectorAll("[data-source-choice]:checked"), (el) => el.dataset.sourceChoice);
-    if (key === "emptyFat") app.querySelectorAll('[data-filter^="b"]').forEach((el) => el.disabled = extraFilters.emptyFat);
+    if (key === "emptyFat") app.querySelectorAll('[data-filter="bMin"],[data-filter="bMax"]').forEach((el) => el.disabled = extraFilters.emptyFat);
     pageIndex = 0;
     updateRecordList();
   });
@@ -6456,12 +7418,41 @@ function bindEvents() {
     });
   });
   app.querySelectorAll("[data-quick-adj]").forEach((button) => {
+    let timer, repeated;
+    const end = () => {
+      clearTimeout(timer);
+      if (repeated) button.dataset.repeat = "done";
+    };
+    button.onpointerdown = (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      delete button.dataset.repeat;
+      repeated = false;
+      button.setPointerCapture(e.pointerId);
+      const repeat = () => {
+        if (!button.isConnected) return;
+        repeated = true;
+        button.click();
+        timer = setTimeout(repeat, 140);
+      };
+      timer = setTimeout(repeat, 450);
+    };
+    button.onpointerup = button.onpointercancel = button.onlostpointercapture = end;
+    button.onkeydown = () => delete button.dataset.repeat;
     button.addEventListener("click", () => {
+      if (button.dataset.repeat === "done") {
+        delete button.dataset.repeat;
+        return;
+      }
       const adj = parseFloat(button.dataset.quickAdj);
-      quickWeight = Math.round((quickWeight + adj) * 10) / 10;
+      quickWeight = Math.round((quickWeight + adj) * 100) / 100;
       quickWeight = Math.max(20, Math.min(300, quickWeight));
+      weightSource = "quick";
+      Object.assign(state.form, pickerValue(quickWeight), { weight: String(quickWeight) });
+      app.querySelector("#numberWeight").value = state.form.weight;
+      app.querySelector("#pickerInt").value = state.form.pickerInt;
+      app.querySelector("#pickerDec").value = state.form.pickerDec;
       const display = document.getElementById("quickDisplay");
-      if (display) display.textContent = `${quickWeight.toFixed(1)} kg`;
+      if (display) display.textContent = `${quickWeight.toFixed(Number.isInteger(quickWeight * 10) ? 1 : 2)} kg`;
       refreshWeight();
     });
   });
@@ -6469,7 +7460,8 @@ function bindEvents() {
     button.addEventListener("click", () => {
       const w = parseFloat(button.dataset.pickWeight);
       weightSource = "photo";
-      Object.assign(state.form, pickerValue(w));
+      ocrHighlight = ocrMarks.get(w);
+      Object.assign(state.form, pickerValue(w), { weight: String(w) });
       render();
     });
   });
@@ -6495,7 +7487,7 @@ function bindEvents() {
     const button = event.target.closest("[data-delete-date]");
     const selected = button && state.records.find((r) => r.dt === button.dataset.deleteDate);
     if (!selected || !window.confirm(t("confirm.deleteRecord") + "\n" + selected.dt + " \xB7 " + selected.wt + "kg")) return;
-    if (!commitRecords(state.records.filter((r) => r.dt !== button.dataset.deleteDate))) return;
+    if (!removeWithTrash(state.records.filter((r) => r.dt !== button.dataset.deleteDate))) return;
     if (!state.records.length) recordSearchQuery = recordDateFrom = recordDateTo = "";
     showUndoSnackbar(t("records.deleted"));
   });
@@ -6537,11 +7529,10 @@ function bindEvents() {
       note.setSelectionRange(caret, caret);
     });
   });
-  app.querySelectorAll("input, select").forEach((element) => {
+  app.querySelectorAll("input, select, textarea").forEach((element) => {
     element.addEventListener("input", handleFieldInput);
     element.addEventListener("change", handleFieldInput);
   });
-  const noteInput = document.getElementById("entryNote");
   const bfInput = document.getElementById("bodyFat");
   const handleEnterSave = (e) => {
     if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
@@ -6549,7 +7540,6 @@ function bindEvents() {
       saveRecordFromPicker();
     }
   };
-  noteInput?.addEventListener("keydown", handleEnterSave);
   bfInput?.addEventListener("keydown", handleEnterSave);
 }
 function handleFieldInput(event) {
@@ -6617,6 +7607,10 @@ function saveProfile() {
     heightCm: result.profile.heightCm ?? "",
     age: result.profile.age ?? ""
   };
+  if (app.querySelector("#recalcBMI")?.checked && profile.heightCm && state.records.length && state.profile.heightCm != profile.heightCm && confirm(recordCount(state.records.length) + " \xB7 " + lang("\u904E\u53BB\u306EBMI\u3082\u3053\u306E\u8EAB\u9577\u3067\u518D\u8A08\u7B97\u3057\u307E\u3059\u304B\uFF1F \u30AD\u30E3\u30F3\u30BB\u30EB\u3067\u904E\u53BB\u5206\u3092\u7DAD\u6301\u3057\u307E\u3059\u3002", "Recalculate past BMI using this height? Cancel to keep past values."))) {
+    if (commitRecords(state.records.map((r) => ({ ...r, bmi: calculateBMI(r.wt, heightFor(r.dt, state.settings.heights, profile.heightCm)), ...r.alternate ? { alternate: { ...r.alternate, bmi: calculateBMI(r.alternate.wt, heightFor(r.dt, state.settings.heights, profile.heightCm)) } } : {} })), profile)) showUndoSnackbar(t("profile.saved"));
+    return;
+  }
   if (!persist({ profile }, ["profile"])) {
     setStatus(t("status.storageError"), "error");
     return;
@@ -6635,6 +7629,7 @@ function saveSettings() {
     queueReminder(true, settings.reminderTime, settings.skipRecorded, true).catch(() => setStatus(t("reminder.failed"), "error"));
 }
 function checkRainbow(newWeight, previous) {
+  if (state.settings.quiet || state.settings.logOnly) return;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
@@ -6665,8 +7660,8 @@ function refreshWeight() {
   const button = app.querySelector('[data-action="save-record"]');
   button.textContent = [t("entry.save"), date, result.valid ? value.toFixed(precise ? 2 : 1) + "kg" : "\u2014"].join(" \xB7 ");
   button.disabled = !result.valid;
-  app.querySelector('[data-action="quick-save"]').textContent = [t("quick.save"), date, quickWeight.toFixed(1) + "kg"].join(" \xB7 ");
-  const bmi = calculateBMI(value, state.profile.heightCm);
+  app.querySelector('[data-action="quick-save"]').textContent = [t("quick.save"), date, quickWeight.toFixed(Number.isInteger(quickWeight * 10) ? 1 : 2) + "kg"].join(" \xB7 ");
+  const bmi = calculateBMI(value, heightFor(date));
   app.querySelector(".save-meta .helper").textContent = bmi ? t("entry.bmiReady") + " \xB7 " + formatBMI(bmi) : "";
   const diff = value - state.records.at(-1)?.wt;
   app.querySelector("#weightPreview").innerHTML = !Number.isFinite(diff) ? "" : `<div class="entry-preview">
@@ -6682,6 +7677,7 @@ function quickSaveRecord() {
   saveRecordWithWeight(quickWeight, "quick");
 }
 function saveRecordWithWeight(weight, source) {
+  if (activeEntryMode === "photo" && detectedWeights.length > 1 && source !== "photo") return setStatus(lang("\u5019\u88DC\u3092\u9078\u3076\u304B\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Select a candidate or return to manual."), "error");
   if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
     setStatus(lang("kg\u5358\u4F4D\u3067\u518D\u5165\u529B\u3059\u308B\u304B\u3001\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Retry in kilograms or switch to manual entry."), "error");
     return;
@@ -6708,7 +7704,9 @@ function saveRecordWithWeight(weight, source) {
   } : createDefaultProfile();
   if (!state.records.length && weight === 65 && !window.confirm(lang("\u521D\u671F\u5024\u306E65.0kg\u3067\u8A18\u9332\u3057\u307E\u3059\u304B\uFF1F", "Save the default value of 65.0 kg?"))) return;
   const existing = state.records.find((r) => r.dt === state.form.date);
-  if (existing && !window.confirm(t("entry.replace").replace("{date}", existing.dt).replace("{weight}", existing.wt.toFixed(1)))) return;
+  if (existing && !window.confirm(t("entry.replace").replace("{date}", existing.dt).replace("{weight}", String(existing.wt)) + "\n" + existing.wt + "kg \xB7 " + (existing.bf ?? "\u2014") + "% \xB7 " + (existing.note || "") + "\n\u2192 " + weightResult.weight + "kg \xB7 " + ((state.settings.hideFat ? existing.bf : bfResult.bodyFat) ?? "\u2014") + "% \xB7 " + state.form.note)) return;
+  const reference = state.records.filter((r) => r.dt < state.form.date).at(-1);
+  if (!existing && reference && Math.abs(reference.wt - weightResult.weight) >= 2 && !confirm(reference.dt + " " + reference.wt + "kg \u2192 " + weightResult.weight + "kg\n" + lang("\u5DEE\u304C\u5927\u304D\u3044\u8A18\u9332\u3067\u3059\u3002\u3053\u306E\u307E\u307E\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F", "Large change. Save this value?"))) return;
   const previous = state.records;
   const record = buildRecord({
     date: state.form.date || todayLocal(),
@@ -6719,7 +7717,13 @@ function saveRecordWithWeight(weight, source) {
     bodyFat: bfResult.bodyFat,
     note: state.form.note
   });
-  const updated = upsertRecord(state.records, record);
+  if (state.form.tags) record.tags = tagsOf(state.form.tags.split(/\s+/).filter(Boolean).map((k) => k.startsWith("#") ? k : "#" + k).join(" "));
+  if (state.settings.hideFat) record.bf = existing?.bf ?? null;
+  if (state.settings.noFilename) record.imageName = "";
+  if (state.form.measured) record.measured = state.form.measured;
+  if (state.form.scale) record.scale = state.form.scale;
+  if (state.settings.heights?.length) record.bmi = calculateBMI(record.wt, heightFor(record.dt));
+  const updated = upsertRecord(state.records, existing ? revision(existing, { ...existing, ...record }) : record);
   if (!commitRecords(updated)) return;
   explicitDate = false;
   if (!existing && record.dt > (previous.at(-1)?.dt ?? "")) checkRainbow(weightResult.weight, previous);
@@ -6734,8 +7738,15 @@ function saveRecordWithWeight(weight, source) {
     bodyFat: "",
     note: ""
   };
-  if (navigator.vibrate) navigator.vibrate(50);
-  showUndoSnackbar(`${t("entry.saved")} \xB7 ${record.wt.toFixed(1)}kg`);
+  haptic(true);
+  if (state.settings.chain && record.dt < todayLocal()) {
+    state.form.date = shift(record.dt, 1);
+    explicitDate = true;
+  }
+  state.form.tags = "";
+  state.form.measured = "";
+  lastSavedDay = record.dt;
+  showUndoSnackbar(`${t("entry.saved")} \xB7 ${record.dt} \xB7 ${record.wt}kg`);
 }
 function showUndoSnackbar(message) {
   clearTimeout(statusClearTimer);
@@ -6757,14 +7768,22 @@ function showUndoSnackbar(message) {
 function undoLastSave() {
   if (!lastUndoState) return;
   clearTimeout(undoTimer);
-  const { records, profile, settings, quickWeight: oldWeight } = lastUndoState;
-  if (!persist({ records, profile, settings }, ["records", ...profile ? ["profile"] : [], ...settings ? ["settings"] : []])) {
+  const { records, profile, settings: prior, transfer: oldTransfer, applied, quickWeight: oldWeight } = lastUndoState;
+  const settings = prior ? { ...state.settings } : null;
+  if (settings) for (const k of /* @__PURE__ */ new Set([...Object.keys(prior), ...Object.keys(applied)])) {
+    if (applied[k] !== state.settings[k] || prior[k] === applied[k]) continue;
+    if (Object.hasOwn(prior, k)) settings[k] = prior[k];
+    else delete settings[k];
+  }
+  const transfer = oldTransfer ? { ...state.transfer, trash: oldTransfer.trash || [] } : null;
+  if (!persist({ records, profile, settings, transfer }, ["records", ...transfer ? ["transfer"] : [], ...profile ? ["profile"] : [], ...settings ? ["settings"] : []])) {
     setStatus(t("status.storageError"), "error");
     return;
   }
   state.records = records;
   applyRestored(profile, settings);
   refreshReminder();
+  if (transfer) state.transfer = transfer;
   quickWeight = oldWeight;
   Object.assign(state.form, pickerValue(quickWeight));
   weightSource = "manual";
@@ -6773,12 +7792,51 @@ function undoLastSave() {
   setStatus(t("undo.done"));
 }
 function clearPhoto() {
+  if (oldImage.startsWith("blob:")) URL.revokeObjectURL(oldImage);
+  oldImage = "";
   photoSession++;
   if (imagePreviewUrl.startsWith("blob:")) URL.revokeObjectURL(imagePreviewUrl);
   imagePreviewUrl = "";
   state.form.imageName = "";
   detectedWeights = [];
+  ocrMarks.clear();
+  ocrHighlight = null;
   if (weightSource === "photo") weightSource = "manual";
+}
+function updateChoices(matches) {
+  lastSpoken = Date.now();
+  if (state.settings.decimalSpeech) {
+    const base = Math.floor(+state.form.weight || state.form.pickerInt);
+    voiceChoices = [...new Set(matches.map((s) => String(s).normalize("NFKC").replace(/\s/g, "")).filter((s) => /^\d{1,2}$/.test(s)).map((s) => Number(base + "." + s)).filter((w) => validateWeight(w).valid))];
+    return;
+  }
+  voiceChoices = [...new Set(matches.map((s) => parseVoiceWeight(s, state.records.at(-1)?.wt)).filter(Number.isFinite))];
+}
+function haptic(done) {
+  if (state.settings.silent) return;
+  if (isNativePlatform) RainbowDevice.haptic({ done }).catch(() => {
+  });
+  else navigator.vibrate?.(done ? [20, 40, 20] : 30);
+}
+function watchSpeech() {
+  if (!voiceActive) {
+    if (voiceClock) haptic(true);
+    clearInterval(voiceClock);
+    voiceClock = null;
+    return;
+  }
+  if (voiceClock) return;
+  lastSpoken = voiceStart = Date.now();
+  haptic(false);
+  voiceClock = setInterval(() => {
+    const timer = app.querySelector("#voiceTime");
+    if (timer) timer.textContent = Math.floor((Date.now() - voiceStart) / 1e3) + "s";
+    if (!voiceActive) return watchSpeech();
+    if (Date.now() - lastSpoken >= 15e3) {
+      stopVoice();
+      setStatus(lang("15\u79D2\u9593\u8A8D\u8B58\u304C\u306A\u304F\u505C\u6B62\u3057\u307E\u3057\u305F\u3002", "Stopped after 15 seconds without recognition."));
+    }
+  }, 500);
 }
 function stopVoice() {
   voiceSession++;
@@ -6794,8 +7852,10 @@ function stopVoice() {
   if (voiceActive && isNativePlatform) NativeSpeechRecognition.stop().catch(() => {
   });
   voiceActive = false;
+  watchSpeech();
 }
 function stopCapture() {
+  voiceChoices = [];
   stopVoice();
   clearPhoto();
   voiceTranscript = "";
@@ -6808,35 +7868,53 @@ async function detectWeightsFromImage(blob) {
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const ctx = canvas.getContext("2d");
-    const detector = new window.TextDetector();
+    const detector = isNativePlatform ? null : new window.TextDetector();
     for (const filter of ["none", "grayscale(1) contrast(170%)"]) {
       ctx.filter = filter;
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blocks = await detector.detect(canvas);
+      const blocks = detector ? await detector.detect(canvas) : (await RainbowDevice.recognize({ image: canvas.toDataURL("image/jpeg", 0.94).split(",")[1] })).items;
       const candidates = extractWeightCandidates(blocks.map((b) => b.rawValue).join(" "));
-      if (candidates.length) return candidates;
+      if (candidates.length) {
+        const marks = /* @__PURE__ */ new Map();
+        for (const item of blocks) {
+          const b = item.boundingBox;
+          const box = b ? { x: b.x / canvas.width, y: b.y / canvas.height, width: b.width / canvas.width, height: b.height / canvas.height } : item;
+          if ([box.x, box.y, box.width, box.height].every(Number.isFinite)) {
+            for (const n of extractWeightCandidates(item.rawValue)) marks.set(n, box);
+          }
+        }
+        return { candidates, marks };
+      }
     }
-    return [];
+    return { candidates: [], marks: /* @__PURE__ */ new Map() };
   } finally {
     bitmap.close();
   }
 }
-async function readPhoto(url, name, blob) {
+async function readPhoto(url, name, blob, transformed = false) {
+  if (!transformed) recentRect = null;
+  if (weightSource === "photo") Object.assign(state.form, pickerValue(quickWeight), { weight: "" });
+  const prior = transformed ? imagePreviewUrl : "";
+  if (prior) imagePreviewUrl = "";
   clearPhoto();
+  oldImage = prior;
   const current = photoSession;
   imagePreviewUrl = url;
   state.form.imageName = name;
   render();
   if (!supportsTextDetection) return;
   try {
-    const candidates = await detectWeightsFromImage(blob || await (await fetch(url)).blob());
+    const { candidates, marks } = await detectWeightsFromImage(blob || await (await fetch(url)).blob());
     if (current !== photoSession) return;
+    ocrMarks = marks;
     detectedWeights = candidates;
     const picked = pickWeightCandidate(candidates, state.records.at(-1)?.wt);
-    if (picked) {
+    if (picked && candidates.length === 1) {
       weightSource = "photo";
-      Object.assign(state.form, pickerValue(picked));
+      ocrHighlight = marks.get(picked);
+      Object.assign(state.form, pickerValue(picked), { weight: String(picked) });
     }
+    if (candidates.length > 1) return setStatus(lang("\u5019\u88DC\u304B\u3089\u6B63\u3057\u3044\u4F53\u91CD\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002", "Select the correct weight from the candidates."));
     setStatus(t(picked ? "status.photoReady" : "status.photoNoDetection"));
   } catch {
     if (current === photoSession) setStatus(lang("\u753B\u50CF\u3092\u958B\u3051\u307E\u305B\u3093\u3002\u5225\u306E\u5199\u771F\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002", "Unable to read this image. Try another photo."), "error");
@@ -6873,17 +7951,18 @@ async function toggleVoiceInput() {
   try {
     recognition = new BrowserSpeechRecognition();
     recognition.processLocally = true;
-    recognition.lang = state.settings.language === "ja" ? "ja-JP" : "en-US";
+    recognition.lang = state.settings.speechLocale || (state.settings.language === "ja" ? "ja-JP" : "en-US");
     recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
+    recognition.maxAlternatives = 5;
     recognition.onstart = () => {
       voiceActive = true;
       statusMessage = "";
       render();
     };
     recognition.onresult = (event) => {
+      updateChoices(Array.from(event.results).flatMap((group) => Array.from(group, (item) => item.transcript)));
       voiceTranscript = Array.from(event.results).map((result) => result[0]?.transcript || "").join(" ");
-      const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
+      const weight = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
       if (weight) {
         weightSource = "voice";
         Object.assign(state.form, pickerValue(weight));
@@ -6911,7 +7990,7 @@ async function toggleNativeVoiceInput() {
     return;
   }
   const token = ++voiceSession;
-  const language = state.settings.language === "ja" ? "ja-JP" : "en-US";
+  const language = state.settings.speechLocale || (state.settings.language === "ja" ? "ja-JP" : "en-US");
   listening = true;
   try {
     const available = await NativeSpeechRecognition.available({ language });
@@ -6925,8 +8004,9 @@ async function toggleNativeVoiceInput() {
     if (token !== voiceSession) return;
     await NativeSpeechRecognition.addListener("partialResults", ({ matches }) => {
       if (token !== voiceSession) return;
+      updateChoices(matches || []);
       voiceTranscript = matches?.find((text) => parseVoiceWeight(text, state.records.at(-1)?.wt)) || matches?.[0] || "";
-      const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
+      const weight = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
       if (weight) {
         weightSource = "voice";
         Object.assign(state.form, pickerValue(weight));
@@ -6963,20 +8043,24 @@ async function exportExcel() {
     return;
   }
   try {
-    const rows = records.map((r) => ({
-      [t("export.header.date")]: r.dt,
-      [t("export.header.weight")]: r.wt,
-      [t("export.header.bmi")]: r.bmi ?? "",
-      [t("export.header.bodyFat")]: r.bf ?? "",
-      [t("export.header.source")]: r.source ?? "manual",
-      [t("export.header.note")]: r.note ?? ""
-    }));
+    const { headers, rows, fields } = exportTable(records);
     const XLSX = await import("./excel.js");
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    fields.forEach((k, c) => {
+      if (!["weight", "bodyFat"].includes(k)) return;
+      rows.forEach((_, i) => {
+        const cell = ws[XLSX.utils.encode_cell({ c, r: i + 1 })];
+        if (cell?.t === "n") cell.z = k === "weight" ? '0.0# "kg"' : '0.0"%"';
+      });
+    });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, t("chart.records"));
+    if (app.querySelector("#monthSheet").checked) {
+      const sheet = XLSX.utils.json_to_sheet(splitHistory(records));
+      XLSX.utils.book_append_sheet(wb, sheet, lang("\u6708\u5225", "Monthly"));
+    }
     await downloadFile(
-      XLSX.write(wb, { type: "array", bookType: "xlsx" }),
+      XLSX.freezeHeaders(XLSX.write(wb, { type: "array", bookType: "xlsx" })),
       `weight-rainbow-${todayLocal()}.xlsx`,
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     );
@@ -6993,11 +8077,9 @@ async function exportCSV() {
     return;
   }
   try {
-    const headers = [t("export.header.date"), t("export.header.weight"), t("export.header.bmi"), t("export.header.bodyFat"), t("export.header.source"), t("export.header.note")];
+    const { headers, rows } = exportTable(records);
     const header = headers.map(csvEscape).join(",");
-    const lines = records.map(
-      (r) => [r.dt, r.wt, r.bmi ?? "", r.bf ?? "", r.source ?? "manual", r.note ?? ""].map(csvEscape).join(",")
-    );
+    const lines = rows.map((row) => row.map(csvEscape).join(","));
     const csv = "\uFEFF" + [header, ...lines].join("\r\n");
     await downloadFile(csv, `weight-rainbow-${todayLocal()}.csv`, "text/csv;charset=utf-8");
     setStatus(t("export.csvDone"));
@@ -7073,11 +8155,28 @@ function openSheet(title, fields, action, onSubmit) {
 function editRecord(date) {
   const record = state.records.find((r) => r.dt === date);
   if (!record) return;
+  const oldTop = app.querySelector(`[data-edit-date="${date}"]`)?.getBoundingClientRect().top;
+  const versions = Array.isArray(record.versions) ? record.versions.filter((v) => v?.before && inspectHistory([v.before]).records.length) : [];
   openSheet(t("records.edit") + " \xB7 " + date, `
+    <label>${t("entry.date")}<input name="moveDate" type="date" required max="${todayLocal()}" value="${date}"></label>
+    ${versions.length ? `<details><summary>${lang("\u7DE8\u96C6\u5C65\u6B74\uFF08\u6700\u65B010\u4EF6\uFF09", "Last ten edits")}</summary>
+    <p>${escapeAttr(detailsText(record))}</p>
+    ${versions.map((v, i) => `<label class="toggle7"><input type="radio" name="restoreVersion" value="${i}">${escapeAttr(v.at)} \xB7 ${escapeAttr(detailsText(v.before))}</label>`).join("")}
+    <p>${lang("\u9078\u629E\u3057\u3066\u4FDD\u5B58\u3059\u308B\u3068\u73FE\u5728\u306E\u65E5\u4ED8\u3067\u5FA9\u5143\u3057\u307E\u3059\u3002", "Select and save to restore at the current date.")}</p></details>` : ""}
     <label>${t("entry.weight")}<input name="wt" inputmode="decimal" required value="${record.wt}"></label>
     <label>${t("bodyFat.label")}<input name="bf" inputmode="decimal" value="${escapeAttr(record.bf ?? "")}"></label>
+    <label>${lang("\u30BF\u30B0\uFF08\u672C\u6587\u3068\u5225\u30FB\u7A7A\u767D\u533A\u5207\u308A\uFF09", "Tags separate from the note")}<input name="separateTags" maxlength="300" value="${escapeAttr((record.tags || []).join(" "))}"></label>
     <label>${t("entry.note")}<textarea name="note" maxlength="100" rows="3">${escapeAttr(record.note)}</textarea></label>
+    <label>${lang("\u6E2C\u5B9A\u6642\u523B", "Measured at")}<input type="time" name="measured" value="${escapeAttr(record.measured)}"></label>
   `, t("records.update"), (fields) => {
+    const move = fields.get("moveDate");
+    if (!isValidISODate(move) || move > todayLocal()) return t("entry.invalidDate");
+    if (fields.has("restoreVersion")) {
+      const old = versions[+fields.get("restoreVersion")].before;
+      if (!commitRecords(upsertRecord(state.records, revision(record, { ...old, dt: date })))) return t("status.storageError");
+      showUndoSnackbar(t("records.updated"));
+      return;
+    }
     const weight = validateWeight(fields.get("wt"));
     const fat = validateBodyFat(fields.get("bf"));
     if (!weight.valid || !fat.valid) return t(weight.error || fat.error);
@@ -7090,16 +8189,41 @@ function editRecord(date) {
       note: fields.get("note"),
       imageName: record.imageName || ""
     });
-    if (record.wt === updated.wt) updated.bmi = record.bmi;
+    if (record.wt !== updated.wt) {
+      updated.source = "manual";
+      updated.imageName = "";
+    }
+    if (record.wt === updated.wt && move === date) updated.bmi = record.bmi;
+    else if (heightFor(move)) updated.bmi = calculateBMI(updated.wt, heightFor(move));
     else if (record.bmi && !updated.bmi && !window.confirm(lang("\u8EAB\u9577\u304C\u306A\u3044\u306E\u3067BMI\u3092\u518D\u8A08\u7B97\u3067\u304D\u307E\u305B\u3093\u3002\u7A7A\u6B04\u3067\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F", "Height missing. Save without BMI?"))) return t("profile.height");
+    updated.tags = tagsOf(fields.get("separateTags").split(/\s+/).filter(Boolean).map((k) => k.startsWith("#") ? k : "#" + k).join(" "));
     updated.createdAt = record.createdAt;
-    updated.editedAt = (/* @__PURE__ */ new Date()).toISOString();
-    if (!commitRecords(upsertRecord(state.records, updated))) return t("status.storageError");
-    const visible = matchingRecords().some((r) => r.dt === date);
+    updated.dt = move;
+    const target = move !== date && state.records.find((r) => r.dt === move);
+    if (target && !confirm(detailsText(target) + "\n\u2190 " + detailsText(updated) + "\n" + lang("\u79FB\u52D5\u5148\u3092\u4E0A\u66F8\u304D\u3057\u307E\u3059\u304B\uFF1F", "Overwrite destination?"))) return lang("\u65E5\u4ED8\u3092\u9078\u3073\u76F4\u3057\u3066\u304F\u3060\u3055\u3044", "Choose another date");
+    const { versions: unused, ...previous } = record;
+    const revised = revision(record, { ...previous, ...updated, measured: document.querySelector('dialog [name="measured"]').value, pinned: !!record.pinned });
+    if (!commitRecords(upsertRecord(state.records.filter((r) => r.dt !== date && r.dt !== move), revised))) return t("status.storageError");
+    const matches = matchingRecords();
+    const visible = matches.some((r) => r.dt === move);
+    if (visible && Number.isFinite(oldTop)) {
+      const sorted = historyPage(matches, 0, matches.length, extraFilters.sort);
+      const position = sorted.findIndex((r) => r.dt === move);
+      if (position >= 5) showAllRecords = true;
+      pageIndex = Math.floor(position / 50);
+    }
+    if (visible && Number.isFinite(oldTop)) requestAnimationFrame(() => {
+      const row = app.querySelector(`[data-edit-date="${move}"]`);
+      if (row) {
+        const group = row.closest("details");
+        if (group) group.open = true;
+        window.scrollBy(0, row.getBoundingClientRect().top - oldTop);
+      }
+    });
     showUndoSnackbar(t("records.updated") + (visible ? "" : lang(" \xB7 \u7D5E\u308A\u8FBC\u307F\u5BFE\u8C61\u5916\u3067\u3059\u3002\u6761\u4EF6\u3092\u89E3\u9664\u3059\u308B\u3068\u8868\u793A\u3055\u308C\u307E\u3059\u3002", " \xB7 Outside current filters. Clear filters to show.")));
   });
 }
-function previewImport(rows, errors = [], profile, settings) {
+function previewImport(rows, errors = [], profile, settings, format = "JSON", allRows = rows, range = {}) {
   const validated = profile && typeof profile === "object" && !Array.isArray(profile) ? validateProfile(profile) : null;
   const restored = validated?.valid ? { ...validated.profile, heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? "" } : null;
   const original = state.records;
@@ -7124,8 +8248,23 @@ function previewImport(rows, errors = [], profile, settings) {
   if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length)
     return setStatus(t("import.empty") + " " + warning, "error");
   const summary = t("import.preview").replace("{new}", plan.added).replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
+  const local = new Map(state.records.map((r) => [r.dt, r]));
+  const kb = Math.ceil(new Blob([JSON.stringify(plan.merge(false))]).size / 1024);
   openSheet(t("import.button"), `
-    <p>${summary}</p>
+    <p>${summary} \xB7 \u2248${kb} KB</p><p class="helper">${lang("\u7A7A\u304D\u5BB9\u91CF\u304C\u4E0D\u8DB3\u3059\u308B\u5834\u5408\u306F\u3001\u4ECA\u306E\u8A18\u9332\u3092\u9000\u907F\u3057\u3066\u304B\u3089\u671F\u9593\u3092\u7D5E\u3063\u3066\u304F\u3060\u3055\u3044\u3002lb\u306Fkg\u306B\u63DB\u7B97\u3057\u5C0F\u6570\u7B2C2\u4F4D\u307E\u3067\u8868\u793A\u3057\u307E\u3059\u3002", "If storage is low, export current data and narrow the date range. Pounds are converted to kg rounded to two decimals.")}</p>
+    <p class="helper">${lang("\u7A7A\u304D\u304C\u5C11\u306A\u3044\u5834\u5408\u306F\u5148\u306B\u5143\u30C7\u30FC\u30BF\u3092\u9000\u907F\u3057\u3001\u671F\u9593\u3092\u5206\u3051\u3066\u304F\u3060\u3055\u3044\u3002", "If space is low, back up and import smaller periods.")}</p>
+    <button type="button" class="chip" id="backupBefore">${lang("\u53D6\u308A\u8FBC\u307F\u524D\u306E\u72B6\u614B\u3092JSON\u4FDD\u5B58", "Back up current data")}</button>
+    <button type="button" class="chip" id="reportImport">${lang("\u4EF6\u6570\u3068\u30A8\u30E9\u30FC\u3092\u4FDD\u5B58", "Save counts and errors")}</button>
+    <details><summary>${lang("\u53D6\u8FBC\u671F\u9593", "Import range")} ${range.from || ""} \u2013 ${range.to || ""}</summary>
+      <label>${t("records.from")}<input type="date" id="importFrom" value="${range.from || ""}"></label>
+      <label>${t("records.to")}<input type="date" id="importTo" value="${range.to || ""}"></label>
+      <button class="chip" type="button" id="restrictDates">${lang("\u518D\u96C6\u8A08", "Recount")}</button></details>
+    <details><summary>${lang("\u53D6\u8FBC\u5019\u88DC\u306E\u5148\u982D5\u884C\u3068\u91CD\u8907\u65E5\u306E\u6BD4\u8F03", "First five rows and duplicate comparisons")}</summary>
+      <div class="scroll7"><table><thead><tr><th>${t("entry.date")}</th><th>kg</th><th>%</th><th>${t("entry.note")}</th></tr></thead><tbody>
+      ${rows.slice(0, 5).filter((r) => r && typeof r.dt === "string" && typeof r.wt === "number").map((r) => `<tr><td>${format === "CSV" && r.original ? escapeAttr(r.original) + " \u2192 " : ""}${escapeAttr(r.dt)}</td><td>${r.wt}</td><td>${escapeAttr(r.bf ?? "\u2014")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${[...plan.variants].filter(([dt]) => local.has(dt)).map(([dt, list]) => `<p>${escapeAttr(detailsText(local.get(dt)))} \u2192 ${escapeAttr(detailsText(list.at(-1)))}</p>`).join("")}
+    </details>
     ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
     ${plan.bmiWarnings.length ? `<p>${lang("BMI\u4E0D\u6574\u5408\u306E\u305F\u3081\u7A7A\u6B04\u306B\u3057\u307E\u3059", "Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0, 5).join(", ")}</p>` : ""}
     ${plan.longNotes.size ? `<p>${lang("\u30E1\u30E2\u306F100\u6587\u5B57\u307E\u3067\u3067\u3059\u3002\u4E2D\u6B62\u3057\u3066\u30D5\u30A1\u30A4\u30EB\u3092\u4FEE\u6B63\u3067\u304D\u307E\u3059\u3002", "Notes over 100 characters will be shortened. Cancel to edit the file.")} ${[...plan.longNotes].slice(0, 6).join(", ")} (${plan.longNotes.size})</p>` : ""}
@@ -7152,8 +8291,11 @@ function previewImport(rows, errors = [], profile, settings) {
     recordDateFrom = recordDateTo = recordSearchQuery = "";
     extraFilters = { sources: [] };
     pageIndex = 0;
-    showUndoSnackbar(count ? t("import.csv.success").replace("{count}", count) : t("settings.saved"));
+    const result = [...plan.variants.keys()].map((dt) => [dt, !local.has(dt) ? 0 : replace ? 1 : 2]);
+    const logged = updateTransfer({ log: [{ at: (/* @__PURE__ */ new Date()).toISOString(), count, type: format, result }, ...state.transfer.log || []].slice(0, 50) });
+    showUndoSnackbar(!logged ? lang("\u5FA9\u5143\u6E08\u307F\u3002\u53D6\u8FBC\u5C65\u6B74\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002", "Restored. Could not save log.") : count ? t("import.csv.success").replace("{count}", count) : t("settings.saved"));
   });
+  bindImportTools(rows, errors, profile, settings, format, allRows, plan);
 }
 async function readImport(event, csv) {
   const file = event.target.files?.[0];
@@ -7163,9 +8305,30 @@ async function readImport(event, csv) {
   if (file.size > 1024 * 1024 && !window.confirm(lang("\u5927\u304D\u306A\u30D5\u30A1\u30A4\u30EB\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3059\u304B\uFF1F", "Read large file?") + " " + Math.ceil(file.size / 1024) + " KB")) return;
   if (file.size > 16 * 1024 * 1024) return setStatus(lang("16MB\u4EE5\u4E0B\u306E\u30D5\u30A1\u30A4\u30EB\u306B\u5206\u5272\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Split the file into parts of 16 MB or less."), "error");
   try {
-    const text = await file.text();
+    const options = importOptions();
+    const text = csv ? new TextDecoder(options.encoding, { fatal: true }).decode(await file.arrayBuffer()) : await file.text();
     if (current !== importSession) return;
-    const data = csv ? parseCSVImport(text) : JSON.parse(text);
+    let data;
+    if (csv) return previewDelimited(text, options);
+    try {
+      data = JSON.parse(text);
+    } catch (error) {
+      const position = Number(/position (\d+)/i.exec(error.message)?.[1]);
+      const prefix = text.slice(0, Number.isInteger(position) ? position : text.length);
+      const count = (prefix.match(/"dt"\s*:\s*"\d{4}-\d{2}-\d{2}"/g) || []).length;
+      const location2 = Number.isInteger(position) ? lang("\u30A8\u30E9\u30FC\u4ED8\u8FD1\u306E\u884C", "Approximate error line") + " " + prefix.split("\n").length : "";
+      return setStatus(t("import.invalid") + " " + location2 + " " + lang("\u65E5\u4ED8\u306E\u5019\u88DC\u6570\uFF08\u672A\u691C\u8A3C\uFF09", "Possible dates (unverified)") + " " + count + lang("\u3002\u9014\u4E2D\u3067\u6B20\u3051\u3066\u3044\u308B\u53EF\u80FD\u6027\u304C\u3042\u308A\u307E\u3059\u3002\u5909\u66F4\u306F\u3042\u308A\u307E\u305B\u3093\u3002", ". File may be incomplete. Nothing changed."), "error");
+    }
+    if (!csv && data?.rainbowEncrypted) {
+      openSheet(lang("\u4FDD\u8B77\u3055\u308C\u305F\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7", "Protected backup"), `<label>${lang("\u30D1\u30B9\u30D5\u30EC\u30FC\u30BA", "Passphrase")}<input type="password" autocomplete="off" name="password" required></label>`, lang("\u78BA\u8A8D", "Preview"), (fields) => {
+        unlockBackup(data, fields.get("password")).then((payload) => {
+          if (current !== importSession) return;
+          if (inspectBackup(payload) !== "ok" || !Array.isArray(payload.records)) return setStatus(t("import.invalid"), "error");
+          previewImport(payload.records, [], payload.profile, payload.settings, "JSON");
+        }).catch(() => setStatus(lang("\u30D1\u30B9\u30D5\u30EC\u30FC\u30BA\u307E\u305F\u306F\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u5909\u66F4\u306F\u3042\u308A\u307E\u305B\u3093\u3002", "Check the passphrase or file. Nothing changed."), "error"));
+      });
+      return;
+    }
     if (!csv) {
       const status = inspectBackup(data);
       if (status === "unsupported") return setStatus(lang("\u672A\u5BFE\u5FDC\u306E\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u5F62\u5F0F\u3067\u3059\u3002\u30A2\u30D7\u30EA\u306E\u66F4\u65B0\u3092\u3054\u78BA\u8A8D\u304F\u3060\u3055\u3044\u3002", "Unsupported backup version. Check for an app update."), "error");
@@ -7174,32 +8337,33 @@ async function readImport(event, csv) {
     }
     if (!csv && data?.profile && data.records === void 0) data.records = [];
     if (!Array.isArray(data?.records)) return setStatus(t("import.invalid"), "error");
-    previewImport(data.records, csv ? data.errors : [], csv ? void 0 : data.profile, csv ? void 0 : data.settings);
+    previewImport(data.records, csv ? data.errors : [], csv ? void 0 : data.profile, csv ? void 0 : data.settings, csv ? "CSV" : "JSON");
   } catch {
     if (current === importSession) setStatus(t("import.invalid"), "error");
   }
 }
 async function exportText() {
-  if (!state.records.length) {
+  const records = matchingRecords();
+  if (!records.length) {
     setStatus(t("records.empty"), "error");
     return;
   }
   try {
-    const lines = state.records.map((r) => {
+    const lines = records.map((r) => {
       const bmiStr = r.bmi ? ` / ${t("bmi.title")}: ${r.bmi.toFixed(1)}` : "";
       const bfStr = r.bf ? ` / ${t("bodyFat.label")}: ${Number(r.bf).toFixed(1)}%` : "";
       const noteStr = r.note ? `  [${r.note}]` : "";
       const dow = t("day." + (/* @__PURE__ */ new Date(r.dt + "T00:00:00")).getDay());
-      return `${r.dt} (${dow})  ${r.wt.toFixed(1)}kg${bmiStr}${bfStr}  (${r.source})${noteStr}`;
+      return `${r.dt} (${dow})  ${r.wt}kg${bmiStr}${bfStr}  (${r.source})${noteStr}`;
     });
-    const stats = calcStats(state.records, state.profile);
+    const stats = calcStats(records, state.profile);
     const summaryLines = [];
     if (stats) {
       summaryLines.push("");
       summaryLines.push("=".repeat(48));
       summaryLines.push(`${t("chart.latest")}: ${stats.latestWeight.toFixed(1)}kg / ${t("chart.avg")}: ${stats.avgWeight.toFixed(1)}kg`);
       summaryLines.push(`${t("chart.min")}: ${stats.minWeight.toFixed(1)}kg / ${t("chart.max")}: ${stats.maxWeight.toFixed(1)}kg`);
-      summaryLines.push(`${t("chart.change")}: ${stats.change > 0 ? "+" : ""}${stats.change.toFixed(1)}kg / ${t("summary.count")}: ${state.records.length}`);
+      summaryLines.push(`${t("chart.change")}: ${stats.change > 0 ? "+" : ""}${stats.change.toFixed(1)}kg / ${t("summary.count")}: ${records.length}`);
       if (stats.latestBMI) summaryLines.push(`BMI: ${stats.latestBMI.toFixed(1)} (${t(getBMIStatus(stats.latestBMI))})`);
     }
     const text = `${t("app.title")} - ${todayLocal()}
@@ -7213,7 +8377,7 @@ ${lines.join("\n")}${summaryLines.join("\n")}`;
 }
 async function downloadFile(content, filename, mimeType) {
   filename = filename.replace(/(\.[^.]+)$/, "-" + Date.now() + "$1");
-  if (isNativePlatform && navigator.share) {
+  if ((isNativePlatform || mimeType === "image/png") && navigator.share) {
     const file = new File([content], filename, { type: mimeType.split(";")[0] });
     if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file] });
@@ -7240,38 +8404,55 @@ async function shareChart() {
     const scale = window.devicePixelRatio || 1;
     const offset = Math.ceil(60 * scale);
     image.width = canvas.width;
-    image.height = canvas.height + offset;
+    const rows = graphRows();
+    if (!rows.length) return;
+    const shape = state.settings.imageShape;
+    image.height = shape === "square" ? image.width : shape === "wide" ? Math.round(image.width * 0.625) : canvas.height + offset;
     const ctx = image.getContext("2d");
-    const dark = document.body.dataset.theme === "midnight";
+    const dark = state.settings.imageBackground ? state.settings.imageBackground === "dark" : document.body.dataset.theme === "midnight";
     ctx.fillStyle = dark ? "#151629" : "#fff";
     ctx.fillRect(0, 0, image.width, image.height);
-    ctx.drawImage(canvas, 0, offset);
-    ctx.fillStyle = dark ? "#fff" : "#17213c";
+    ctx.fillStyle = ctx.strokeStyle = dark ? "#fff" : "#17213c";
     ctx.font = `${14 * scale}px system-ui`;
-    const rows = chartWindow(state.records, chartPeriod, todayLocal());
-    ctx.fillText(t("section.chart") + " (kg) \xB7 " + rows[0].dt + " \u2013 " + rows.at(-1).dt, 10 * scale, 22 * scale, image.width - 20 * scale);
-    ctx.fillText(app.querySelector(".chart-legend")?.innerText.replace(/\s+/g, " ") || "", 10 * scale, 45 * scale, image.width - 20 * scale);
+    const w = image.width, h = image.height, border = 12 * scale;
+    if (state.settings.relativeImage) {
+      const list = rows.map((r) => r.wt - rows[0].wt), min = Math.min(...list), max = Math.max(...list);
+      const days = daysBetween(rows[0].dt, rows.at(-1).dt);
+      ctx.fillText(t("chart.change") + " \xB7 " + signedWeight(list.at(-1)) + " / " + days + t("sht.days"), border, 26 * scale, w - border * 2);
+      ctx.lineWidth = 3 * scale;
+      ctx.beginPath();
+      rows.forEach((r, i) => ctx.lineTo(border + daysBetween(rows[0].dt, r.dt) * (w - 2 * border) / (days || 1), h - border - (list[i] - min) * (h - offset - border) / (max - min || 1)));
+      ctx.stroke();
+    } else {
+      if (dark !== (document.body.dataset.theme === "midnight")) {
+        ctx.fillStyle = dark ? "#fff" : "#151629";
+        ctx.fillRect(0, offset, w, h - offset);
+        ctx.fillStyle = dark ? "#fff" : "#17213c";
+      }
+      const factor = Math.min(w / canvas.width, (h - offset) / canvas.height);
+      ctx.drawImage(canvas, (w - canvas.width * factor) / 2, offset + (h - offset - canvas.height * factor) / 2, canvas.width * factor, canvas.height * factor);
+      ctx.fillText(t("section.chart") + " (kg) \xB7 " + rows[0].dt + " \u2013 " + rows.at(-1).dt, border, 22 * scale, w - border * 2);
+      ctx.fillText(app.querySelector(".chart-legend")?.innerText.replace(/\s+/g, " ") || "", border, 45 * scale, w - border * 2);
+    }
     const blob = await new Promise((resolve) => image.toBlob(resolve, "image/png"));
     if (!blob) {
       setStatus(t("share.error"), "error");
       return;
     }
-    if (navigator.share && navigator.canShare) {
-      const file = new File([blob], "weight-chart.png", { type: "image/png" });
-      const shareData = { files: [file] };
-      if (navigator.canShare(shareData)) {
-        await navigator.share(shareData);
-        setStatus(t("share.done"));
-        return;
+    const preview = URL.createObjectURL(blob);
+    openSheet(t("share.chart"), `<img style="width:100%" alt="${t("share.chart")}" src="${preview}">`, t("share.chart"), () => {
+      downloadFile(blob, "weight-chart.png", "image/png").catch((e) => {
+        if (e.name !== "AbortError") setStatus(t("share.error"), "error");
+      });
+    });
+    const sheet = document.querySelector("dialog.record-sheet");
+    const watcher = new MutationObserver(() => {
+      if (!sheet.isConnected) {
+        URL.revokeObjectURL(preview);
+        watcher.disconnect();
       }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `weight-chart-${todayLocal()}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1e3);
-    setStatus(t("share.done"));
+    });
+    watcher.observe(document.body, { childList: true });
   } catch (error) {
     if (error.name === "AbortError") return;
     setStatus(t("share.error"), "error");
@@ -7309,10 +8490,14 @@ function spawnConfetti() {
     container.innerHTML = "";
   }, 4e3);
 }
-async function exportData() {
+async function exportData(password) {
   const payload = backupPayload(state, app.querySelector("#backupMode").value);
+  const protect = typeof password === "string";
   try {
-    await downloadFile(JSON.stringify(payload, null, 2), `weight-rainbow-${todayLocal()}.json`, "application/json");
+    const content = protect ? JSON.stringify(await protectBackup(payload, password)) : JSON.stringify(payload, null, 2);
+    if (new Blob([content]).size > 16 * 1024 * 1024) return setStatus(lang("\u5FA9\u5143\u3067\u304D\u308B\u30B5\u30A4\u30BA\u3092\u8D85\u3048\u307E\u3059\u3002\u5C65\u6B74\u304B\u3089\u5206\u5272\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "File exceeds restore limit. Export subsets from history."), "error");
+    await downloadFile(content, `weight-rainbow-${todayLocal()}${protect ? "-protected" : ""}.json`, "application/json");
+    if (!updateTransfer({ at: todayLocal(), dates: payload.records.map((r) => r.dt) })) return setStatus(lang("\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F\u304C\u65E5\u4ED8\u3092\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002", "Export started. Could not save date."), "error");
     setStatus(t("status.exported"));
   } catch (error) {
     if (error.name !== "AbortError") setStatus(t("export.error"), "error");
@@ -7327,8 +8512,11 @@ async function resetData(all = false) {
     if (blocked || conflict || savingReminder) return setStatus(t("status.storageError"), "error");
     try {
       stopCapture();
-      if (isNativePlatform) await queueReminder(false);
-      if (!persist({ records: [], profile: createDefaultProfile(), settings: createDefaultSettings() }, ["records", "profile", "settings"])) {
+      if (isNativePlatform) {
+        await queueReminder(false);
+        await LocalNotifications.cancel({ notifications: [{ id: 90500 }] });
+      }
+      if (!persist({ records: [], draft: {}, transfer: {}, profile: createDefaultProfile(), settings: createDefaultSettings() }, ["records", "draft", "transfer", "profile", "settings"])) {
         if (isNativePlatform && state.settings.reminderEnabled) await queueReminder(true, state.settings.reminderTime, state.settings.skipRecorded, true);
         return setStatus(t("status.storageError"), "error");
       }
@@ -7339,9 +8527,11 @@ async function resetData(all = false) {
     }
     return;
   }
-  if (!window.confirm(msg)) return;
+  if (!window.confirm(msg + "\n" + lang("\u4E0B\u66F8\u304D\u30FB\u63A7\u3048\u30FB\u9031\u30E1\u30E2\u30FB\u8EAB\u9577\u5C65\u6B74\u30FB\u53D6\u8FBC\u5C65\u6B74\u30FB\u3054\u307F\u7BB1\u3082\u6D88\u53BB\u3057\u307E\u3059\u3002", "Drafts, local copies, weekly notes, height and import history and trash will also be cleared."))) return;
   stopCapture();
-  if (!persist({ records: [], profile: createDefaultProfile() }, ["records", "profile"])) {
+  const retained = { ...state.settings };
+  for (const key of ["weekNotes", "heights", "events7", "filePresets", "columnPreset", "goalHistory", "goalSteps"]) delete retained[key];
+  if (!persist({ records: [], draft: {}, transfer: {}, settings: retained, profile: createDefaultProfile() }, ["records", "draft", "transfer", "profile", "settings"])) {
     setStatus(t("status.storageError"), "error");
     return;
   }
@@ -7350,8 +8540,13 @@ async function resetData(all = false) {
   state = {
     ...loadState(),
     profile: createDefaultProfile(),
-    settings: state.settings
+    settings: retained
   };
+  applyRestored(null, retained);
+  importSession++;
+  chosenDays.clear();
+  customRange = graphFilter = compareStart = null;
+  heatDate = weekFocus = lastSavedDay = grouping = "";
   state.records = [];
   state.form = {
     weight: "",
@@ -7382,7 +8577,7 @@ async function resetData(all = false) {
   recordDateTo = "";
   setStatus(t("status.reset"));
 }
-function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayLocal())) {
+function drawChart(chartRecords = graphRows()) {
   const canvas = document.getElementById("chart");
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
@@ -7410,11 +8605,18 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     return;
   }
   const weights = chartRecords.map((record) => record.wt);
-  const trendForecast = calcTrendForecast(chartRecords);
+  const trendForecast = state.settings.logOnly || state.settings.noForecast || grouping || state.settings.dotsOnly ? null : calcTrendForecast(chartRecords);
+  const windowCount = Math.max(2, Math.min(90, parseInt(state.settings.averageWindow) || 7));
+  const averageVisible = !state.settings.noAverage && !state.settings.dotsOnly && chartRecords.length > windowCount;
   const forecastWidth = trendForecast?.forecast.length > 1 ? (width - 80) * 0.24 : 0;
   if (forecastWidth) weights.push(...trendForecast.forecast.map((p) => p.weight));
-  const min = Math.min(...weights) - 1;
-  const max = Math.max(...weights) + 1;
+  const historicalBand = priorRange(chartRecords);
+  if (historicalBand) weights.push(historicalBand.low, historicalBand.high);
+  const band = state.settings.logOnly ? null : state.settings.band;
+  if (band) weights.push(band.low, band.high);
+  const bounds = state.settings.fixedAxis;
+  const min = Math.min(Math.min(...weights) - 1, bounds?.low ?? Infinity);
+  const max = Math.max(Math.max(...weights) + 1, bounds?.high ?? -Infinity);
   const range = max - min || 2;
   const padX = 40;
   const padY = 28;
@@ -7426,12 +8628,35 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     if (item) item.style.display = visible ? "" : "none";
   };
   showLine("forecast", forecastWidth > 0);
-  showLine("average", chartRecords.length >= 8);
+  showLine("average", averageVisible);
   const toY = (weight) => height - padY - (weight - min) / range * (height - padY * 2);
   const gradient = context.createLinearGradient(0, 0, width, height);
   gradient.addColorStop(0, cs.getPropertyValue("--accent").trim() || "#ff5f6d");
   gradient.addColorStop(0.5, cs.getPropertyValue("--accent-2").trim() || "#7c3aed");
   gradient.addColorStop(1, cs.getPropertyValue("--accent-3").trim() || "#0ea5e9");
+  context.save();
+  if (historicalBand) {
+    context.fillStyle = "rgba(103,108,218,.18)";
+    context.fillRect(padX, toY(historicalBand.high), width - padX * 2, Math.max(1, toY(historicalBand.low) - toY(historicalBand.high)));
+  }
+  if (band) {
+    context.fillStyle = "rgba(22,165,119,.19)";
+    context.fillRect(padX, toY(band.high), width - padX * 2, toY(band.low) - toY(band.high));
+  }
+  if (state.settings.gridDays && span) {
+    context.strokeStyle = isMidnight ? "#ffffff33" : "#1a2f5529";
+    const days = span / 864e5;
+    for (let i = 0; i <= days; i++) {
+      const d = new Date(timestamps[0] + i * 864e5);
+      if (days < 46 ? d.getUTCDay() !== 6 : d.getUTCDate() !== 1 || days > 550 && d.getUTCMonth() !== 0) continue;
+      const x = padX + i / days * (width - padX * 2 - forecastWidth);
+      context.beginPath();
+      context.moveTo(x, padY);
+      context.lineTo(x, height - padY);
+      context.stroke();
+    }
+  }
+  context.restore();
   context.strokeStyle = isMidnight ? "rgba(139,146,176,0.14)" : "rgba(120,130,180,0.18)";
   context.lineWidth = 1;
   for (let index = 0; index < 5; index += 1) {
@@ -7446,7 +8671,7 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.textAlign = "right";
     context.fillText(weightLabel, padX - 6, y + 4);
   }
-  const bmiZones = calcBMIZoneWeights(state.profile.heightCm);
+  const bmiZones = state.settings.logOnly ? null : calcBMIZoneWeights(state.profile.heightCm);
   if (bmiZones) {
     const zoneAlpha = isMidnight ? 0.12 : 0.08;
     const zones = [
@@ -7476,29 +8701,20 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   context.lineWidth = chartRecords.length > 60 ? 1.5 : chartRecords.length > 30 ? 2 : 3;
   context.lineJoin = "round";
   context.lineCap = "round";
-  context.beginPath();
-  chartRecords.forEach((record, index) => {
-    const x = toX(index);
-    const y = toY(record.wt);
-    if (index === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
-  });
-  context.stroke();
-  const fillGradient = context.createLinearGradient(0, 0, 0, height);
-  fillGradient.addColorStop(0, (cs.getPropertyValue("--accent").trim() || "#ff5f6d") + "30");
-  fillGradient.addColorStop(1, "transparent");
-  context.fillStyle = fillGradient;
-  context.beginPath();
-  chartRecords.forEach((record, index) => {
-    const x = toX(index);
-    const y = toY(record.wt);
-    if (index === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
-  });
-  context.lineTo(toX(chartRecords.length - 1), height - padY);
-  context.lineTo(toX(0), height - padY);
-  context.closePath();
-  context.fill();
+  if (!state.settings.dotsOnly) {
+    context.save();
+    for (const gap of [false, true]) {
+      context.setLineDash(gap ? [1, 5] : state.settings.lineStyle === "dash" ? [9, 5] : []);
+      context.beginPath();
+      for (let i = 1; i < chartRecords.length; i++) {
+        if (timestamps[i] - timestamps[i - 1] > (grouping === "week" ? 7 : grouping === "month" ? 31 : 1) * 864e5 !== gap) continue;
+        context.moveTo(toX(i - 1), toY(chartRecords[i - 1].wt));
+        context.lineTo(toX(i), toY(chartRecords[i].wt));
+      }
+      context.stroke();
+    }
+    context.restore();
+  }
   const dotOuter = chartRecords.length > 60 ? 3 : chartRecords.length > 30 ? 4.5 : 6;
   const dotInner = chartRecords.length > 60 ? 2 : chartRecords.length > 30 ? 3 : 4;
   context.fillStyle = gradient;
@@ -7514,10 +8730,20 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.fillStyle = gradient;
     context.fill();
   });
-  if (chartRecords.length >= 8) {
+  if (state.settings.annotate) {
+    context.save();
+    context.fillStyle = cs.getPropertyValue("--ink");
+    context.font = "11px system-ui";
+    const values = chartRecords.map((r) => r.wt), low = values.indexOf(Math.min(...values)), high = values.indexOf(Math.max(...values));
+    chartRecords.forEach((r, i) => {
+      if (i === high || i === low || r.note) context.fillText((r.note ? "\u270E " : "") + (i === high || i === low ? r.wt : ""), toX(i), toY(r.wt) - 10);
+    });
+    context.restore();
+  }
+  if (averageVisible) {
     const movingAvg = [];
     for (let i = 0; i < chartRecords.length; i++) {
-      const windowSize = Math.min(7, i + 1);
+      const windowSize = Math.min(windowCount, i + 1);
       let sum = 0;
       for (let j = i - windowSize + 1; j <= i; j++) sum += chartRecords[j].wt;
       movingAvg.push(sum / windowSize);
@@ -7528,18 +8754,18 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.lineWidth = 1.5;
     context.globalAlpha = 0.6;
     context.beginPath();
-    movingAvg.forEach((avg, i) => {
-      if (i < 6) return;
+    movingAvg.forEach((avg2, i) => {
+      if (i < windowCount - 1) return;
       const x = toX(i);
-      const y = toY(avg);
-      if (i === 6) context.moveTo(x, y);
+      const y = toY(avg2);
+      if (i === windowCount - 1) context.moveTo(x, y);
       else context.lineTo(x, y);
     });
     context.stroke();
     context.restore();
   }
   const goalWeight = validateWeight(state.settings.goalWeight).weight;
-  const goalVisible = Number.isFinite(goalWeight) && goalWeight >= min && goalWeight <= max;
+  const goalVisible = !state.settings.logOnly && !state.settings.noLineGoal && !state.settings.dotsOnly && Number.isFinite(goalWeight) && goalWeight >= min && goalWeight <= max;
   showLine("goal", goalVisible);
   if (goalVisible) {
     const goalY = toY(goalWeight);
@@ -7606,6 +8832,46 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     context.stroke();
     context.restore();
   }
+  context.save();
+  if (span) for (const item of state.settings.events7 || []) {
+    const ratio = (Date.parse(item.dt) - timestamps[0]) / span;
+    if (!(ratio >= 0 && ratio <= 1)) continue;
+    const x = padX + ratio * (width - padX * 2 - forecastWidth);
+    context.fillStyle = context.strokeStyle = isMidnight ? "white" : "#624ca7";
+    context.beginPath();
+    context.moveTo(x, padY);
+    context.lineTo(x, height - padY);
+    context.stroke();
+    context.textAlign = "center";
+    context.fillText(item.name, Math.min(width - 44, Math.max(44, x)), 16, 84);
+  }
+  const alpha = +state.settings.smooth7;
+  if (alpha > 0 && alpha < 1 && !state.settings.dotsOnly) {
+    let previous = chartRecords[0].wt;
+    context.strokeStyle = isMidnight ? "white" : "#624ca7";
+    context.lineWidth = 2;
+    context.beginPath();
+    chartRecords.forEach((r, i) => {
+      previous += alpha * (r.wt - previous);
+      context.lineTo(toX(i), toY(previous));
+    });
+    context.stroke();
+  }
+  context.restore();
+  if (state.settings.highlightMatches && !grouping) {
+    const dates = new Set(matchingRecords().map((r) => r.dt));
+    context.save();
+    context.strokeStyle = isMidnight ? "white" : "#12255f";
+    context.lineWidth = 2;
+    chartRecords.forEach((r, i) => {
+      if (dates.has(r.dt)) {
+        context.beginPath();
+        context.arc(toX(i), toY(r.wt), 7, 0, Math.PI * 2);
+        context.stroke();
+      }
+    });
+    context.restore();
+  }
   context.fillStyle = cs.getPropertyValue("--muted").trim() || "#6b7280";
   context.font = "12px sans-serif";
   context.textAlign = "center";
@@ -7641,10 +8907,21 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
     clearTimeout(canvas._tooltipTimer);
     selected = Math.max(0, Math.min(chartRecords.length - 1, i));
     const r = chartRecords[selected];
+    const edit = app.querySelector("#editPoint");
+    if (edit) {
+      edit.hidden = false;
+      edit.dataset.date = r.dt;
+      edit.textContent = r.dt + " \xB7 " + t("records.edit");
+    }
     mark.hidden = false;
     mark.style.left = canvas.offsetLeft + toX(selected) + "px";
     mark.style.top = canvas.offsetTop + toY(r.wt) + "px";
-    tip.textContent = `${r.dt} \xB7 ${r.wt}kg${r.bmi ? ` \xB7 BMI ${r.bmi}` : ""}${r.bf ? ` \xB7 ${t("bodyFat.label")} ${r.bf}%` : ""}${r.note ? " \xB7 " + Array.from(r.note).slice(0, 42).join("") + (Array.from(r.note).length > 42 ? "\u2026" : "") : ""}`;
+    tip.textContent = `${r.count ? r.start + " \u2013 " + r.dt + " (" + r.count + ")" : r.dt} \xB7 ${r.wt}kg${r.bmi ? ` \xB7 BMI ${r.bmi}` : ""}${r.bf ? ` \xB7 ${t("bodyFat.label")} ${r.bf}%` : ""}${r.note ? " \xB7 " + Array.from(r.note).slice(0, 42).join("") + (Array.from(r.note).length > 42 ? "\u2026" : "") : ""}`;
+    const base = compareStart || (state.settings.percentage ? chartRecords[0] : null);
+    if (base) {
+      const change2 = r.wt - base.wt;
+      tip.textContent += " \xB7 " + base.dt + " \u2192 " + r.dt + " \xB7 " + daysBetween(base.dt, r.dt) + t("sht.days") + " \xB7 " + (state.settings.percentage ? (100 * change2 / base.wt).toFixed(2) + "%" : signedWeight(change2));
+    }
     tip.style.display = "block";
   };
   canvas.onkeydown = (event) => {
@@ -7692,24 +8969,27 @@ function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayL
   };
 }
 function signedWeight(weight) {
-  return `${weight > 0 ? "+" : ""}${weight.toFixed(1)}kg`;
+  const value = Math.round(weight * 100) / 100;
+  return `${value > 0 ? "+" : ""}${value.toFixed(Number.isInteger(value * 10) ? 1 : 2)}kg`;
 }
 function escapeAttr(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 function saveGoal() {
-  const raw = document.getElementById("goalWeight")?.value || "";
-  const goalWeight = raw.trim() ? validateWeight(raw).weight : null;
-  if (goalWeight === void 0) return setStatus(t("weight.range"), "error");
-  const settings = { ...state.settings, goalWeight };
-  if (!persist({ settings }, ["settings"])) return setStatus(t("status.storageError"), "error");
-  state.settings = settings;
-  goalDraft = goalWeight ?? "";
-  setStatus(t("goal.saved"));
+  goalDraft = app.querySelector("#goalWeight").value;
+  storeGoal();
 }
-function queueReminder(enabled, time, skipRecorded, background = false) {
+function queueReminder(enabled, time, skipRecorded, background = false, prefs = state.settings) {
   const run = async () => {
-    const ids = await configureReminder(LocalNotifications, enabled, time, t("app.title"), t("reminder.body"), {
+    const ids = await configureReminder(LocalNotifications, enabled, time, prefs.neutralReminder ? lang("\u304A\u77E5\u3089\u305B", "Reminder") : t("app.title"), prefs.neutralReminder ? lang("\u4ECA\u65E5\u306E\u8A18\u9332\u3092\u78BA\u8A8D\u3057\u307E\u3057\u3087\u3046", "Check today's entry") : t("reminder.body"), {
+      snoozeAt: prefs.snoozeAt,
+      snoozeDay: prefs.snoozeDay,
+      retryTime: prefs.retryTime,
+      fixedOffset: prefs.fixedOffset,
+      soundOn: prefs.soundOn,
+      reminderDays: prefs.reminderDays,
+      weekendTime: prefs.weekendTime,
+      pauseThrough: prefs.pauseThrough,
       skipRecorded,
       background,
       recorded: state.records.some((r) => r.dt === todayLocal())
@@ -7730,7 +9010,7 @@ async function checkReminderPermission() {
         await reminderQueue.catch(() => {
         });
         if (state.settings !== settings || savingReminder) return;
-        await verifyReminders(LocalNotifications, true, settings.skipRecorded);
+        await verifyReminders(LocalNotifications, true, usesSlots(settings));
       }
       return;
     }
@@ -7746,8 +9026,8 @@ async function checkReminderPermission() {
   }
 }
 function refreshReminder() {
-  if (!blocked && !conflict && !savingReminder && isNativePlatform && state.settings.reminderEnabled && state.settings.skipRecorded)
-    queueReminder(true, state.settings.reminderTime, true, true).catch(() => setStatus(t("reminder.failed"), "error"));
+  if (!blocked && !conflict && !savingReminder && isNativePlatform && state.settings.reminderEnabled && usesSlots(state.settings))
+    queueReminder(true, state.settings.reminderTime, state.settings.skipRecorded, true).catch(() => setStatus(t("reminder.failed"), "error"));
 }
 async function restoreReminder() {
   const { reminderEnabled, reminderTime, skipRecorded } = state.settings;
@@ -7761,6 +9041,11 @@ async function saveReminder() {
   if (savingReminder) return;
   if (reminderDraft.reminderEnabled && !reminderDraft.reminderTime)
     return setStatus(lang("\u901A\u77E5\u6642\u523B\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Choose a reminder time."), "error");
+  const reminderDays = Array.from(app.querySelectorAll("[data-weekday]:checked"), (e) => +e.dataset.weekday);
+  if (reminderDraft.reminderEnabled && !reminderDays.length) return setStatus(lang("\u66DC\u65E5\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044", "Select at least one day"), "error");
+  const retryTime = app.querySelector("#retryTime")?.value || "";
+  if (reminderDraft.reminderEnabled && retryTime && (retryTime <= reminderDraft.reminderTime || retryTime <= app.querySelector("#weekendTime").value)) return setStatus(lang("\u4E88\u5099\u901A\u77E5\u306F\u901A\u5E38\u901A\u77E5\u3088\u308A\u5F8C\u306B\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Choose a fallback after the normal reminder."), "error");
+  const schedule = { snoozeAt: null, snoozeDay: null, retryTime, soundOn: !!app.querySelector("#soundOn")?.checked, fixedOffset: app.querySelector("#fixedOffset")?.checked ? (/* @__PURE__ */ new Date()).getTimezoneOffset() : null, reminderDays, weekendTime: app.querySelector("#weekendTime").value, pauseThrough: app.querySelector("#pauseThrough").value, neutralReminder: app.querySelector("#neutralReminder").checked };
   savingReminder = true;
   const button = app.querySelector('[data-action="save-reminder"]');
   if (button) button.disabled = true;
@@ -7772,7 +9057,7 @@ async function saveReminder() {
   try {
     if (isNativePlatform) {
       try {
-        await queueReminder(enabled, time, skipRecorded);
+        await queueReminder(enabled, time, skipRecorded, false, schedule);
       } catch (error) {
         if (error.message !== "denied") await restoreReminder();
         throw error;
@@ -7782,7 +9067,7 @@ async function saveReminder() {
       const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
       if (permission !== "granted") throw new Error("denied");
     }
-    const settings = { ...state.settings, reminderEnabled: enabled, reminderTime: time, skipRecorded };
+    const settings = { ...state.settings, ...schedule, reminderEnabled: enabled, reminderTime: time, skipRecorded };
     if (!persist({ settings }, ["settings"])) {
       if (isNativePlatform) await restoreReminder();
       setStatus(t("status.storageError"), "error");
@@ -7814,7 +9099,9 @@ function initReminder() {
     const now = /* @__PURE__ */ new Date();
     const todayStr = todayLocal();
     const currentTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const targetTime = state.settings.reminderTime || "21:00";
+    const prefs = state.settings, weekday = now.getDay();
+    if (prefs.pauseThrough && todayStr <= prefs.pauseThrough || prefs.reminderDays && !prefs.reminderDays.includes(weekday)) return;
+    const targetTime = (weekday === 0 || weekday === 6) && prefs.weekendTime || prefs.reminderTime || "21:00";
     const target = /* @__PURE__ */ new Date(todayStr + "T" + targetTime);
     const due = previous <= target && now >= target || currentTime === targetTime;
     previous = now;
@@ -7822,8 +9109,8 @@ function initReminder() {
       reminderNotified = todayStr;
       const hasRecordToday = state.records.some((r) => r.dt === todayStr);
       if (!hasRecordToday) {
-        new Notification(t("app.title"), {
-          body: t("reminder.body"),
+        new Notification(prefs.neutralReminder ? lang("\u304A\u77E5\u3089\u305B", "Reminder") : t("app.title"), {
+          body: prefs.neutralReminder ? lang("\u4ECA\u65E5\u306E\u8A18\u9332\u3092\u78BA\u8A8D\u3057\u307E\u3057\u3087\u3046", "Check today\u2019s entry") : t("reminder.body"),
           icon: "./assets/icon.svg"
         });
       }
@@ -7888,6 +9175,2670 @@ window.addEventListener("keydown", (event) => {
     }
   }
 });
+function optionSave(changes, redraw = true) {
+  const settings = { ...state.settings, ...changes };
+  if (!persist({ settings })) {
+    setStatus(t("status.storageError"), "error");
+    return false;
+  }
+  state.settings = settings;
+  Object.assign(settingsDraft, changes);
+  if (redraw) render();
+  return true;
+}
+function choice7(key, ja, en, options) {
+  const selected = state.settings[key] ?? options[0][0];
+  return `<label>${lang(ja, en)}<select data-pref="${key}">${options.map(([k, j, e]) => renderOption(k, selected, lang(j, e))).join("")}</select></label>`;
+}
+function flag(key, ja, en) {
+  return `<label class="toggle7"><input type="checkbox" data-pref="${key}" ${state.settings[key] ? "checked" : ""}>${lang(ja, en)}</label>`;
+}
+function cmd(key, ja, en) {
+  return `<button type="button" class="chip" data-do="${key}">${lang(ja, en)}</button>`;
+}
+function displayOptions() {
+  const s = state.settings;
+  return `<section class="panel options7"><h2>${lang("\u8868\u793A\u3068\u5165\u529B", "Display and entry")}</h2>
+  ${choice7(
+    "displayUnit",
+    "\u6700\u65B0\u5024\u30FB\u5C65\u6B74\u30FB\u96C6\u8A08\u306E\u4F53\u91CD\uFF08\u5165\u529B\u30FB\u5DEE\u5206\u30FB\u8EF8\u306Fkg\uFF09",
+    "Latest, history and summary weights (entry, changes and axes use kg)",
+    [
+      ["kg", "kg", "kg"],
+      ["lb", "lb", "lb"]
+    ]
+  )}
+  ${choice7("fontScale", "\u6587\u5B57\u30B5\u30A4\u30BA", "Text size", [
+    ["100", "\u6A19\u6E96", "Default"],
+    ["115", "\u5927", "Large"],
+    ["130", "\u7279\u5927", "Larger"]
+  ])}
+  ${choice7("fieldFirst", "\u5148\u982D\u306B\u7F6E\u304F\u9805\u76EE", "First entry field", [
+    ["", "\u4F53\u91CD", "Weight"],
+    ["date", "\u65E5\u4ED8\u3068\u4F53\u8102\u80AA", "Date and body fat"],
+    ["note", "\u30E1\u30E2", "Note"]
+  ])}
+  ${choice7("dateLocale", "\u5C65\u6B74\u306E\u65E5\u4ED8\u3068\u66DC\u65E5", "History date and weekday", [
+    ["", "\u6A19\u6E96", "Default"],
+    ["ja-JP", "\u65E5\u672C", "Japan"],
+    ["en-US", "\u7C73\u56FD", "US"],
+    ["en-GB", "\u82F1\u56FD", "UK"]
+  ])}
+  ${choice7("startTab", "\u8D77\u52D5\u753B\u9762", "Open on", [
+    ["input", "\u5165\u529B", "Entry"],
+    ["calendar", "\u30AB\u30EC\u30F3\u30C0\u30FC", "Calendar"],
+    ["graph", "\u30B0\u30E9\u30D5", "Graph"],
+    ["records", "\u5C65\u6B74", "History"],
+    ["settings", "\u8A2D\u5B9A", "Settings"]
+  ])}
+  ${choice7("speechLocale", "\u97F3\u58F0\u8A8D\u8B58\u306E\u8A00\u8A9E", "Speech language", [
+    ["", "\u753B\u9762\u3068\u540C\u3058", "Use app language"],
+    ["ja-JP", "\u65E5\u672C\u8A9E", "Japanese"],
+    ["en-US", "\u82F1\u8A9E", "English"]
+  ])}
+  ${choice7("startMode", "\u5165\u529B\u65B9\u6CD5", "Entry method", [
+    ["manual", "\u624B\u5165\u529B", "Manual"],
+    ["photo", "\u5199\u771F", "Photo"],
+    ["voice", "\u97F3\u58F0", "Voice"]
+  ])}
+  ${choice7(
+    "step",
+    "\u5897\u6E1B\u5E45\uFF08kg\uFF09",
+    "Step (kg)",
+    ["0.1", "0.05", "0.2", "0.25", "0.5"].map((n) => [n, n, n])
+  )}
+  ${choice7("weeklyTarget", "\u6BCE\u9031\u306E\u8A18\u9332\u76EE\u6A19\uFF08\u6708\u66DC\u59CB\u307E\u308A\uFF09", "Weekly goal (Monday start)", [
+    ["0", "\u8A2D\u5B9A\u306A\u3057", "Off"],
+    ...Array.from({ length: 7 }, (_, i) => [String(i + 1), i + 1 + "\u65E5", i + 1 + " days"])
+  ])}
+  ${releaseNotes(false)}${cmd("previewTheme", "\u30C6\u30FC\u30DE\u3092\u8A66\u3059", "Preview theme")}
+  ${flag(
+    "logOnly",
+    "\u8A18\u9332\u5C02\u7528\u30E2\u30FC\u30C9\uFF08\u8A55\u4FA1\u30FB\u76EE\u6A19\u30FB\u4E88\u6E2C\u3092\u975E\u8868\u793A\uFF09",
+    "Log only: hide evaluations, goals and forecasts"
+  )}
+  ${flag("contrast", "\u9AD8\u30B3\u30F3\u30C8\u30E9\u30B9\u30C8", "High contrast")}
+  ${flag("hideFat", "\u4F53\u8102\u80AA\u7387\u306E\u5165\u529B\u6B04\u3092\u96A0\u3059", "Hide body fat input")}
+  ${flag("quiet", "\u52B1\u307E\u3057\u3068\u9054\u6210\u6F14\u51FA\u3092\u30AA\u30D5\uFF08\u7D99\u7D9A\u65E5\u6570\u306E\u307F\uFF09", "Disable encouragement and celebrations, keep streak")}
+  ${flag("silent", "\u632F\u52D5\u3092\u30AA\u30D5", "Disable vibration")}
+  ${flag("noForecast", "\u4E88\u6E2C\u3092\u96A0\u3059", "Hide forecasts")}
+  ${flag("ring", "\u30DB\u30FC\u30E0\u306E\u76EE\u6A19\u3092\u30EA\u30F3\u30B0\u3067\u8868\u793A", "Goal ring on home")}
+  ${flag("noGoal", "\u30DB\u30FC\u30E0\u3067\u76EE\u6A19\u3092\u96A0\u3059", "Hide goal on home")}
+  ${flag("compact", "\u5C65\u6B74\u3092\u30B3\u30F3\u30D1\u30AF\u30C8\u306B\u8868\u793A", "Compact history")}
+  ${flag("colorSource", "\u5165\u529B\u65B9\u6CD5\u3054\u3068\u306B\u5C65\u6B74\u3092\u8272\u5206\u3051", "Color history by source")}
+  ${flag("noFilename", "\u4ECA\u5F8C\u306F\u5199\u771F\u540D\u3092\u4FDD\u5B58\u3057\u306A\u3044", "Do not save new photo filenames")}
+  ${flag("weekGroups", "\u5C65\u6B74\u3092\u30DA\u30FC\u30B8\u5185\u3067\u9031\u3054\u3068\u306B\u307E\u3068\u3081\u308B", "Group each history page by week")}
+  ${flag("chain", "\u904E\u53BB\u5206\u306E\u4FDD\u5B58\u5F8C\u306B\u7FCC\u65E5\u3078\u79FB\u52D5", "Advance one day after saving past entries")}
+  ${flag("stickySave", "\u4FDD\u5B58\u30DC\u30BF\u30F3\u3092\u4E0B\u90E8\u306B\u56FA\u5B9A", "Sticky save button")}
+  ${flag("simpleHome", "\u30DB\u30FC\u30E0\u3092\u8A18\u9332\u6E08\u307F\u8868\u793A\u3060\u3051\u306B\u3059\u308B", "Show only completion on home")}
+  ${flag("hideNumbers", "\u8868\u793A\u3092\u8986\u3046\uFF08\u30BF\u30C3\u30D7\u3067\u89E3\u9664\uFF09", "Cover screen until tapped")}
+  <label>${lang(
+    "\u81EA\u5206\u306E\u30BF\u30B0\uFF08\u7A7A\u767D\u533A\u5207\u308A\uFF09",
+    "Custom tags, separated by spaces"
+  )}<input id="customTags" maxlength="150" value="${escapeAttr(s.customTags)}"></label>
+  <label>${lang(
+    "\u5B9A\u578B\u30E1\u30E2\uFF081\u884C\u306B1\u4EF6\uFF09",
+    "Note templates, one per line"
+  )}<textarea id="templates" maxlength="600">${escapeAttr(s.templates)}</textarea></label>
+  <label>${lang(
+    "\u4F53\u91CD\u8A08\u306E\u540D\u524D\uFF081\u884C1\u53F0\uFF09",
+    "Scale names (one per line)"
+  )}<textarea id="scales" maxlength="300">${escapeAttr(s.scales)}</textarea></label>
+  ${cmd("templates", "\u30BF\u30B0\u30FB\u4F53\u91CD\u8A08\u30FB\u5B9A\u578B\u30E1\u30E2\u3092\u4FDD\u5B58", "Save tags, scales and templates")}
+  ${cmd("tagPrefs", "\u30BF\u30B0\u306E\u8868\u793A\u30FB\u9806\u5E8F", "Tag labels and order")}</section>
+  <section class="panel options7"><h2>${lang("\u30D8\u30EB\u30D7\u3068\u7BA1\u7406", "Help and data")}</h2>
+  <input type="search" id="helpQuery" aria-label="${lang("\u30D8\u30EB\u30D7\u691C\u7D22", "Search help")}" placeholder="${lang(
+    "\u30D8\u30EB\u30D7\u3092\u691C\u7D22",
+    "Search help"
+  )}">
+  ${[
+    [
+      "\u901A\u77E5",
+      "Reminders",
+      "\u8A2D\u5B9A\u306E\u901A\u77E5\u3067\u6642\u523B\u3068\u66DC\u65E5\u3092\u9078\u3073\u3001\u901A\u77E5\u3092\u4FDD\u5B58\u3057\u307E\u3059\u3002\u7AEF\u672B\u306E\u8A31\u53EF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+      "Set a time and days in Settings, save reminders and check device permissions."
+    ],
+    [
+      "\u624B\u5165\u529B",
+      "Manual entry",
+      "\u65E5\u4ED8\u3068\u4F53\u91CD\u3092\u5165\u529B\u3057\u3001\u4FDD\u5B58\u3057\u3066\u304B\u3089\u5C65\u6B74\u3067\u78BA\u8A8D\u3057\u307E\u3059\u3002\u8EAB\u9577\u30FB\u540D\u524D\u30FB\u5E74\u9F62\u30FB\u5199\u771F\u306F\u4EFB\u610F\u3067\u3059\u3002",
+      "Only date and weight are needed. Height, name, age and photos are optional."
+    ],
+    [
+      "\u6A5F\u7A2E\u5909\u66F4\u30FB\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7",
+      "Move devices and back up",
+      "\u8A18\u9332\u306F\u3053\u306E\u7AEF\u672B\u306E\u30A2\u30D7\u30EA\u5185\u306B\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002\u8A2D\u5B9A\u304B\u3089\u5168\u8A18\u9332\u306EJSON\u3092\u66F8\u304D\u51FA\u3057\u3001\u30D5\u30A1\u30A4\u30EB\u3092\u65B0\u7AEF\u672B\u3078\u79FB\u3057\u3066\u53D6\u308A\u8FBC\u307F\u307E\u3059\u3002\u4EF6\u6570\u30FB\u671F\u9593\u30FB\u91CD\u8907\u3092\u78BA\u8A8D\u3057\u3001\u79FB\u884C\u5148\u3067\u8A18\u9332\u3092\u78BA\u8A8D\u3059\u308B\u307E\u3067\u65E7\u7AEF\u672B\u3092\u6D88\u53BB\u3057\u306A\u3044\u3067\u304F\u3060\u3055\u3044\u3002\u901A\u77E5\u306F\u518D\u8A2D\u5B9A\u304C\u5FC5\u8981\u3067\u3059\u3002",
+      "Records stay on this device. Export all data as JSON, transfer the file, import and compare counts, dates and duplicates before erasing the old device. Set up reminders again."
+    ],
+    [
+      "\u30C7\u30FC\u30BF\u306E\u7BA1\u7406",
+      "Data controls",
+      "\u8A18\u9332\u30FB\u4E0B\u66F8\u304D\u30FB\u63A7\u3048\u306F\u7AEF\u672B\u5185\u3067\u3059\u3002\u66F8\u304D\u51FA\u3057\u305F\u30D5\u30A1\u30A4\u30EB\u306F\u4FDD\u5B58\u5148\u3067\u5225\u306B\u7BA1\u7406\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u5171\u6709\u5148\u306F\u5171\u6709\u6642\u306B\u9078\u629E\u3057\u307E\u3059\u3002\u97F3\u58F0\u5165\u529B\u306F\u7AEF\u672B\u306E\u97F3\u58F0\u8A8D\u8B58\u30B5\u30FC\u30D3\u30B9\u3092\u4F7F\u3044\u307E\u3059\u3002",
+      "Entries, drafts and local copies stay here. Manage exported files separately at the destination. Choose recipients when sharing. Speech input uses the device speech service."
+    ],
+    [
+      "\u5C65\u6B74\u30FB\u524A\u9664",
+      "History and deletion",
+      "\u8A73\u7D30\u6761\u4EF6\u3067\u7D5E\u308A\u8FBC\u307F\u3001\u7DE8\u96C6\u3067\u65E5\u4ED8\u3084\u30E1\u30E2\u3092\u5909\u66F4\u3067\u304D\u307E\u3059\u3002\u524A\u9664\u5F8C\u306E\u53D6\u308A\u6D88\u3057\u306F8\u79D2\u9593\u3067\u3059\u3002",
+      "Filter records and edit dates or notes. Undo is available for eight seconds after deletion."
+    ],
+    [
+      "\u5199\u771F\u30FB\u97F3\u58F0",
+      "Photo and voice",
+      "\u64AE\u5F71\u6642\u306E\u307F\u30AB\u30E1\u30E9\u3092\u4F7F\u3044\u3001\u97F3\u58F0\u5165\u529B\u306B\u306F\u30DE\u30A4\u30AF\u3068\u97F3\u58F0\u8A8D\u8B58\u306E\u8A31\u53EF\u304C\u5FC5\u8981\u3067\u3059\u3002\u8868\u793A\u5024\u3092\u78BA\u8A8D\u3057\u3066\u4FDD\u5B58\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+      "Camera is needed only to take pictures. Speech requires microphone and recognition permission. Verify values before saving."
+    ],
+    [
+      "\u30B0\u30E9\u30D5",
+      "Chart",
+      "\u671F\u9593\u3092\u9078\u629E\u3059\u308B\u3068\u305D\u306E\u671F\u9593\u306E\u96C6\u8A08\u304C\u5909\u308F\u308A\u307E\u3059\u3002\u70B9\u3092\u30BF\u30C3\u30D7\u3059\u308B\u3068\u8A73\u7D30\u304C\u51FA\u307E\u3059\u3002",
+      "Select a date range to recalculate chart statistics. Tap a point for details."
+    ]
+  ].map(([a, b, c, d]) => `<details data-help><summary>${lang(a, b)}</summary><p>${lang(c, d)}</p></details>`).join("")}
+  ${cmd("demo", "\u30B5\u30F3\u30D7\u30EB\u3067\u8A66\u3059", "Try sample records")}
+  ${cmd("diagnostics", "\u500B\u4EBA\u60C5\u5831\u3092\u542B\u307E\u306A\u3044\u52D5\u4F5C\u60C5\u5831", "View anonymous diagnostics")}
+  ${cmd("height7", "\u8EAB\u9577\u306E\u5909\u66F4\u65E5\u3092\u7BA1\u7406", "Height history")}
+  ${cmd("eraseProfile", "\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u306E\u307F\u6D88\u53BB", "Clear profile only")}
+  ${cmd("defaults", "\u8868\u793A\u30FB\u5165\u529B\u8A2D\u5B9A\u3092\u521D\u671F\u5316", "Reset display and entry preferences")}</section>`;
+}
+function entryExtras() {
+  const s = state.settings, recent = state.records.slice(-10).reverse();
+  const notes = [
+    ...new Set([...String(s.templates || "").split("\n"), ...recent.map((r) => r.note)].filter(Boolean))
+  ];
+  const count = state.records.filter((r) => r.dt >= monday(todayLocal()) && r.dt <= todayLocal()).length;
+  return `${+s.weeklyTarget ? `<p>${lang("\u4ECA\u9031\u306E\u8A18\u9332", "This week")} \xB7 ${count} / ${s.weeklyTarget} (${Math.round(
+    count / s.weeklyTarget * 100
+  )}%)</p>` : ""}
+  <details class="options7"><summary>${lang(
+    "\u6700\u8FD1\u306E\u8A18\u9332\u30FB\u4E0B\u66F8\u304D\u30FB\u5B9A\u578B\u30E1\u30E2",
+    "Recent entries, draft and templates"
+  )}</summary>
+  ${recent.length ? cmd("delta7", "\u524D\u56DE\u304B\u3089\u306E\u5897\u6E1B\u3092\u5165\u529B", "Enter change from latest") : ""}
+  ${cmd("draft", "\u4E0B\u66F8\u304D\u3092\u7AEF\u672B\u306B\u4FDD\u5B58", "Save draft on device")}
+  ${state.records.some((r) => r.dt === state.form.date) ? cmd("append", "\u30E1\u30E2\u3060\u3051\u8FFD\u8A18", "Append note only") : ""}
+  ${state.draft?.date ? cmd("resume", "\u518D\u958B", "Resume") + cmd("discard", "\u7834\u68C4", "Discard") + `<p>${escapeAttr(state.draft.date)} \xB7 ${escapeAttr(state.draft.weight)}kg \xB7 ${escapeAttr(
+    state.draft.note
+  )}</p>` : ""}
+  ${recent.map((r) => `<button type="button" class="chip" data-use-wt="${r.wt}">${r.dt} \xB7 ${r.wt}kg</button>`).join("")}
+  ${notes.map((n) => `<button type="button" class="chip" data-use-note="${escapeAttr(n)}">${escapeAttr(n)}</button>`).join("")}
+  </details>`;
+}
+function saveDraft(value) {
+  if (!persist({ draft: value }, ["draft"])) return setStatus(t("status.storageError"), "error");
+  state.draft = value;
+  render();
+}
+function useWeight(w) {
+  if (!validateWeight(w).valid) return;
+  Object.assign(state.form, pickerValue(w), { weight: String(w) });
+  weightSource = "manual";
+  quickWeight = w;
+  render();
+}
+function showHistoryDay(dt) {
+  activeTab = "records";
+  pageIndex = 0;
+  extraFilters = { sources: [] };
+  recordSearchQuery = "";
+  recordDateFrom = recordDateTo = dt;
+  render();
+  window.scrollTo(0, 0);
+}
+function bindOptions() {
+  const s = state.settings;
+  app.querySelectorAll(".tab-settings [data-pref], .tab-calendar [data-pref]").forEach(
+    (el) => el.onchange = () => {
+      const key = el.dataset.pref;
+      optionSave({ [key]: el.type === "checkbox" ? el.checked : el.value });
+    }
+  );
+  app.querySelectorAll("[data-recover]").forEach(
+    (el) => el.onclick = () => {
+      const index = +el.dataset.recover, item = state.transfer.trash[index];
+      if (!item || item.expires <= todayLocal() || !inspectHistory([item.row]).records.length)
+        return setStatus(t("import.invalid"), "error");
+      const existing = state.records.find((r) => r.dt === item.row.dt);
+      if (existing && !confirm(detailsText(existing) + "\n\u2192 " + detailsText(item.row))) return;
+      const transfer = { ...state.transfer, trash: state.transfer.trash.filter((_, i) => i !== index) };
+      if (commitRecords(upsertRecord(state.records, item.row), null, null, transfer))
+        showUndoSnackbar(t("records.updated"));
+    }
+  );
+  const scale7 = app.querySelector("#scale7");
+  if (scale7) scale7.onchange = () => state.form.scale = scale7.value;
+  const measured = app.querySelector("#measured7");
+  if (measured) measured.oninput = () => state.form.measured = measured.value;
+  const tagField = app.querySelector("#tags7");
+  if (tagField)
+    tagField.oninput = () => {
+      state.form.tags = tagField.value;
+    };
+  const query = app.querySelector("#helpQuery");
+  if (query)
+    query.oninput = () => app.querySelectorAll("[data-help]").forEach((el) => {
+      el.hidden = !el.textContent.toLowerCase().includes(query.value.trim().toLowerCase());
+      el.open = !!query.value && !el.hidden;
+    });
+  app.querySelectorAll("[data-voice-wt]").forEach(
+    (el) => el.onclick = () => {
+      stopVoice();
+      activeEntryMode = "manual";
+      voiceTranscript = "";
+      voiceChoices = [];
+      useWeight(+el.dataset.voiceWt);
+      weightSource = "voice";
+    }
+  );
+  app.querySelectorAll("[data-use-wt]").forEach((el) => el.onclick = () => useWeight(+el.dataset.useWt));
+  app.querySelectorAll("[data-use-note]").forEach(
+    (el) => el.onclick = () => {
+      const note = [state.form.note, el.dataset.useNote].filter(Boolean).join(" ");
+      if (note.length > 100) return setStatus(lang("100\u6587\u5B57\u3092\u8D85\u3048\u307E\u3059", "Over 100 characters"), "error");
+      state.form.note = note;
+      render();
+    }
+  );
+  app.querySelectorAll("[data-do]").forEach(
+    (el) => el.onclick ??= () => {
+      switch (el.dataset.do) {
+        case "delta7": {
+          const last = state.records.at(-1);
+          openSheet(
+            lang("\u524D\u56DE\u304B\u3089\u306E\u5909\u5316", "Change since latest"),
+            `<p>${last.dt} \xB7 ${last.wt}kg</p><label>\xB1 kg<input required type="number" step=".01" name="delta"></label>`,
+            lang("\u5165\u529B\u6B04\u306B\u53CD\u6620", "Use value"),
+            (form) => {
+              const value = Math.round((last.wt + Number(form.get("delta"))) * 100) / 100;
+              if (!validateWeight(value).valid) return t("weight.range");
+              if (!confirm(last.wt + "kg \u2192 " + value + "kg")) return t("camera.cancel");
+              useWeight(value);
+            }
+          );
+          return;
+        }
+        case "append": {
+          const old = state.records.find((r) => r.dt === state.form.date);
+          if (!old) return setStatus(t("records.empty"), "error");
+          const note = [old.note, state.form.note.trim()].filter(Boolean).join("\n");
+          if (note.length > 100 || !state.form.note.trim())
+            return setStatus(
+              lang("\u8FFD\u8A18\u3059\u308B\u5185\u5BB9\u3068\u6587\u5B57\u6570\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Check note and length."),
+              "error"
+            );
+          if (!confirm(old.dt + "\n" + note)) return;
+          if (commitRecords(upsertRecord(state.records, revision(old, { ...old, note })))) {
+            state.form.note = "";
+            showUndoSnackbar(t("records.updated"));
+          }
+          return;
+        }
+        case "manual":
+          stopCapture();
+          activeEntryMode = weightSource = "manual";
+          return render();
+        case "log7":
+          return optionSave({ logOnly: true });
+        case "newGoal7":
+          app.querySelector("#goalWeight").select();
+          return;
+        case "maintain7":
+          app.querySelector("#goalMode").value = "maintain";
+          app.querySelector("#goalStart").value = state.records.at(-1).dt;
+          app.querySelector("#goalBase").value = "";
+          goalDraft = String(s.goalWeight);
+          return storeGoal();
+        case "pauseGoal":
+        case "resumeGoal": {
+          const settings = { ...s, pausedGoal: s.goalWeight || null, goalWeight: s.pausedGoal || null };
+          if (commitRecords(state.records, null, settings)) showUndoSnackbar(t("goal.saved"));
+          return;
+        }
+        case "emptyTrash": {
+          if (confirm(
+            lang(
+              "\u4FDD\u7BA1\u4E2D\u306E\u5168\u8A18\u9332\u3092\u5B8C\u5168\u6D88\u53BB\u3057\u307E\u3059\u3002\u5143\u306B\u623B\u305B\u307E\u305B\u3093\u3002",
+              "Permanently delete all retained records? This cannot be undone."
+            )
+          )) {
+            if (!updateTransfer({ trash: [] })) return setStatus(t("status.storageError"), "error");
+            lastUndoState = null;
+            clearTimeout(undoTimer);
+            setStatus(t("records.deleted"));
+          }
+          return;
+        }
+        case "previewTheme":
+          return previewTheme();
+        case "templates":
+          return optionSave({
+            scales: app.querySelector("#scales").value,
+            templates: app.querySelector("#templates").value,
+            customTags: app.querySelector("#customTags").value
+          });
+        case "draft": {
+          const { date, weight, bodyFat, note, pickerInt, pickerDec, tags, scale, measured: measured2 } = state.form;
+          if (!isValidISODate(date)) return setStatus(t("entry.invalidDate"), "error");
+          return saveDraft({ date, weight, bodyFat, note, pickerInt, pickerDec, tags, scale, measured: measured2 });
+        }
+        case "resume": {
+          const d = state.draft;
+          if (!isValidISODate(d.date) || d.date > todayLocal())
+            return setStatus(t("entry.invalidDate"), "error");
+          stopCapture();
+          explicitDate = true;
+          weightSource = activeEntryMode = "manual";
+          state.form = {
+            ...pickerValue(validateWeight(d.weight).weight ?? 65),
+            date: d.date,
+            scale: String(d.scale ?? ""),
+            measured: String(d.measured ?? ""),
+            tags: String(d.tags ?? ""),
+            weight: String(d.weight ?? ""),
+            bodyFat: String(d.bodyFat ?? ""),
+            note: String(d.note ?? "").slice(0, 100),
+            imageName: ""
+          };
+          return render();
+        }
+        case "discard":
+          if (confirm(lang("\u4E0B\u66F8\u304D\u3092\u7834\u68C4\u3057\u307E\u3059\u304B\uFF1F", "Discard draft?"))) saveDraft({});
+          return;
+        case "reveal7":
+          simpleRevealed = true;
+          render();
+          return;
+        case "uncover":
+          if (!optionSave({ hideNumbers: false })) {
+            state.settings.hideNumbers = false;
+            render();
+          }
+          return;
+        case "saved":
+          return showHistoryDay(lastSavedDay);
+        case "demo": {
+          const sample = [65, 65.5, 65.2, 65, 64.8, 65.2, 65].map((wt, i) => ({
+            dt: shift(todayLocal(), i - 6),
+            wt
+          }));
+          openSheet(
+            lang("\u30C7\u30E2\u30FB\u4FDD\u5B58\u3055\u308C\u307E\u305B\u3093", "Demo \xB7 no data saved"),
+            `<div id="demoPlot"></div><label>kg<input id="demoWt" type="range" min="60" max="70" step="0.1" value="65"></label>`,
+            lang("\u7D42\u4E86", "Done"),
+            () => {
+            }
+          );
+          const slider = document.querySelector("#demoWt");
+          slider.oninput = () => {
+            sample.at(-1).wt = +slider.value;
+            document.querySelector("#demoPlot").innerHTML = miniLine(sample, "wt", lang("\u4F8B", "Example")) + sample.map((r) => `<p>${r.dt} \xB7 ${r.wt}kg</p>`).join("");
+          };
+          slider.oninput();
+          return;
+        }
+        case "diagnostics":
+          openSheet(
+            lang("\u52D5\u4F5C\u60C5\u5831", "Diagnostics"),
+            `<textarea id="diag7" readonly>${APP_VERSION} \xB7 ${isNativePlatform ? "iOS" : "Web"} \xB7 ${supportsTextDetection ? "OCR" : "No OCR"} \xB7 ${supportsSpeech ? "Speech" : "No speech"}</textarea><button type="button" class="chip" id="copyDiag">${lang("\u30B3\u30D4\u30FC", "Copy")}</button>`,
+            lang("\u9589\u3058\u308B", "Close"),
+            () => {
+            }
+          );
+          document.querySelector("#copyDiag").onclick = async (e) => {
+            const field = document.querySelector("#diag7"), button = e.currentTarget;
+            try {
+              await navigator.clipboard.writeText(field.value);
+              button.textContent = t("sht.copied");
+            } catch {
+              field.focus();
+              field.select();
+              button.textContent = lang("\u9078\u629E\u90E8\u5206\u3092\u30B3\u30D4\u30FC\u3057\u3066\u304F\u3060\u3055\u3044", "Copy selected text");
+            }
+          };
+          return;
+        case "eraseProfile":
+          if (confirm(
+            lang(
+              "\u8A18\u9332\u3068\u4FDD\u5B58\u6E08\u307FBMI\u3092\u6B8B\u3057\u3001\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3060\u3051\u6D88\u53BB\u3057\u307E\u3059\u304B\uFF1F",
+              "Clear profile and keep records and saved BMI?"
+            )
+          ) && commitRecords(state.records, createDefaultProfile(), { ...state.settings, heights: [] }))
+            showUndoSnackbar(t("profile.saved"));
+          return;
+        case "defaults": {
+          if (!confirm(
+            lang(
+              "\u8A18\u9332\u30FB\u901A\u77E5\u30FB\u76EE\u6A19\u3092\u6B8B\u3057\u3066\u8868\u793A\u3068\u5165\u529B\u306E\u8A2D\u5B9A\u3092\u623B\u3057\u307E\u3059\u304B\uFF1F",
+              "Reset display and input, keeping records, reminders and goals?"
+            )
+          ))
+            return;
+          const settings = {
+            ...s,
+            ...createDefaultSettings(),
+            goalWeight: s.goalWeight,
+            reminderTime: s.reminderTime,
+            reminderEnabled: s.reminderEnabled,
+            skipRecorded: s.skipRecorded,
+            language: s.language
+          };
+          for (const key of [
+            "cards",
+            "decimalSpeech",
+            "tagPrefs",
+            "lineStyle",
+            "averageWindow",
+            "percentage",
+            "annotate",
+            "dotsOnly",
+            "gridDays",
+            "highlightMatches",
+            "showBand7",
+            "smooth7",
+            "fixedAxis",
+            "noLineGoal",
+            "noAverage",
+            "presence",
+            "calendarFat",
+            "mondayFirst",
+            "tagColors"
+          ])
+            delete settings[key];
+          for (const k of [...app.querySelectorAll("[data-pref]")].map((e) => e.dataset.pref))
+            delete settings[k];
+          if (!persist({ settings })) return setStatus(t("status.storageError"), "error");
+          applyRestored(null, settings);
+          render();
+          return;
+        }
+      }
+    }
+  );
+}
+function detailsText(r) {
+  return [r.dt, r.wt + "kg", r.bf == null ? "" : r.bf + "%", r.note].filter(Boolean).join(" \xB7 ");
+}
+function historyTools() {
+  return `<details class="options7" id="bulk"><summary>${lang(
+    "\u9078\u629E\u30FB\u6BD4\u8F03\u30FB\u4E00\u62EC\u64CD\u4F5C",
+    "Select, compare and manage"
+  )} <span id="picked">${chosenDays.size}</span></summary>
+    <div class="range-actions">${cmd("pickAll", "\u7D5E\u308A\u8FBC\u307F\u5168\u4EF6", "All matches")}${cmd(
+    "pickNone",
+    "\u9078\u629E\u89E3\u9664",
+    "None"
+  )}
+    ${cmd("compare", "2\u65E5\u3092\u6BD4\u8F03", "Compare two dates")}${cmd("tag", "\u30BF\u30B0\u8FFD\u52A0", "Tag")}
+    ${cmd("subset", "\u9078\u629E\u5206JSON", "Selected JSON")}${cmd("remove", "\u9078\u629E\u5206\u3092\u524A\u9664", "Delete selected")}${cmd(
+    "clear",
+    "\u30E1\u30E2\u3092\u6D88\u53BB",
+    "Clear notes"
+  )}</div>
+    <p class="helper">${lang(
+    "\u64CD\u4F5C\u306F\u7D5E\u308A\u8FBC\u307F\u3068\u9078\u629E\u306E\u4E21\u65B9\u306B\u4E00\u81F4\u3059\u308B\u8A18\u9332\u304C\u5BFE\u8C61\u3067\u3059\u3002",
+    "Actions apply to selected matching rows."
+  )}</p>
+  </details>`;
+}
+function bindHistory() {
+  const list = app.querySelector(".record-list");
+  if (!list) return;
+  list.onchange = (e) => {
+    if (!e.target.dataset.choose) return;
+    chosenDays[e.target.checked ? "add" : "delete"](e.target.dataset.choose);
+    app.querySelector("#picked").textContent = chosenDays.size;
+  };
+  list.onclick = (e) => {
+    const pair = e.target.closest("[data-pair]");
+    if (pair) return dailyReadings(pair.dataset.pair);
+    const tag = e.target.closest("[data-find-tag]");
+    if (tag) {
+      extraFilters.tagQuery = extraFilters.tagQuery === tag.dataset.findTag ? "" : tag.dataset.findTag;
+      extraFilters.noTags = false;
+      pageIndex = 0;
+      render();
+      return;
+    }
+    const detail = e.target.closest("[data-details]");
+    if (detail) {
+      const r = state.records.find((row) => row.dt === detail.dataset.details);
+      openSheet(
+        r.dt,
+        `<p>${escapeAttr(detailsText(r))}</p><p>BMI ${r.bmi ?? "\u2014"} \xB7 ${escapeAttr(
+          t("entry.source." + (r.source || "manual"))
+        )}</p>`,
+        t("records.edit"),
+        () => {
+          queueMicrotask(() => editRecord(r.dt));
+        }
+      );
+    }
+    const pin = e.target.closest("[data-pin]");
+    if (pin && commitRecords(state.records.map((r) => r.dt === pin.dataset.pin ? { ...r, pinned: !r.pinned } : r)))
+      showUndoSnackbar(lang("\u30D4\u30F3\u7559\u3081\u3092\u5909\u66F4", "Pin updated"));
+  };
+  app.querySelector("#bulk")?.addEventListener("click", async (e) => {
+    const action = e.target.dataset.do;
+    if (!action) return;
+    const rows = matchingRecords();
+    if (["pickAll", "pickNone"].includes(action)) {
+      chosenDays = new Set(action === "pickAll" ? rows.map((r) => r.dt) : []);
+      app.querySelector("#picked").textContent = chosenDays.size;
+      updateRecordList();
+      return;
+    }
+    const picked = rows.filter((r) => chosenDays.has(r.dt));
+    if (!picked.length) return setStatus(lang("\u5BFE\u8C61\u306E\u8A18\u9332\u3092\u9078\u629E\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Select records first."), "error");
+    const range = recordCount(picked.length) + " \xB7 " + picked[0].dt + " \u2013 " + picked.at(-1).dt;
+    if (action === "compare") {
+      if (picked.length !== 2) return setStatus(lang("2\u65E5\u5206\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044", "Select two records"), "error");
+      return openSheet(
+        range,
+        `<p>${picked.map((r) => escapeAttr(detailsText(r))).join("<br>")}</p><strong>${signedWeight(
+          picked[1].wt - picked[0].wt
+        )} \xB7 ${daysBetween(picked[0].dt, picked[1].dt)}${lang("\u65E5", " days")}</strong>`,
+        lang("\u9589\u3058\u308B", "Close"),
+        () => {
+        }
+      );
+    }
+    if (action === "subset") {
+      if (!confirm(
+        range + "\n" + lang("\u30E1\u30E2\u3068\u5199\u771F\u540D\u3092\u542B\u3080\u8A18\u9332\u3092\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F", "Save records including notes and filenames?")
+      ))
+        return;
+      try {
+        await downloadFile(
+          JSON.stringify(backupPayload({ records: picked }, "records")),
+          "selected.json",
+          "application/json"
+        );
+      } catch (err) {
+        if (err.name !== "AbortError") setStatus(t("export.error"), "error");
+      }
+      return;
+    }
+    if (!["tag", "remove", "clear"].includes(action)) return;
+    const removing = new Set(picked.map((r) => r.dt));
+    const remain = state.records.filter((r) => !removing.has(r.dt));
+    openSheet(
+      e.target.textContent,
+      `<p>${range}</p>${action === "remove" ? `<p>${lang("\u6B8B\u308B\u8A18\u9332", "Remaining")} \xB7 ${recordCount(remain.length)} \xB7 ${remain[0]?.dt ?? "\u2014"} \u2192 ${remain.at(-1)?.dt ?? "\u2014"}</p>` : ""}${action === "tag" ? `<input name="tag" required maxlength="40" placeholder="#tag" aria-label="Tag">` : `<p>${lang("\u5BFE\u8C61\u306E\u7DE8\u96C6\u5C65\u6B74\u3082\u6D88\u3048\u307E\u3059\u3002", "This also removes revision history for these records.")}</p>`}`,
+      lang("\u78BA\u5B9A", "Confirm"),
+      (fields) => {
+        const tag = "#" + String(fields.get("tag") || "").trim().replace(/^#/, "");
+        if (action === "tag" && !/^#[^\s#]+$/u.test(tag))
+          return lang("\u30BF\u30B0\u306F1\u3064\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Enter a single tag.");
+        let next;
+        try {
+          next = bulkChange(state.records, new Set(picked.map((r) => r.dt)), action, tag);
+        } catch {
+          return lang("100\u6587\u5B57\u3092\u8D85\u3048\u308B\u305F\u3081\u3001\u5909\u66F4\u3057\u3066\u3044\u307E\u305B\u3093\u3002", "Would exceed 100 characters. Nothing changed.");
+        }
+        if (!(action === "remove" ? removeWithTrash(next) : commitRecords(next))) return t("status.storageError");
+        showUndoSnackbar(range);
+      }
+    );
+  });
+  app.querySelectorAll("[data-month-filter]").forEach(
+    (el) => el.onclick = () => {
+      const today = todayLocal(), start = today.slice(0, 7) + "-01", prev = shift(start, -1);
+      recordDateFrom = el.dataset.monthFilter ? prev.slice(0, 7) + "-01" : start;
+      recordDateTo = el.dataset.monthFilter ? prev : today;
+      pageIndex = 0;
+      render();
+    }
+  );
+}
+function graphBounds() {
+  return customRange || (chartPeriod === "all" ? { from: state.records[0]?.dt || todayLocal(), to: todayLocal() } : recentRange(todayLocal(), +chartPeriod));
+}
+function graphRows() {
+  const { from, to } = graphBounds();
+  const raw = filterRecordsByDateRange(state.records, from, to);
+  return aggregate(
+    graphFilter ? raw.filter((r) => r.wt >= graphFilter.low && r.wt <= graphFilter.high) : raw,
+    grouping
+  );
+}
+function graphControls(rows) {
+  const { from, to } = graphBounds();
+  const ordered = rows.map((r) => r.wt).sort((a, b) => a - b);
+  const median = avg(ordered.slice(Math.floor((ordered.length - 1) / 2), Math.floor(ordered.length / 2) + 1));
+  return `<details class="options7" id="rangeTools" ${customRange || grouping ? "open" : ""}>
+    <summary>${lang("\u671F\u9593\u3068\u8868\u793A", "Range and display")} \xB7 ${from || "\u2026"} \u2013 ${to || "\u2026"}</summary>
+    <form id="dates7"><div class="date-range-fields">
+    <label>${t("records.from")}<input name="from" type="date" max="${todayLocal()}" value="${from}"></label>
+    <label>${t("records.to")}<input name="to" type="date" max="${todayLocal()}" value="${to}"></label></div>
+    <button class="chip" type="submit">${lang("\u671F\u9593\u3092\u9069\u7528", "Apply dates")}</button></form>
+    <label>${lang("\u96C6\u8A08\uFF08\u5E73\u5747\u30FB\u6700\u7D42\u8A18\u9332\u65E5\u3067\u8868\u793A\uFF09", "Group by mean at last recorded date")}<select id="group7">
+    ${[
+    ["", "\u5B9F\u6E2C", "Raw"],
+    ["week", "\u9031\u5E73\u5747", "Weekly mean"],
+    ["month", "\u6708\u5E73\u5747", "Monthly mean"]
+  ].map(([k, j, e]) => renderOption(k, grouping, lang(j, e))).join("")}</select></label>
+    ${priorRange(rows) ? `<p>${priorRange(rows).from} \u2013 ${priorRange(rows).to} \xB7 ${priorRange(rows).low} \u2013 ${priorRange(rows).high} kg</p>` : ""}
+    ${cmd("event7", "\u51FA\u6765\u4E8B\u306E\u7E26\u7DDA", "Event markers")}
+    ${flag("showBand7", "\u76F4\u524D30\u65E5\u306E\u6700\u5C0F\u30FB\u6700\u5927\u3092\u5E2F\u3067\u8868\u793A", "Show preceding 30-day range")}
+    ${choice7(
+    "smooth7",
+    "\u6307\u6570\u5E73\u6ED1\uFF08\u8868\u793A\u306E\u307F\u30FB\u5B9F\u6E2C\u70B9\u306F\u7DAD\u6301\uFF09",
+    "Exponential smoothing (visual only, keeps points)",
+    [
+      ["", "\u306A\u3057", "Off"],
+      ["0.2", "\u5F37", "High"],
+      ["0.5", "\u4E2D", "Medium"],
+      ["0.8", "\u5F31", "Low"]
+    ]
+  )}
+    ${flag("gridDays", "\u9031\u672B\u30FB\u6708\u521D\u306E\u533A\u5207\u308A\uFF08\u9577\u671F\u306F\u5E74\u521D\uFF09", "Weekend, month or year guides")}
+    ${flag("highlightMatches", "\u5C65\u6B74\u306E\u691C\u7D22\u7D50\u679C\u3092\u56F2\u3080\uFF08\u5B9F\u6E2C\uFF09", "Circle history matches on raw data")}
+    ${flag("percentage", "\u57FA\u6E96\u304B\u3089\u306E\u5DEE\u3092\u5272\u5408\u3067\u8868\u793A", "Show % change from reference")}
+    ${cmd("comparePoints", "\u9078\u629E\u70B9\u3092\u57FA\u6E96\u306B\u3059\u308B\u30FB\u89E3\u9664", "Set or clear reference point")}
+    ${[
+    ["fixedAxis", "\u7E26\u8EF8\u306E\u7BC4\u56F2\uFF08\u7BC4\u56F2\u5916\u306F\u81EA\u52D5\u62E1\u5F35\uFF09", "Axis range (expands for exceptions)"],
+    ["band", "\u672C\u4EBA\u6307\u5B9A\u306E\u7BC4\u56F2", "Personal band"],
+    ["omit", "\u7BC4\u56F2\u5916\u3092\u4E00\u6642\u9664\u5916", "Temporarily exclude values outside range"]
+  ].map(([key, j, e]) => {
+    const range = key === "omit" ? graphFilter : state.settings[key];
+    if (key === "band" && state.settings.logOnly) return "";
+    return `<details><summary>${lang(j, e)} ${range ? Number(range.low) + " \u2013 " + Number(range.high) + "kg" : ""}</summary>
+      <form data-bounds="${key}"><label>${lang(
+      "\u4E0B\u9650",
+      "Lower"
+    )} kg<input name="low" required type="number" min="1" max="500" step=".01" value="${escapeAttr(
+      range?.low
+    )}"></label><label>${lang(
+      "\u4E0A\u9650",
+      "Upper"
+    )} kg<input name="high" required type="number" min="1" max="500" step=".01" value="${escapeAttr(
+      range?.high
+    )}"></label>
+      <button type="submit" class="chip">${lang("\u9069\u7528", "Apply")}</button><button type="reset" class="chip">${lang(
+      "\u89E3\u9664",
+      "Clear"
+    )}</button></form></details>`;
+  }).join("")}
+    ${flag("noAverage", "\u5E73\u5747\u7DDA\u3092\u96A0\u3059", "Hide average")}
+    ${flag("noLineGoal", "\u76EE\u6A19\u7DDA\u3092\u96A0\u3059", "Hide goal")}
+    ${flag("noForecast", "\u4E88\u6E2C\u3092\u96A0\u3059", "Hide forecasts")}
+    ${choice7("imageBackground", "\u5171\u6709\u753B\u50CF\u306E\u80CC\u666F", "Image background", [
+    ["", "\u30C6\u30FC\u30DE", "Theme"],
+    ["white", "\u767D", "White"],
+    ["dark", "\u6697\u8272", "Dark"]
+  ])}
+    ${choice7("imageShape", "\u5171\u6709\u753B\u50CF\u306E\u6BD4\u7387", "Image shape", [
+    ["", "\u5143\u306E\u6BD4\u7387", "Original"],
+    ["square", "\u6B63\u65B9\u5F62", "Square"],
+    ["wide", "\u6A2A\u9577", "Landscape"]
+  ])}
+    ${flag("relativeImage", "\u5171\u6709\u753B\u50CF\u3092\u65E5\u6570\u3068\u5909\u5316\u91CF\u3060\u3051\u306B\u3059\u308B", "Only elapsed days and changes in image")}
+    ${flag("dotsOnly", "\u5B9F\u6E2C\u70B9\u306E\u307F\uFF08\u7DDA\u306A\u3057\uFF09", "Points only")}
+    ${flag("annotate", "\u30E1\u30E2\u3068\u6700\u9AD8\u30FB\u6700\u4F4E\u5024\u3092\u8868\u793A", "Mark notes and extrema")}
+    ${choice7(
+    "averageWindow",
+    "\u79FB\u52D5\u5E73\u5747\u306E\u4EF6\u6570",
+    "Moving average entries",
+    ["7", "3", "14", "30"].map((v) => [v, v, v])
+  )}
+    ${choice7("lineStyle", "\u7DDA\u7A2E", "Line style", [
+    ["", "\u5B9F\u7DDA", "Solid"],
+    ["dash", "\u9577\u3044\u7834\u7DDA", "Long dash"]
+  ])}
+    <p>${lang("\u4E2D\u592E\u5024", "Median")} ${median ?? "\u2014"} kg \xB7 ${recordCount(
+    rows.reduce((v, r) => v + (r.count || 1), 0)
+  )}</p>
+  </details>
+          ${graphFilter ? `<p>${lang("\u4E00\u6642\u9664\u5916", "Temporarily excluded")} \xB7 ${filterRecordsByDateRange(state.records, from, to).length - rows.reduce((v, r) => v + (r.count || 1), 0)}</p>` : ""}
+  ${!state.settings.noForecast && !state.settings.logOnly && !grouping && !state.settings.dotsOnly ? `<p class="helper">${lang(
+    "\u4E88\u6E2C\u306F\u76F4\u8FD114\u65E5\u306E\u76F4\u7DDA\u8FD1\u4F3C\u304B\u3089\u6700\u957714\u65E5\u3002\u78BA\u5B9A\u5024\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u5BFE\u8C61\u4EF6\u6570",
+    "Forecast up to 14 days using a linear fit over the last 14 days. Estimates only. Sample size"
+  )} \xB7 ${rows.filter((r) => r.dt >= shift(todayLocal(), -13)).length}</p>` : ""}
+  <div class="range-actions">${cmd("earlier", "\u2190 \u524D\u306E\u671F\u9593", "\u2190 Earlier")}${cmd(
+    "current",
+    "\u4ECA\u65E5\u307E\u3067",
+    "To today"
+  )}${cmd("later", "\u6B21\u306E\u671F\u9593 \u2192", "Later \u2192")}${cmd("expand", "\u62E1\u5927\u30FB\u623B\u308B", "Expand / close")}</div>
+  ${grouping ? `<p class="helper">${grouping === "week" ? lang("\u9031\u5E73\u5747", "Weekly mean") : lang("\u6708\u5E73\u5747", "Monthly mean")} \xB7 ${lang("\u4EF6\u6570\u306F\u671F\u9593\u3054\u3068\u306E\u5E73\u5747\u5024\u306E\u6570\u3067\u3059\u3002", "Count represents grouped means.")}</p>` : ""}`;
+}
+function graphTable(rows) {
+  return `<table><thead><tr><th>${t(
+    "entry.date"
+  )}</th><th>kg</th><th>\xB1 kg</th><th>BMI</th><th>%</th></tr></thead><tbody>${rows.map(
+    (r, i) => `<tr><td>${r.dt}${r.count ? " (" + r.count + ")" : ""}</td><td>${r.wt}</td><td>${i ? Math.round((r.wt - rows[i - 1].wt) * 100) / 100 : "\u2014"}</td><td>${r.bmi ?? "\u2014"}</td><td>${r.bf ?? "\u2014"}</td></tr>`
+  ).join("")}</tbody></table>`;
+}
+function graphEvents(panel) {
+  const redraw = () => {
+    const rows = graphRows();
+    panel.outerHTML = chartPanel(rows);
+    bindChart();
+    drawChart(rows);
+  };
+  const canvas = panel.querySelector("#chart");
+  panel.querySelector('[data-do="event7"]').onclick = editEvents;
+  compareStart = null;
+  panel.querySelector('[data-do="comparePoints"]').onclick = (e) => {
+    compareStart = compareStart ? null : graphRows().find((r) => r.dt === panel.querySelector("#editPoint")?.dataset.date) || graphRows()[0];
+    e.currentTarget.textContent = compareStart ? compareStart.dt + " \xB7 " + lang("\u6BD4\u8F03\u89E3\u9664", "Clear reference") : lang("\u57FA\u6E96\u3092\u6307\u5B9A", "Set reference");
+    canvas.focus();
+  };
+  for (const form of panel.querySelectorAll("[data-bounds]")) {
+    const apply = (range) => {
+      const key = form.dataset.bounds;
+      if (key === "omit") graphFilter = range;
+      else if (!optionSave({ [key]: range }, false)) return;
+      redraw();
+      app.querySelector("#rangeTools").open = true;
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const fields = new FormData(form), low = +fields.get("low"), high = +fields.get("high");
+      if (low >= high) return alert(lang("\u4E0A\u4E0B\u9650\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044", "Check bounds"));
+      apply({ low, high });
+    };
+    form.onreset = (e) => {
+      e.preventDefault();
+      apply(null);
+    };
+  }
+  let pinch;
+  canvas.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 2) return;
+    const [a, b] = e.touches, box = canvas.getBoundingClientRect();
+    pinch = {
+      distance: Math.abs(a.clientX - b.clientX),
+      ratio: Math.min(1, Math.max(0, ((a.clientX + b.clientX) / 2 - box.left - 40) / Math.max(1, box.width - 80)))
+    };
+  });
+  canvas.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      if (e.cancelable) e.preventDefault();
+      pinch.end = Math.abs(e.touches[0].clientX - e.touches[1].clientX);
+    },
+    { passive: false }
+  );
+  canvas.addEventListener("touchcancel", () => pinch = null);
+  canvas.addEventListener("touchend", () => {
+    const p = pinch;
+    pinch = null;
+    if (!p?.end || Math.abs(p.distance - p.end) < 10) return;
+    const list = graphRows();
+    if (list.length < 2) return;
+    const start = list[0].dt, days = daysBetween(start, list.at(-1).dt), width = Math.max(2, Math.min(36500, Math.round(days * p.distance / p.end)));
+    const from = shift(start, Math.round(p.ratio * (days - width)));
+    customRange = { from, to: shift(from, width) > todayLocal() ? todayLocal() : shift(from, width) };
+    redraw();
+  });
+  panel.querySelector("#dates7").onsubmit = (e) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget), from = form.get("from"), to = form.get("to");
+    if (from && to && from > to) return alert(lang("\u958B\u59CB\u65E5\u3068\u7D42\u4E86\u65E5\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044", "Check the date order"));
+    customRange = { from, to };
+    redraw();
+  };
+  panel.querySelector("#group7").onchange = (e) => {
+    grouping = e.target.value;
+    redraw();
+  };
+  for (const [key, n] of [
+    ["earlier", -1],
+    ["later", 1],
+    ["current", 0]
+  ]) {
+    panel.querySelector(`[data-do="${key}"]`).onclick = () => {
+      const { from, to } = graphBounds(), end = to || todayLocal();
+      const width = Math.max(1, daysBetween(from || state.records[0]?.dt || end, end) + 1);
+      const next = n ? shift(end, width * n) : todayLocal();
+      if (!next || next > todayLocal()) return;
+      customRange = { from: shift(next, 1 - width), to: next };
+      redraw();
+    };
+  }
+  panel.querySelector('[data-do="expand"]').onclick = () => {
+    panel.classList.toggle("expanded7");
+    drawChart();
+  };
+  panel.querySelectorAll("[data-pref]").forEach(
+    (el) => el.onchange = () => {
+      if (optionSave({ [el.dataset.pref]: el.type === "checkbox" ? el.checked : el.value }, false)) {
+        if (el.dataset.pref === "noForecast") render();
+        else {
+          redraw();
+          app.querySelector("#rangeTools").open = true;
+        }
+      }
+    }
+  );
+  panel.querySelectorAll("[data-line]").forEach((el) => {
+    const key = { average: "noAverage", goal: "noLineGoal", forecast: "noForecast" }[el.dataset.line];
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.onclick = () => optionSave({ [key]: true });
+    el.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.click();
+      }
+    };
+  });
+  const table = panel.querySelector("#table7");
+  table.ontoggle = () => {
+    table.lastElementChild.innerHTML = table.open ? graphTable(graphRows()) : "";
+  };
+  const edit = panel.querySelector("#editPoint");
+  if (edit) edit.onclick = () => editRecord(edit.dataset.date);
+}
+function miniLine(rows, key, label) {
+  const points = rows.map((r, i) => [i, r[key]]).filter(([, v]) => Number.isFinite(v));
+  if (!points.length) return "";
+  const a = points.map((p) => p[1]), min = Math.min(...a), max = Math.max(...a);
+  const path = points.map(
+    ([i, v]) => [5 + i * 290 / Math.max(1, rows.length - 1), 55 - (v - min) * 48 / (max - min || 1)].join(",")
+  ).join(" ");
+  return `<figure class="mini7"><figcaption>${label} \xB7 ${min} \u2013 ${max}</figcaption><svg viewBox="0 0 300 62" role="img" aria-label="${label}"><polyline points="${path}" stroke="currentColor" fill="none" stroke-width="2"/>${points.length === 1 ? `<circle cx="${path.split(",")[0]}" cy="55" r="3" fill="currentColor"/>` : ""}</svg></figure>`;
+}
+function bodyCharts() {
+  const list = graphRows().map((r) => ({
+    ...r,
+    fat: r.bf == null ? null : +(r.bf * r.wt / 100).toFixed(2),
+    lean: r.bf == null ? null : +(r.wt * (1 - r.bf / 100)).toFixed(2)
+  }));
+  if (!list.length) return t("summary.noData");
+  return `<output id="bodyValue" aria-live="polite"></output><input type="range" aria-label="${lang(
+    "\u6E2C\u5B9A\u65E5",
+    "Measurement date"
+  )}" min="0" max="${list.length - 1}" value="${list.length - 1}" id="bodyIndex"><p>${lang(
+    "\u8A18\u9332\u9806\u3002\u672A\u5165\u529B\u3092\u9664\u3044\u305F\u63A8\u79FB",
+    "In entry order, excluding missing values"
+  )}</p>` + [
+    ["wt", lang("\u4F53\u91CD", "Weight") + " kg"],
+    ["bmi", "BMI"],
+    ["bf", lang("\u4F53\u8102\u80AA\u7387", "Body fat") + " %"],
+    ["fat", lang("\u4F53\u8102\u80AA\u91CF", "Fat mass") + " kg"],
+    ["lean", lang("\u9664\u8102\u80AA\u91CF", "Lean mass") + " kg"]
+  ].map(([k, l]) => miniLine(list, k, l)).join("");
+}
+function bindBodyCharts(section) {
+  const rows = graphRows(), slider = section.querySelector("#bodyIndex");
+  if (!slider) return;
+  const charts = section.querySelectorAll("svg");
+  slider.oninput = () => {
+    const i = +slider.value, r = rows[i], x = 5 + i * 290 / Math.max(1, rows.length - 1);
+    const fat = r.bf == null ? null : r.wt * r.bf / 100;
+    section.querySelector("output").textContent = `${r.dt} \xB7 ${r.wt} kg \xB7 ${r.bf ?? "\u2014"} %` + (fat == null ? "" : " \xB7 " + lang("\u8102\u80AA\u91CF", "Fat") + " " + fat.toFixed(2) + " kg \xB7 " + lang("\u9664\u8102\u80AA\u91CF", "Lean") + " " + (r.wt - fat).toFixed(2) + " kg");
+    charts.forEach((svg) => {
+      svg.querySelector("line")?.remove();
+      svg.insertAdjacentHTML(
+        "beforeend",
+        `<line x1="${x}" x2="${x}" y1="0" y2="62" stroke="currentColor" stroke-dasharray="3 2"/>`
+      );
+    });
+  };
+  charts.forEach(
+    (svg) => svg.onclick = (e) => {
+      const x = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x;
+      slider.value = Math.round((x - 5) / 290 * (rows.length - 1));
+      slider.oninput();
+    }
+  );
+  slider.oninput();
+}
+function insightCards() {
+  return [
+    [lang("\u52E2\u3044", "Momentum Score"), renderMomentumScore, 0],
+    [lang("\u7D99\u7D9A\u30D0\u30C3\u30B8", "Streak Rewards"), renderStreakRewards, 0],
+    [lang("\u5909\u5316\u30DA\u30FC\u30B9", "Weight Velocity"), renderWeightVelocity, 0],
+    [lang("\u63A8\u5B9A\u53CE\u652F", "Calorie Estimate"), renderCalorieEstimate, 0],
+    [lang("\u4F53\u8102\u80AA\u7387", "Body Fat Stats"), renderBodyFatStats, 0],
+    [lang("\u5171\u6709", "Share Progress"), renderShareProgress, 0],
+    [lang("\u6708\u5225\u4EF6\u6570", "Entry Count By Month"), renderEntryCountByMonth, 0],
+    [lang("\u65E5\u3005\u306E\u5909\u52D5", "Daily Fluctuation"), renderDailyFluctuation, 0],
+    [lang("\u76EE\u6A19\u65E5", "Goal Countdown"), renderGoalCountdown, 0],
+    [lang("\u524D\u9031\u6BD4", "Week Over Week"), renderWeekOverWeek, 0],
+    [lang("\u50BE\u5411", "Trend Summary"), renderTrendSummary, 0],
+    [lang("\u8A18\u9332\u671F\u9593", "Tracking Anniversary"), renderTrackingAnniversary, 0],
+    [lang("\u4E88\u6E2C\u5E45", "Weight Confidence"), renderWeightConfidence, 0],
+    [lang("\u6708\u5225\u5909\u5316", "Monthly Change"), renderMonthlyChange, 0],
+    [lang("\u76F4\u8FD1\u306E\u4F53\u91CD", "Weight Sparkline"), renderWeightSparkline, 0],
+    [lang("\u5165\u529B\u72B6\u6CC1", "Data Completeness"), renderDataCompleteness, 0],
+    [lang("\u81EA\u5DF1\u8A18\u9332", "Personal Best"), renderPersonalBest, 0],
+    [lang("\u66DC\u65E5\u5E73\u5747", "Day Of Week Avg"), renderDayOfWeekAvg, 1],
+    [lang("\u5B89\u5B9A\u5EA6", "Stability"), renderStability, 1],
+    [lang("BMI\u5206\u5E03", "BMIDistribution"), renderBMIDistribution, 1],
+    [lang("\u6B21\u306E\u7BC0\u76EE", "Next Milestones"), renderNextMilestones, 1],
+    [lang("\u5E73\u65E5\u3068\u9031\u672B", "Weekday Weekend"), renderWeekdayWeekend, 1],
+    [lang("\u9023\u7D9A\u8A18\u9332", "Consistency Streak"), renderConsistencyStreak, 1],
+    [lang("\u9806\u4F4D", "Weight Percentile"), renderWeightPercentile, 1],
+    [lang("\u79FB\u52D5\u5E73\u5747", "Moving Averages"), renderMovingAverages, 1],
+    [lang("\u4F53\u91CD\u7BC4\u56F2", "Weight Range"), renderWeightRange, 1],
+    [lang("\u30BF\u30B0\u5225", "Tag Impact"), renderTagImpact, 1],
+    [lang("\u671F\u9593\u8A18\u9332", "Best Period"), renderBestPeriod, 1],
+    [lang("\u8A18\u9332\u983B\u5EA6", "Weekly Frequency"), renderWeeklyFrequency, 1],
+    [lang("\u3070\u3089\u3064\u304D", "Weight Variance"), renderWeightVariance, 1],
+    [lang("\u6A2A\u3070\u3044\u306E\u671F\u9593", "Weight Plateau"), renderWeightPlateau, 1],
+    [lang("\u672A\u8A18\u9332\u671F\u9593", "Record Gaps"), renderRecordGaps, 1],
+    [lang("\u5B63\u7BC0", "Seasonality"), renderSeasonality, 1],
+    [lang("\u4F53\u91CD\u5206\u5E03", "Weight Distribution"), renderWeightDistribution, 1],
+    [lang("\u66DC\u65E5\u5225\u5909\u5316", "Day Of Week Change"), renderDayOfWeekChange, 1],
+    [lang("\u904E\u53BB\u306E\u8A18\u9332", "Personal Records"), renderPersonalRecords, 1],
+    [lang("\u56DE\u5E30\u5206\u6790", "Weight Regression"), renderWeightRegression, 1],
+    [lang("BMI\u5C65\u6B74", "BMIHistory"), renderBMIHistory, 1],
+    [lang("\u30D2\u30FC\u30C8\u30DE\u30C3\u30D7", "Weight Heatmap"), renderWeightHeatmap, 1]
+  ];
+}
+function insights(section) {
+  if (state.settings.logOnly) return "";
+  const prefs = state.settings.cards || {};
+  const cards = insightCards();
+  if (section === "menu") {
+    return `<details class="panel options7"><summary>${lang(
+      "\u5206\u6790\u306E\u76EE\u6B21\u30FB\u4E26\u3079\u66FF\u3048",
+      "Analytics index and layout"
+    )}</summary>
+      ${cmd("resetCards", "\u521D\u671F\u8868\u793A\u306B\u623B\u3059", "Restore defaults")}
+      ${cards.map(
+      ([name, fn, detail], i) => `<div class="card-choice">
+      <button type="button" data-jump="${i}" class="chip">${name}${needed(i)}</button>
+      <select aria-label="${name}" data-card="${i}">${[
+        ["", "\u6A19\u6E96", "Default"],
+        ["pin", "\u5148\u982D", "Pin"],
+        ["hide", "\u975E\u8868\u793A", "Hide"]
+      ].map(([k, j, e]) => renderOption(k, prefs[i] || "", lang(j, e))).join("")}</select></div>`
+    ).join("")}</details>`;
+  }
+  return cards.map(([name, fn, detail], i) => {
+    if (prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
+    if (state.settings.noForecast && [2, 8, 10, 12, 36].includes(i)) return "";
+    const html = fn();
+    return html ? `<div id="insight-${i}" tabindex="-1">${html}${cardGuide(i)}</div>` : "";
+  }).join("");
+}
+function bindInsights() {
+  app.querySelectorAll("[data-card]").forEach(
+    (el) => el.onchange = () => {
+      if (optionSave({ cards: { ...state.settings.cards, [el.dataset.card]: el.value } })) {
+        const current = app.querySelector(`[data-card="${el.dataset.card}"]`);
+        current.closest("details").open = true;
+        current.focus();
+      }
+    }
+  );
+  app.querySelector('[data-do="resetCards"]')?.addEventListener("click", () => optionSave({ cards: {} }));
+  app.querySelectorAll("[data-jump]").forEach(
+    (el) => el.onclick = () => {
+      const i = el.dataset.jump;
+      if (insightCards()[i][2] && !showAdvancedAnalytics) {
+        showAdvancedAnalytics = true;
+        render();
+      }
+      const dest = document.getElementById("insight-" + i);
+      if (dest) {
+        dest.focus();
+        dest.scrollIntoView({ block: "center" });
+      } else
+        setStatus(
+          lang("\u30C7\u30FC\u30BF\u4E0D\u8DB3\u307E\u305F\u306F\u975E\u8868\u793A\u306E\u9805\u76EE\u3067\u3059\u3002", "Not enough data or this item is hidden."),
+          "error"
+        );
+    }
+  );
+  const preview = app.querySelector(".sht-preview");
+  if (preview) {
+    const update = () => {
+      const lines = [...app.querySelectorAll("[data-share-item]:checked")].map((el) => el.value);
+      const relative = app.querySelector("#relative7");
+      const fields = app.querySelectorAll("[data-share-item]");
+      fields.forEach((el) => el.disabled = relative.checked);
+      relative.onchange = update;
+      if (relative.checked) lines.splice(0, lines.length, fields[1].value);
+      preview.textContent = lines.join("\n");
+      app.querySelectorAll('[data-action="copy-share"],[data-do="shareText"]').forEach((b) => b.disabled = !lines.length);
+    };
+    app.querySelectorAll("[data-share-item]").forEach((el) => el.onchange = update);
+    app.querySelector('[data-do="shareText"]')?.addEventListener("click", async () => {
+      try {
+        await navigator.share({ text: preview.textContent });
+      } catch (e) {
+        if (e.name !== "AbortError") setStatus(t("share.error"), "error");
+      }
+    });
+    update();
+  }
+}
+function fileControls() {
+  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note"];
+  return `<details id="file7" class="options7"><summary>${lang(
+    "CSV\u30FBExcel\u306E\u8A2D\u5B9A",
+    "CSV and Excel options"
+  )}</summary>
+    <p>${lang("\u51FA\u529B\u3059\u308B\u5217\uFF08\u65E5\u4ED8\u3068\u4F53\u91CD\u306F\u5FC5\u9808\uFF09", "Export columns. Date and weight are required.")}</p>
+    ${fields.map(
+    (k, i) => `<label class="toggle7"><input type="checkbox" data-column="${k}" checked ${i < 2 ? "disabled" : ""}>${t(
+      "export.header." + k
+    )}</label>`
+  ).join("")}
+    <label>${lang("\u898B\u51FA\u3057", "Headers")}<select id="fileLang">${renderOption(
+    "ja",
+    state.settings.language,
+    "\u65E5\u672C\u8A9E"
+  )}${renderOption("en", state.settings.language, "English")}</select></label>
+    <label>${lang(
+    "\u65E5\u4ED8\uFF08\u4E21\u5F62\u5F0F\u3068\u3082\u518D\u53D6\u8FBC\u53EF\uFF09",
+    "Date, both formats supported"
+  )}<select id="fileDate"><option value="">2026-04-03</option><option value="ja">2026\u5E7404\u670803\u65E5</option></select></label>
+    <label class="toggle7"><input type="checkbox" id="newFirst">${lang(
+    "\u65B0\u3057\u3044\u9806\u3067\u51FA\u529B",
+    "Export newest first"
+  )}</label>
+    <label class="toggle7"><input type="checkbox" id="monthSheet">${lang(
+    "Excel\u306B\u6708\u5225\u96C6\u8A08\u3092\u8FFD\u52A0",
+    "Add monthly sheet to Excel"
+  )}</label>
+    <hr><strong>${lang("CSV\u30FBExcel\u8AAD\u8FBC\u306E\u8A2D\u5B9A", "CSV and Excel input")}</strong>
+    <label class="toggle7"><input type="checkbox" id="mapColumns">${lang(
+    "\u898B\u51FA\u3057\u884C\u304B\u3089\u5217\u3092\u624B\u52D5\u6307\u5B9A",
+    "Map header row manually"
+  )}</label>
+    <label>${lang(
+    "Excel\u8AAD\u8FBC\uFF08\u6570\u5F0F\u3092\u9664\u304F\u5148\u982D128\u5217\uFF09",
+    "Import Excel (first 128 columns, excluding formulas)"
+  )}<input type="file" id="book7" accept=".xlsx"></label>
+    <label>${lang(
+    "\u8907\u6570CSV\u3092\u307E\u3068\u3081\u3066\u7167\u5408\uFF08\u540C\u3058\u5217\u8A2D\u5B9A\uFF09",
+    "Compare CSV files with the same settings"
+  )}<input type="file" multiple id="multi7" accept=".csv"></label>
+    ${cmd("year7", "\u5E74\u5225\u306BJSON\u3092\u4FDD\u5B58", "Export JSON by year")}
+    ${cmd("presets7", "\u691C\u7D22\u3068\u51FA\u529B\u306E\u8A2D\u5B9A\u3092\u4FDD\u5B58\u30FB\u9069\u7528", "Save and apply search and export presets")}
+    <label>${lang(
+    "\u6587\u5B57\u30B3\u30FC\u30C9",
+    "Encoding"
+  )}<select id="fileEncoding"><option value="utf-8">UTF-8</option><option value="shift_jis">Shift JIS</option></select></label>
+    <label>${lang(
+    "\u65E5\u4ED8\u306E\u9806\u5E8F",
+    "Date order"
+  )}<select id="fileOrder"><option value="">YYYY-MM-DD</option><option value="mdy">03/04/2026 \u2192 2026-03-04</option><option value="dmy">03/04/2026 \u2192 2026-04-03</option></select></label>
+    <label>${lang(
+    "\u4F53\u91CD\u5358\u4F4D",
+    "Weight unit"
+  )}<select id="fileUnit"><option>kg</option><option>lb</option></select></label>
+    <label class="toggle7"><input type="checkbox" id="fileBlanks">${lang(
+    "BMI\u30FB\u4F53\u8102\u80AA\u306E\u300C-\u300D\u300C\u672A\u6E2C\u5B9A\u300D\u300CN/A\u300D\u3092\u7A7A\u6B04\u306B\u3059\u308B",
+    "Treat -, \u672A\u6E2C\u5B9A and N/A as missing BMI or fat"
+  )}</label>
+  </details>`;
+}
+function exportTable(records) {
+  const local = createTranslator(app.querySelector("#fileLang").value);
+  const fields = Array.from(app.querySelectorAll("[data-column]:checked"), (el) => el.dataset.column);
+  const keys = { date: "dt", weight: "wt", bodyFat: "bf", bmi: "bmi", note: "note", source: "source" };
+  const headers = fields.map((k) => local("export.header." + k));
+  const japanese = app.querySelector("#fileDate").value;
+  const ordered = app.querySelector("#newFirst").checked ? [...records].reverse() : records;
+  const rows = ordered.map(
+    (r) => fields.map((k) => {
+      if (k === "date" && japanese) return r.dt.replace("-", "\u5E74").replace("-", "\u6708") + "\u65E5";
+      return r[keys[k]] ?? (k === "source" ? "manual" : "");
+    })
+  );
+  return { rows, headers, fields };
+}
+function importOptions() {
+  return {
+    order: app.querySelector("#fileOrder")?.value,
+    unit: app.querySelector("#fileUnit")?.value,
+    blanks: app.querySelector("#fileBlanks")?.checked,
+    encoding: app.querySelector("#fileEncoding")?.value || "utf-8"
+  };
+}
+function backupInfo() {
+  const meta = state.transfer || {};
+  const dates = new Set(meta.dates || []);
+  const added = meta.dates ? state.records.filter((r) => !dates.has(r.dt)).length : 0;
+  return `<div class="options7">
+    ${meta.at ? `<p>${lang("\u524D\u56DE\u306E\u66F8\u304D\u51FA\u3057\u958B\u59CB", "Last export started")} \xB7 ${escapeAttr(meta.at)} \xB7 ${meta.dates?.length ?? 0} \uFF0B ${added}${lang("\u4EF6\u8FFD\u52A0", " new")}</p>` : ""}
+    ${choice7("backupDays", "\u30A2\u30D7\u30EA\u5185\u306E\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u6848\u5185", "In-app backup reminder", [
+    ["0", "\u306A\u3057", "Off"],
+    ["7", "7\u65E5", "7 days"],
+    ["30", "30\u65E5", "30 days"],
+    ["90", "90\u65E5", "90 days"]
+  ])}
+    ${meta.log?.length ? `<details><summary>${lang("\u53D6\u8FBC\u5C65\u6B74", "Import history")}</summary>${meta.log.map(
+    (r, i) => `<p>${escapeAttr(r.at)} \xB7 ${escapeAttr(r.type)} \xB7 ${Number(r.count)} ${Array.isArray(r.result) ? `<button type="button" class="chip" data-diff7="${i}">${lang("\u5DEE\u5206", "Changes")}</button>` : ""} <button type="button" class="chip" data-forget="${i}">${lang(
+      "\u5C65\u6B74\u3092\u6D88\u3059",
+      "Forget"
+    )}</button></p>`
+  ).join("")}</details>` : ""}</div>`;
+}
+function updateTransfer(data) {
+  const transfer = { ...state.transfer, ...data };
+  if (!persist({ transfer }, ["transfer"])) return false;
+  state.transfer = transfer;
+  return true;
+}
+function backupDue() {
+  if (!state.records.length || !+state.settings.backupDays) return "";
+  const last = state.transfer.at?.slice(0, 10) || state.records[0].dt;
+  return daysBetween(last, todayLocal()) >= +state.settings.backupDays ? `<p class="panel">${lang(
+    "\u8A2D\u5B9A\u306EJSON\u304B\u3089\u8A18\u9332\u3092\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u3067\u304D\u307E\u3059\u3002",
+    "Back up your data with JSON in Settings."
+  )}</p>` : "";
+}
+function bindImportTools(rows, errors, profile, settings, format, original, plan) {
+  const sheet = document.querySelector("dialog.record-sheet");
+  if (!sheet) return;
+  sheet.querySelector("#backupBefore").onclick = async () => {
+    try {
+      await downloadFile(JSON.stringify(backupPayload(state, "all")), "before-import.json", "application/json");
+      sheet.querySelector("#backupBefore").textContent = t("status.exported");
+    } catch (e) {
+      if (e.name !== "AbortError") sheet.querySelector(".sheet-error").textContent = t("export.error");
+    }
+  };
+  sheet.querySelector("#restrictDates").onclick = () => {
+    const from = sheet.querySelector("#importFrom").value, to = sheet.querySelector("#importTo").value;
+    if (from && to && from > to) {
+      sheet.querySelector(".sheet-error").textContent = t("entry.invalidDate");
+      return;
+    }
+    const subset = original.filter((r) => r?.dt && (!from || r.dt >= from) && (!to || r.dt <= to));
+    if (!subset.length) {
+      sheet.querySelector(".sheet-error").textContent = t("import.empty");
+      return;
+    }
+    sheet.querySelector("[data-cancel]").click();
+    previewImport(subset, errors, profile, settings, format, original, { from, to });
+  };
+  sheet.querySelector("#reportImport").onclick = async () => {
+    const report = {
+      format,
+      added: plan.added,
+      duplicates: plan.duplicates,
+      skipped: plan.skipped,
+      errors: errors.map((e) => e.split(' "')[0].replace(/[^A-Za-z0-9 :/]/g, "")),
+      reasons: Object.fromEntries(plan.reasons)
+    };
+    try {
+      await downloadFile(JSON.stringify(report, null, 2), "import-report.json", "application/json");
+    } catch (e) {
+      if (e.name !== "AbortError") sheet.querySelector(".sheet-error").textContent = t("export.error");
+    }
+  };
+}
+function goalRows() {
+  const s = state.settings;
+  const rows = s.goalStart ? state.records.filter((r) => r.dt >= s.goalStart) : state.records;
+  if (!rows.length) return rows;
+  const base = s.goalMode === "maintain" ? s.goalWeight : s.goalBase;
+  if (!base) return rows;
+  return [{ ...rows[0], wt: base }, ...rows];
+}
+function goalControls() {
+  const s = state.settings;
+  const previous = Array.isArray(s.goalHistory) ? s.goalHistory : [];
+  const baseline = goalRows()[0]?.wt, latest = state.records.at(-1)?.wt;
+  const reached = s.goalWeight && baseline && (baseline === s.goalWeight ? latest === baseline : baseline > s.goalWeight ? latest <= s.goalWeight : latest >= s.goalWeight);
+  return `${reached ? `<p>${lang("\u76EE\u6A19\u306B\u5230\u9054\u3057\u307E\u3057\u305F\u3002\u6B21\u306E\u8A2D\u5B9A\u3092\u9078\u3079\u307E\u3059\u3002", "Goal reached. Choose what comes next.")}</p>${cmd(
+    "maintain7",
+    "\u7DAD\u6301",
+    "Maintain"
+  )}${cmd("newGoal7", "\u65B0\u3057\u3044\u76EE\u6A19", "New goal")}${cmd("log7", "\u8A18\u9332\u306E\u307F", "Log only")}` : ""}<details class="options7"><summary>${lang("\u76EE\u6A19\u306E\u57FA\u6E96\u30FB\u5C65\u6B74", "Goal baseline and history")}</summary>
+    <label>${lang("\u76EE\u7684", "Purpose")}<select id="goalMode">${[
+    ["", "\u81EA\u52D5", "Automatic"],
+    ["loss", "\u6E1B\u91CF", "Loss"],
+    ["maintain", "\u7DAD\u6301", "Maintain"],
+    ["gain", "\u5897\u91CF", "Gain"]
+  ].map(([k, j, e]) => renderOption(k, s.goalMode || "", lang(j, e))).join("")}</select></label>
+    <label>${lang(
+    "\u958B\u59CB\u65E5\uFF08\u4EFB\u610F\uFF09",
+    "Start date (optional)"
+  )}<input type="date" id="goalStart" max="${todayLocal()}" value="${escapeAttr(s.goalStart)}"></label>
+    <label>${lang(
+    "\u57FA\u6E96\u4F53\u91CD\uFF08\u4EFB\u610F\u3001kg\uFF09",
+    "Baseline (optional, kg)"
+  )}<input id="goalBase" inputmode="decimal" value="${escapeAttr(s.goalBase)}"></label>
+    ${s.goalWeight ? cmd("steps7", "\u4E2D\u9593\u76EE\u6A19", "Milestones") : ""}${s.goalWeight ? cmd("pauseGoal", "\u76EE\u6A19\u3092\u4F11\u6B62", "Pause goal") : s.pausedGoal ? cmd("resumeGoal", "\u76EE\u6A19\u3092\u518D\u958B", "Resume goal") : ""}
+    ${previous.length ? `<p>${lang("\u904E\u53BB\u306E\u76EE\u6A19\u3068\u5230\u9054\u65E5", "Past goals and dates reached")}</p>${previous.map(
+    (row) => `<p>${escapeAttr(row.start)} \u2192 ${escapeAttr(row.end)} \xB7 ${Number(row.target)}kg \xB7 ${lang(
+      "\u5B9F\u6E2C",
+      "Actual"
+    )} ${state.records.filter((r) => r.dt >= row.start && r.dt <= row.end).at(-1)?.wt ?? "\u2014"}kg \xB7 ${escapeAttr(row.reached || "\u2014")}</p>`
+  ).join("")}` : ""}
+  </details>`;
+}
+function storeGoal() {
+  const raw = goalDraft.toString().trim();
+  const goalWeight = raw ? validateWeight(raw).weight : null;
+  if (raw && !goalWeight) return setStatus(t("weight.range"), "error");
+  const goalStart = app.querySelector("#goalStart").value;
+  const base = app.querySelector("#goalBase").value.trim();
+  const goalBase = base ? validateWeight(base).weight : null;
+  if (base && !goalBase) return setStatus(t("weight.range"), "error");
+  if (goalStart && (!isValidISODate(goalStart) || goalStart > todayLocal()))
+    return setStatus(t("entry.invalidDate"), "error");
+  const goalMode = app.querySelector("#goalMode").value;
+  const start = goalBase ?? state.records.find((r) => r.dt >= goalStart)?.wt;
+  if (goalWeight && (goalMode === "gain" && !(goalWeight > start) || goalMode === "loss" && !(goalWeight < start)))
+    return setStatus(
+      lang("\u57FA\u6E96\u4F53\u91CD\u3068\u76EE\u6A19\u306E\u65B9\u5411\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Check baseline and goal direction."),
+      "error"
+    );
+  const old = state.settings;
+  const history = [...old.goalHistory || []];
+  const target = old.goalWeight || old.pausedGoal;
+  if (target && (target !== goalWeight || goalStart !== (old.goalStart || "") || goalMode !== (old.goalMode || "") || goalBase !== (old.goalBase ?? null))) {
+    const list = state.records.filter((r) => r.dt >= (old.goalStart || ""));
+    const first = old.goalBase ?? list[0]?.wt;
+    const reached = list.find(
+      (r) => old.goalMode === "maintain" || first === target ? r.wt === target : first > target ? r.wt <= target : r.wt >= target
+    );
+    history.unshift({
+      start: old.goalStart || list[0]?.dt || todayLocal(),
+      end: todayLocal(),
+      target,
+      reached: reached?.dt
+    });
+  }
+  const settings = { ...old, goalWeight, goalStart, goalMode, goalBase, goalHistory: history, pausedGoal: null };
+  if (commitRecords(state.records, null, settings)) showUndoSnackbar(t("goal.saved"));
+}
+async function consumeEntry() {
+  if (document.querySelector("dialog") || !app.querySelector("[data-tab]")) return;
+  try {
+    const request = await RainbowDevice.consumeEntry();
+    if (!request.open) return;
+    if (request.weight && !validateWeight(request.weight).valid) return;
+    const existing = state.records.find((r) => r.dt === todayLocal());
+    if (request.weight && !confirm(
+      [
+        todayLocal(),
+        existing ? detailsText(existing) + " \u2192 " : "",
+        request.weight + " kg",
+        lang("\u4E0B\u66F8\u304D\u306B\u53CD\u6620\u3057\u307E\u3059\u304B\uFF1F \u4FDD\u5B58\u524D\u306B\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Use as draft? Review before saving.")
+      ].join(" ")
+    ))
+      return;
+    if ((state.form.note || state.form.bodyFat || state.form.tags || state.form.date !== todayLocal()) && !confirm(lang("\u5165\u529B\u9014\u4E2D\u306E\u5185\u5BB9\u3092\u7834\u68C4\u3057\u3066\u4ECA\u65E5\u306E\u5165\u529B\u3078\u9032\u307F\u307E\u3059\u304B\uFF1F", "Discard unsaved fields and open today?")))
+      return;
+    stopCapture();
+    explicitDate = false;
+    activeTab = "input";
+    activeEntryMode = weightSource = "manual";
+    state.form = {
+      ...pickerValue(request.weight || quickWeight),
+      weight: request.weight ? String(request.weight) : "",
+      date: todayLocal(),
+      bodyFat: "",
+      note: "",
+      imageName: ""
+    };
+    render();
+    window.scrollTo(0, 0);
+  } catch {
+    setStatus(t("status.storageError"), "error");
+  }
+}
+function bindHealth() {
+  const day = app.querySelector("#healthDay");
+  if (!day) return;
+  const buttons = app.querySelectorAll('[data-do="healthRead"],[data-do="healthWrite"]');
+  for (const button of buttons)
+    button.onclick = async () => {
+      const date = day.value, write = button.dataset.do === "healthWrite", entry = state.records.find((r) => r.dt === date);
+      if (!isValidISODate(date) || date > todayLocal()) return setStatus(t("entry.invalidDate"), "error");
+      if (write && (!entry || blocked || conflict)) return setStatus(t("records.noMatch"), "error");
+      if (write && !confirm(
+        date + " \xB7 " + entry.wt + "kg\n" + lang(
+          "\u30D8\u30EB\u30B9\u30B1\u30A2\u306B\u4FDD\u5B58\u3057\u307E\u3059\u304B\uFF1F\u30A2\u30D7\u30EA\u5185\u306E\u524A\u9664\u306F\u30D8\u30EB\u30B9\u30B1\u30A2\u306B\u53CD\u6620\u3055\u308C\u307E\u305B\u3093\u3002",
+          "Save to Health? Deletions here will not remove Health samples."
+        )
+      ))
+        return;
+      buttons.forEach((b) => b.disabled = true);
+      try {
+        const result = await RainbowDevice.health({ date, write, weight: entry?.wt });
+        if (write)
+          return setStatus(
+            result.duplicate ? lang("\u540C\u3058\u65E5\u306E\u540C\u3058\u4F53\u91CD\u306F\u767B\u9332\u6E08\u307F\u3067\u3059\u3002", "Already recorded on this date.") : lang("\u30D8\u30EB\u30B9\u30B1\u30A2\u306B\u4FDD\u5B58\u3057\u307E\u3057\u305F\u3002", "Saved to Health.")
+          );
+        if (!day.isConnected) return;
+        if (!result.values?.length)
+          return setStatus(
+            lang(
+              "\u30C7\u30FC\u30BF\u304C\u306A\u3044\u304B\u3001\u8A31\u53EF\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002\u624B\u5165\u529B\u3092\u4F7F\u3048\u307E\u3059\u3002",
+              "No data or access. Manual entry is available."
+            )
+          );
+        importSession++;
+        previewImport(
+          result.values.slice().reverse().map((wt) => ({ dt: date, wt })),
+          [],
+          void 0,
+          void 0,
+          "Health"
+        );
+      } catch {
+        setStatus(
+          lang(
+            "\u30D8\u30EB\u30B9\u30B1\u30A2\u306E\u5229\u7528\u53EF\u5426\u3068\u8A31\u53EF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u624B\u5165\u529B\u3092\u4F7F\u3048\u307E\u3059\u3002",
+            "Check Health availability and permission. Manual entry is available."
+          ),
+          "error"
+        );
+      } finally {
+        buttons.forEach((b) => b.disabled = false);
+      }
+    };
+}
+function deviceControls() {
+  if (!isNativePlatform) return "";
+  return `<section class="panel options7"><h2>${lang("\u30D8\u30EB\u30B9\u30B1\u30A2", "Apple Health")}</h2>
+    <p>${lang(
+    "\u672C\u4EBA\u304C\u9078\u3093\u3060\u65E5\u3060\u3051\u4F53\u91CD\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3059\u3002\u66F8\u8FBC\u306F\u5225\u64CD\u4F5C\u3067\u3059\u3002\u91CD\u8907\u78BA\u8A8D\u306E\u305F\u3081\u8AAD\u8FBC\u3082\u8981\u6C42\u3057\u307E\u3059\u3002\u8A31\u53EF\u3055\u308C\u306A\u3044\u5834\u5408\u3001\u4ED6\u306E\u30A2\u30D7\u30EA\u306E\u91CD\u8907\u306F\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002\u6642\u523B\u306F\u6B63\u5348\uFF08\u4ECA\u65E5\u306E\u6B63\u5348\u524D\u306F\u73FE\u5728\u6642\u523B\uFF09\u3067\u3059\u3002\u81EA\u52D5\u540C\u671F\u306F\u3042\u308A\u307E\u305B\u3093\u3002",
+    "Read body mass for one day. Export is separate and requests read access for duplicate checking. Without it, duplicates from other apps may be invisible. Entries use noon or the current time if earlier today. No automatic sync."
+  )}</p>
+    <label>${t(
+    "entry.date"
+  )}<input type="date" id="healthDay" value="${todayLocal()}" max="${todayLocal()}"></label>
+    ${cmd("healthRead", "\u8AAD\u8FBC\u3068\u78BA\u8A8D", "Read and preview")}${cmd(
+    "healthWrite",
+    "\u3053\u306E\u65E5\u306E\u4EE3\u8868\u5024\u3092\u66F8\u304D\u51FA\u3059",
+    "Export this day\u2019s reading"
+  )}
+    </section><section class="panel options7"><h2>${lang("\u30A2\u30D7\u30EA\u306E\u30ED\u30C3\u30AF", "App lock")}</h2>
+    <p>${lang(
+    "\u7AEF\u672B\u306E\u8A8D\u8A3C\u3092\u4F7F\u3044\u307E\u3059\u3002\u89E3\u9664\u306B\u306FFace ID\u3001Touch ID\u307E\u305F\u306F\u7AEF\u672B\u306E\u30D1\u30B9\u30B3\u30FC\u30C9\u304C\u5FC5\u8981\u3067\u3059\u3002\u30ED\u30C3\u30AF\u3057\u3066\u3082\u66F8\u304D\u51FA\u3057\u305F\u30D5\u30A1\u30A4\u30EB\u306F\u4FDD\u8B77\u3055\u308C\u307E\u305B\u3093\u3002",
+    "Requires device authentication with Face ID, Touch ID or passcode. Does not protect exported files."
+  )}</p>
+    <label>${lang("\u518D\u8A8D\u8A3C", "Lock again")}<select id="lock7" disabled>
+      ${[
+    [-1, "\u30AA\u30D5", "Off"],
+    [0, "\u3059\u3050\u306B", "Immediately"],
+    [60, "1\u5206\u5F8C", "After 1 minute"],
+    [300, "5\u5206\u5F8C", "After 5 minutes"]
+  ].map(([n, j, e]) => renderOption(n, -1, lang(j, e))).join("")}
+    </select></label></section>`;
+}
+function bindDevice() {
+  const lock = app.querySelector("#lock7");
+  if (lock)
+    RainbowDevice.lockState().then((x) => {
+      lock.value = String(x.enabled ? x.delay : -1);
+      lock.disabled = false;
+      lock.onchange = async () => {
+        lock.disabled = true;
+        try {
+          const delay = +lock.value;
+          await RainbowDevice.setLock({ enabled: delay >= 0, delay: Math.max(0, delay) });
+          setStatus(t("settings.saved"));
+        } catch {
+          setStatus(
+            lang("\u8A8D\u8A3C\u3067\u304D\u305A\u3001\u8A2D\u5B9A\u3092\u7DAD\u6301\u3057\u307E\u3057\u305F\u3002", "Authentication cancelled. Lock unchanged."),
+            "error"
+          );
+        }
+      };
+    }).catch(() => lock.disabled = true);
+  app.querySelector("#deviceSettings")?.addEventListener(
+    "click",
+    () => RainbowDevice.openSettings().catch(() => setStatus(t("reminder.failed"), "error"))
+  );
+  app.querySelector("#testReminder")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      const permission = await LocalNotifications.requestPermissions();
+      if (permission.display !== "granted") return setStatus(t("status.permissionDenied"), "error");
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: 90500,
+            title: lang("\u30C6\u30B9\u30C8\u901A\u77E5", "Test reminder"),
+            body: lang("\u901A\u77E5\u306E\u78BA\u8A8D\u3067\u3059\u3002", "Notification check."),
+            schedule: { at: new Date(Date.now() + 1e4) }
+          }
+        ]
+      });
+      setStatus(lang("10\u79D2\u5F8C\u306E\u30C6\u30B9\u30C8\u901A\u77E5\u30921\u4EF6\u4E88\u7D04\u3057\u307E\u3057\u305F\u3002", "Test reminder scheduled in 10 seconds."));
+    } catch {
+      setStatus(t("reminder.failed"), "error");
+    }
+  });
+  const img = app.querySelector("#ocrImage");
+  if (!img) return;
+  const undo = app.querySelector("#restoreImage7");
+  if (undo)
+    undo.onclick = () => {
+      const original = oldImage;
+      oldImage = "";
+      void readPhoto(original, state.form.imageName);
+    };
+  app.querySelector("#saveArea7")?.addEventListener("click", () => {
+    const name = app.querySelector("#cropName").value.trim();
+    if (!name || !recentRect) return;
+    const { x, y, width, height } = recentRect;
+    optionSave({
+      areas: [{ name, x, y, width, height }, ...(state.settings.areas || []).filter((a) => a.name !== name)].slice(
+        0,
+        10
+      )
+    });
+  });
+  app.querySelectorAll("[data-area7]").forEach((b) => b.onclick = () => transformPhoto(state.settings.areas[+b.dataset.area7]));
+  const overlay = app.querySelector("#ocrBox");
+  let origin;
+  const at = (e) => {
+    const box = img.getBoundingClientRect();
+    return [
+      Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)),
+      Math.max(0, Math.min(1, (e.clientY - box.top) / box.height))
+    ];
+  };
+  img.onpointerdown = (e) => {
+    e.preventDefault();
+    origin = at(e);
+    img.setPointerCapture(e.pointerId);
+  };
+  img.onpointermove = (e) => {
+    if (!origin) return;
+    const [x, y] = at(e);
+    const rect = {
+      x: Math.min(origin[0], x),
+      y: Math.min(origin[1], y),
+      width: Math.abs(origin[0] - x),
+      height: Math.abs(origin[1] - y)
+    };
+    overlay.style.cssText = boxStyle(rect);
+    overlay.hidden = false;
+  };
+  img.onpointercancel = () => {
+    origin = null;
+    render();
+  };
+  img.onpointerup = (e) => {
+    if (!origin) return;
+    const [x, y] = at(e), [a, b] = origin;
+    origin = null;
+    if (Math.abs(a - x) < 0.03 || Math.abs(b - y) < 0.03) return render();
+    void transformPhoto({ x: Math.min(a, x), y: Math.min(b, y), width: Math.abs(x - a), height: Math.abs(y - b) });
+  };
+  app.querySelector("#rotate7").onclick = () => transformPhoto(null);
+}
+function boxStyle(b) {
+  return `left:${100 * b.x}%;top:${100 * b.y}%;width:${100 * b.width}%;height:${100 * b.height}%`;
+}
+async function transformPhoto(rect) {
+  const img = app.querySelector("#ocrImage");
+  if (!img?.naturalWidth) return;
+  const token = ++photoSession;
+  const { naturalWidth: w, naturalHeight: h } = img;
+  const scale = Math.min(1, 1600 / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round((rect ? rect.width * w : h) * scale));
+  canvas.height = Math.max(1, Math.round((rect ? rect.height * h : w) * scale));
+  const ctx = canvas.getContext("2d");
+  if (rect)
+    ctx.drawImage(img, rect.x * w, rect.y * h, rect.width * w, rect.height * h, 0, 0, canvas.width, canvas.height);
+  else {
+    ctx.translate(canvas.width, 0);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(img, 0, 0, canvas.height, canvas.width);
+  }
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
+  if (token !== photoSession) return;
+  if (!blob) return setStatus(t("status.photoNoDetection"), "error");
+  recentRect = rect;
+  await readPhoto(URL.createObjectURL(blob), state.form.imageName, blob, true);
+}
+function dailyReadings(day) {
+  const r = state.records.find((row) => row.dt === day);
+  if (!r) return;
+  const am = r.period === "pm" ? r.alternate : r;
+  const pm = r.period === "pm" ? r : r.alternate;
+  const fields = (k, name, row) => `<fieldset><legend>${name}</legend>
+    <label>kg<input inputmode="decimal" name="${k}Weight" value="${escapeAttr(row?.wt)}"></label>
+    <label>${t("bodyFat.label")}<input inputmode="decimal" name="${k}Fat" value="${escapeAttr(row?.bf)}"></label>
+    <label>${t("entry.note")}<textarea name="${k}Note" maxlength="100">${escapeAttr(row?.note)}</textarea></label>
+    ${row ? `<label class="toggle7"><input type="checkbox" name="${k}Delete">${lang(
+    "\u3053\u306E\u6E2C\u5B9A\u3060\u3051\u524A\u9664",
+    "Remove only this reading"
+  )}</label>` : ""}
+    <label class="toggle7"><input type="radio" name="main" value="${k}" ${k === (r.period || "am") ? "checked" : ""}>${lang("\u30B0\u30E9\u30D5\u3068\u96C6\u8A08\u306E\u4EE3\u8868\u5024", "Use for charts and totals")}</label></fieldset>`;
+  openSheet(
+    day,
+    `<p>${lang(
+      "\u6642\u523B\u672A\u8A2D\u5B9A\u306E\u8A18\u9332\u306F\u671D\u6B04\u306B\u8868\u793A\u3057\u307E\u3059\u3002\u65E5\u4ED8\u3054\u3068\u306B\u4EE3\u8868\u5024\u30921\u4EF6\u9078\u3073\u307E\u3059\u3002CSV\u30FBExcel\u306B\u306F\u4EE3\u8868\u5024\u3060\u3051\u3092\u66F8\u304D\u51FA\u3057\u307E\u3059\u3002",
+      "Unassigned entries start in the morning field. Choose one daily reading for charts, CSV and Excel."
+    )}</p>` + fields("am", lang("\u671D", "Morning"), am) + fields("pm", lang("\u591C", "Evening"), pm),
+    t("records.update"),
+    (data) => {
+      if (!state.records.includes(r)) return t("status.storageError");
+      const readings = {};
+      for (const [k, old] of [
+        ["am", am],
+        ["pm", pm]
+      ]) {
+        if (data.has(k + "Delete")) continue;
+        const raw = data.get(k + "Weight"), note = data.get(k + "Note"), bf = data.get(k + "Fat");
+        if (!raw && !old && !note && !bf) continue;
+        const weight = validateWeight(raw), fat = validateBodyFat(bf);
+        if (!weight.valid || !fat.valid) return t(weight.error || fat.error);
+        const same = old?.wt === weight.weight;
+        readings[k] = {
+          wt: weight.weight,
+          bf: fat.bodyFat,
+          note,
+          source: same ? old.source : "manual",
+          bmi: same ? old.bmi : calculateBMI(weight.weight, heightFor(day)),
+          imageName: same ? old.imageName : "",
+          createdAt: old?.createdAt ?? null
+        };
+      }
+      const main = data.get("main");
+      if (!readings[main])
+        return lang("\u6B8B\u3059\u6E2C\u5B9A\u3092\u4EE3\u8868\u5024\u306B\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Select a remaining reading as the daily value.");
+      if ((data.has("amDelete") || data.has("pmDelete")) && !confirm(lang("\u6307\u5B9A\u3057\u305F\u6E2C\u5B9A\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F", "Remove the selected reading?")))
+        return t("camera.cancel");
+      const next = {
+        ...r,
+        ...readings[main],
+        period: main,
+        alternate: readings[main === "am" ? "pm" : "am"] ?? null
+      };
+      delete next.versions;
+      if (!commitRecords(state.records.map((row) => row === r ? revision(r, next) : row)))
+        return t("status.storageError");
+      showUndoSnackbar(t("records.updated"));
+    }
+  );
+}
+function trashPanel() {
+  const trash = (state.transfer.trash || []).filter((item) => item.expires > todayLocal());
+  return `<details class="options7"><summary>${lang("\u524A\u9664\u6E08\u307F\u306E\u8A18\u9332", "Recently deleted")} (${trash.length})</summary>
+  ${flag("keepTrash", "\u524A\u9664\u3057\u305F\u8A18\u9332\u30927\u65E5\u9593\u4FDD\u7BA1", "Keep deleted entries for seven days")}
+  <p class="helper">${lang(
+    "\u671F\u9650\u3092\u904E\u304E\u305F\u8A18\u9332\u306F\u6B21\u56DE\u8D77\u52D5\u6642\u306B\u6D88\u53BB\u3057\u307E\u3059\u3002\u8A2D\u5B9A\u3092\u30AA\u30D5\u306B\u3057\u3066\u3082\u4FDD\u7BA1\u4E2D\u306E\u5206\u306F\u671F\u9650\u307E\u3067\u6B8B\u308A\u307E\u3059\u3002",
+    "Expired items are removed at next launch. Turning this off does not erase previously retained items."
+  )}</p>
+  ${trash.map(
+    (item) => `<p>${escapeAttr(detailsText(item.row))} \xB7 ${lang("\u671F\u9650", "Expires")} ${escapeAttr(item.expires)}
+  <button class="chip" type="button" data-recover="${state.transfer.trash.indexOf(item)}">${lang(
+      "\u5FA9\u5143",
+      "Restore"
+    )}</button></p>`
+  ).join("")}
+  ${trash.length ? cmd("emptyTrash", "\u4FDD\u7BA1\u5206\u3092\u5B8C\u5168\u6D88\u53BB", "Permanently delete retained records") : ""}</details>`;
+}
+function removeWithTrash(next) {
+  if (!state.settings.keepTrash) return commitRecords(next);
+  const keep = new Set(next.map((r) => r.dt));
+  const removed = state.records.filter((r) => !keep.has(r.dt)).map((row) => ({ row, expires: shift(todayLocal(), 7) }));
+  return commitRecords(next, null, null, {
+    ...state.transfer,
+    trash: [...removed, ...state.transfer.trash || []]
+  });
+}
+function removeExpired() {
+  const trash = state.transfer.trash;
+  if (!Array.isArray(trash)) return;
+  const keep = trash.filter((item) => item.expires > todayLocal());
+  if (keep.length !== trash.length) updateTransfer({ trash: keep });
+}
+function reportMenu() {
+  if (!state.records.length) return "";
+  return `<section class="panel options7"><h2>${lang("\u632F\u308A\u8FD4\u308A", "Review")}</h2>
+    <p class="helper">${lang(
+    "\u5168\u8A18\u9332\u3092\u96C6\u8A08 \xB7 \u65E5\u4ED8\u3092\u62BC\u3059\u3068\u5C65\u6B74\u3078\u79FB\u52D5\u3057\u307E\u3059\u3002",
+    "All records. Tap a date to open history."
+  )}</p>
+    ${cmd("rest7", "\u4F11\u307F\u306E\u4E88\u5B9A\u3068\u7D99\u7D9A\u8A18\u9332", "Planned rest and streaks")}${cmd(
+    "periods",
+    "2\u671F\u9593\u306E\u6BD4\u8F03\u30FB\u6A2A\u3070\u3044\u306E\u691C\u7D22",
+    "Compare intervals and find stable periods"
+  )}
+    ${cmd("recap", "\u671F\u9593\u306E\u307E\u3068\u3081\u30FB\u9031\u30E1\u30E2", "Period summary and weekly notes")}
+    ${[
+    ["details", "\u6E2C\u5B9A\u6642\u523B\u30FB\u76EE\u6A19\u30FB\u5E73\u5747\u306E\u4EA4\u5DEE", "Time, goals and crossings"],
+    ["month", "\u6708\u30FB\u56DB\u534A\u671F\u30FB\u5E74\u5225", "Months and quarters"],
+    ["week", "\u9031\u30FB\u66DC\u65E5", "Weeks and weekdays"],
+    ["changes", "\u5909\u5316\u91CF\u3068\u3070\u3089\u3064\u304D", "Changes and variation"],
+    ["notes", "\u30E1\u30E2\u30FB\u30BF\u30B0\u30FB\u5165\u529B\u6642\u523B", "Notes, tags and times"],
+    ["habits", "\u7D99\u7D9A\u3068\u7BC0\u76EE", "Habits and milestones"]
+  ].map(([k, j, e]) => `<details data-report="${k}"><summary>${lang(j, e)}</summary><div></div></details>`).join("")}
+  </section>`;
+}
+function bindReports() {
+  app.querySelectorAll("[data-report]").forEach(
+    (el) => el.ontoggle = () => {
+      const where = el.lastElementChild;
+      if (!el.open) {
+        where.replaceChildren();
+        return;
+      }
+      const tables = reportTables(
+        state.records,
+        el.dataset.report,
+        todayLocal(),
+        lang,
+        (i) => t("day." + i),
+        state.settings
+      );
+      const available = new Set(state.records.map((r) => r.dt));
+      const cell = (x) => available.has(x) ? `<button type="button" class="chip" data-review-day="${x}">${x}</button>` : escapeAttr(x);
+      where.innerHTML = tables.map(
+        ({ title, labels, data }) => `<div class="scroll7"><table>
+      <caption>${escapeAttr(title)}</caption>
+      <thead><tr>${labels.map((k) => `<th scope="col">${escapeAttr(k)}</th>`).join("")}</tr></thead>
+      <tbody>${data.map((row) => `<tr>${row.map((v) => `<td>${cell(v)}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table></div>`
+      ).join("") || `<p>${t("summary.noData")}</p>`;
+      if (el.dataset.report === "month") {
+        const months = splitHistory(state.records);
+        const maximum = Math.max(...months.map((m) => m.avg));
+        where.insertAdjacentHTML(
+          "afterbegin",
+          `<details><summary>${lang("\u6708\u5E73\u5747\u3068\u7BC4\u56F2", "Monthly means and ranges")}</summary>${months.map(
+            (m) => `<p>${m.month} \xB7 ${m.avg} kg <meter max="${maximum}" value="${m.avg}"></meter> ${m.min} \u2013 ${m.max}</p>`
+          ).join("")}</details>`
+        );
+      }
+      if (el.dataset.report === "habits") {
+        const timeline = where.querySelector("table"), years = [...new Set(state.records.map((r) => r.dt.slice(0, 4)))];
+        timeline.insertAdjacentHTML(
+          "beforebegin",
+          `<label>${lang("\u7BC0\u76EE\u306E\u5E74", "Year")}<select>${renderOption("", "", lang("\u3059\u3079\u3066", "All"))}${years.map((y) => renderOption(y, "", y)).join("")}</select></label>`
+        );
+        where.querySelector("select").onchange = (e) => timeline.querySelectorAll("tbody tr").forEach((tr) => tr.hidden = !tr.cells[1].textContent.startsWith(e.target.value));
+      }
+      if (el.dataset.report === "changes") {
+        const bins = [...where.querySelectorAll("table")].filter(
+          (table) => table.caption.textContent.startsWith(lang("\u4F53\u91CD\u5206\u5E03", "Distribution"))
+        );
+        if (bins.length === 2) {
+          bins[1].hidden = true;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "chip";
+          button.textContent = "0.5 \u2194 1 kg";
+          bins[0].before(button);
+          button.onclick = () => bins.forEach((table) => table.hidden = !table.hidden);
+        }
+      }
+      if (el.dataset.report === "notes") where.insertAdjacentHTML("beforeend", renderRecordingTime());
+      if (el.dataset.report === "changes") where.insertAdjacentHTML("beforeend", renderDataHealth());
+      where.onclick = (e) => {
+        if (e.target.dataset.reviewDay) showHistoryDay(e.target.dataset.reviewDay);
+      };
+    }
+  );
+}
+function previewTheme() {
+  const old = document.body.dataset.theme;
+  openSheet(
+    lang("\u914D\u8272\u30D7\u30EC\u30D3\u30E5\u30FC", "Theme preview"),
+    `<select id="previewTheme">${THEME_LIST.map(({ id }) => renderOption(id, old, t("settings.theme." + id))).join(
+      ""
+    )}</select>
+  <div class="panel">${lang("\u6587\u5B57\u306E\u898B\u3048\u65B9", "Text preview")} \xB7 65.0 kg
+  ${miniLine([{ wt: 66 }, { wt: 65 }, { wt: 65.5 }, { wt: 65 }], "wt", t("section.chart"))}</div>`,
+    lang("\u9069\u7528", "Apply"),
+    () => {
+      const theme = document.querySelector("#previewTheme").value;
+      if (!optionSave({ theme, autoTheme: false })) return t("status.storageError");
+    }
+  );
+  const select = document.querySelector("#previewTheme");
+  select.onchange = () => document.body.dataset.theme = select.value;
+  const watch = new MutationObserver(() => {
+    if (select.isConnected) return;
+    document.body.dataset.theme = state.settings.theme;
+    applySystemTheme();
+    watch.disconnect();
+  });
+  watch.observe(document.body, { childList: true });
+}
+function homeReview() {
+  const rows = state.records, last = rows.at(-1), prev = rows.at(-2), today = todayLocal();
+  const week = new Map(rows.slice(-7).map((r) => [r.dt, r.wt]));
+  const goal = state.settings.logOnly || state.settings.noGoal ? null : validateWeight(state.settings.goalWeight).weight;
+  const cm = Number(state.profile.heightCm);
+  const missing = lang("\u672A\u8A08\u6E2C", "No reading");
+  return `<details class="options7"><summary>${lang("\u8A18\u9332\u306E\u6982\u8981", "Overview")} \xB7 ${recordCount(
+    rows.length
+  )}</summary>
+    <p>${last ? last.dt + " \xB7 " + formatWeight(last.wt) : missing} \xB7 \xB1 ${prev ? signedWeight(last.wt - prev.wt) : missing}</p>
+    ${Array.from({ length: 7 }, (_, i) => {
+    const date = shift(today, i - 6), w = week.get(date);
+    return `<div>${date} \xB7 ${w ? formatWeight(w) : missing} ${w ? `<meter max="${Math.max(...week.values())}" value="${w}"></meter>` : ""}</div>`;
+  }).join("")}
+    ${cm && !state.settings.logOnly ? `<p>BMI \xD7 (${cm} cm / 100)\xB2 \xB7 ${[18.5, 25, 30].map((k) => k + " \u2192 " + (k * (cm / 100) ** 2).toFixed(2) + "kg").join(" / ")}</p>` : ""}
+    ${goal && last ? `<p>${last.wt}kg \u2192 ${Number(goal)}kg \xB7 ${signedWeight(goal - last.wt)} \xB7 ${goal === last.wt ? lang("\u540C\u3058", "Equal") : goal > last.wt ? lang("\u5897\u91CF\u65B9\u5411", "Higher") : lang("\u6E1B\u91CF\u65B9\u5411", "Lower")}</p>` : ""}
+    ${last && !state.settings.logOnly ? cmd("plans", "\u76EE\u6A19\u6848\u3068\u671F\u9650\u3092\u8A66\u7B97", "Compare goal scenarios") : ""}
+  </details>`;
+}
+function comparePlans() {
+  const today = todayLocal(), weight = state.records.at(-1).wt;
+  openSheet(
+    lang("\u76EE\u6A19\u6848\u306E\u6BD4\u8F03", "Compare goals"),
+    `<p>${weight} kg \xB7 ${lang(
+      "\u4ECA\u65E5\u304B\u3089\u306E\u5358\u7D14\u8A08\u7B97\u3067\u3059\u3002\u4E88\u6E2C\u3084\u63A8\u5968\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u4FDD\u5B58\u3055\u308C\u307E\u305B\u3093\u3002",
+      "Arithmetic from today only. No prediction or recommendation. Not saved."
+    )}</p>${["A", "B"].map(
+      (k) => `<fieldset><legend>${k}</legend><label>kg<input type="number" step=".01" min="20" max="300"></label><label>${lang(
+        "\u671F\u9650",
+        "Deadline"
+      )}<input type="date" min="${shift(today, 1)}"></label><output></output></fieldset>`
+    ).join("")}`,
+    lang("\u9589\u3058\u308B", "Close"),
+    () => {
+    }
+  );
+  document.querySelectorAll("dialog fieldset").forEach(
+    (f) => f.oninput = () => {
+      const [target, end] = f.querySelectorAll("input"), days = daysBetween(today, end.value), difference = +target.value - weight;
+      f.querySelector("output").textContent = target.value && target.validity.valid && days > 0 ? signedWeight(difference) + " / " + days + t("sht.days") + " \xB7 " + (difference / days).toFixed(3) + " kg/" + lang("\u65E5", "day") : "\u2014";
+    }
+  );
+}
+function calendarTools() {
+  const months = splitHistory(state.records).reverse();
+  if (!months.length) return "";
+  return `<details class="options7"><summary>${lang(
+    "\u8A18\u9332\u306E\u3042\u308B\u6708\u30FB\u753B\u50CF\u4FDD\u5B58",
+    "Recorded months and images"
+  )}</summary>
+    ${[...groups(months, (r) => r.month.slice(0, 4))].map(
+    ([year, list]) => `<details><summary>${year}</summary>${list.map(
+      (m) => `<button type="button" class="chip" data-month7="${m.month}">${m.month} \xB7 ${recordCount(
+        m.n
+      )}</button>`
+    ).join("")}</details>`
+  ).join("")}
+    ${cmd("monthPNG", "\u3053\u306E\u6708\u306E\u8A18\u9332\u65E5\u3092\u753B\u50CF\u4FDD\u5B58\uFF08\u4F53\u91CD\u306A\u3057\uFF09", "Save month without weight")}
+    ${cmd("yearPNG", "\u3053\u306E\u5E74\u306E\u8A18\u9332\u65E5\u3092\u753B\u50CF\u4FDD\u5B58\uFF08\u4F53\u91CD\u306A\u3057\uFF09", "Save year without weight")}
+    ${flag("tagColors", "\u5148\u982D\u306E\u30BF\u30B0\u3067\u8272\u5206\u3051\u30FB\u500B\u6570\u8868\u793A", "Color by first tag and show count")}
+  </details>`;
+}
+function calendarImage(yearly) {
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+  const recorded = new Set(state.records.map((r) => r.dt));
+  canvas.width = yearly ? 1404 : 468;
+  canvas.height = yearly ? 1760 : 440;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = "center";
+  ctx.font = "bold 22px system-ui";
+  for (let i = 0; i < (yearly ? 12 : 1); i++) {
+    const m = yearly ? i : calendarMonth, month = calendarYear + "-" + String(m + 1).padStart(2, "0");
+    const x = i % 3 * 468 + 42, y = Math.floor(i / 3) * 440 + 42, start = +!!state.settings.mondayFirst;
+    ctx.fillStyle = "#223145";
+    ctx.fillText(month, x + 192, y);
+    for (let j = 0; j < 7; j++) ctx.fillText(t("day." + (j + start) % 7), x + j * 64, y + 46, 60);
+    const offset = (new Date(calendarYear, m, 1).getDay() + 7 - start) % 7;
+    for (let d = 1; d <= new Date(calendarYear, m + 1, 0).getDate(); d++) {
+      const pos = offset + d - 1, left = x + pos % 7 * 64, top = y + 96 + Math.floor(pos / 7) * 54;
+      const hit = recorded.has(month + "-" + String(d).padStart(2, "0"));
+      ctx.fillStyle = hit ? "#3844ab" : "#eeeeff";
+      ctx.fillRect(left - 27, top - 32, 54, 46);
+      ctx.fillStyle = hit ? "#fff" : "#333";
+      ctx.fillText(d, left, top);
+    }
+  }
+  canvas.toBlob((blob) => {
+    if (blob)
+      downloadFile(blob, "calendar.png", "image/png").catch((e) => {
+        if (e.name !== "AbortError") setStatus(t("share.error"), "error");
+      });
+  });
+}
+function bindExtras() {
+  const on = (key, fn) => {
+    const button = app.querySelector(`[data-do="${key}"]`);
+    if (button) button.onclick = fn;
+  };
+  on("snooze7", async () => {
+    if (savingReminder) return;
+    const s = state.settings, at = new Date(Date.now() + 18e5);
+    const day = (d) => Number.isFinite(s.fixedOffset) ? new Date(d.getTime() - s.fixedOffset * 6e4).toISOString().slice(0, 10) : [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join(
+      "-"
+    );
+    const prefs = { ...s, snoozeDay: day(at), snoozeAt: at.toISOString() };
+    if (day(at) !== day(/* @__PURE__ */ new Date()) || upcoming(s.reminderTime, {
+      ...prefs,
+      recorded: state.records.at(-1)?.dt === todayLocal()
+    })[0]?.at.getTime() !== at.getTime())
+      return setStatus(lang("\u4ECA\u65E5\u306F\u4E88\u7D04\u3067\u304D\u307E\u305B\u3093\u3002", "No eligible slot today."), "error");
+    savingReminder = true;
+    try {
+      await queueReminder(true, s.reminderTime, s.skipRecorded, false, prefs);
+      if (!optionSave({ snoozeDay: prefs.snoozeDay, snoozeAt: prefs.snoozeAt }, false)) throw Error("storage");
+    } catch {
+      await restoreReminder().catch(() => {
+      });
+      setStatus(t("reminder.failed"), "error");
+    } finally {
+      savingReminder = false;
+      render();
+    }
+  });
+  on("protected7", () => {
+    openSheet(
+      lang("\u6697\u53F7\u5316\u3057\u3066\u4FDD\u5B58", "Export protected JSON"),
+      `<label>${lang(
+        "\u30D1\u30B9\u30D5\u30EC\u30FC\u30BA\uFF0812\u6587\u5B57\u4EE5\u4E0A\uFF09",
+        "Passphrase (12 or more characters)"
+      )}<input required type="password" autocomplete="new-password" name="phrase" minlength="12"></label><label>${lang(
+        "\u3082\u3046\u4E00\u5EA6\u5165\u529B",
+        "Repeat"
+      )}<input required type="password" name="repeat" autocomplete="new-password"></label>`,
+      lang("\u4FDD\u5B58", "Save"),
+      (fields) => {
+        if (fields.get("phrase") !== fields.get("repeat")) return lang("\u5165\u529B\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093", "Values must match");
+        void exportData(fields.get("phrase"));
+      }
+    );
+  });
+  app.querySelectorAll("[data-diff7]").forEach(
+    (b) => b.onclick = () => {
+      const entries = state.transfer.log[+b.dataset.diff7].result;
+      const existing = new Set(state.records.map((r) => r.dt));
+      openSheet(
+        lang("\u53D6\u8FBC\u7D50\u679C", "Import result"),
+        [lang("\u8FFD\u52A0", "Added"), lang("\u7F6E\u63DB", "Replaced"), lang("\u7DAD\u6301", "Kept")].map((name, i) => {
+          const dates = entries.filter((v) => Array.isArray(v) && v[1] === i && isValidISODate(v[0])).map((v) => v[0]);
+          return `<details><summary>${name} \xB7 ${dates.length}</summary>${dates.map(
+            (d) => `<button class="chip" type="button" data-jump7="${d}" ${existing.has(d) ? "" : "disabled"}>${d}</button>`
+          ).join("")}</details>`;
+        }).join(""),
+        lang("\u9589\u3058\u308B", "Close"),
+        () => {
+        }
+      );
+      document.querySelectorAll("dialog [data-jump7]").forEach(
+        (el) => el.onclick = () => {
+          document.querySelector("dialog [data-cancel]").click();
+          showHistoryDay(el.dataset.jump7);
+        }
+      );
+    }
+  );
+  on("snapshot7", () => {
+    const copies = state.transfer.copies || [];
+    if (!state.records.length) return setStatus(t("records.empty"), "error");
+    if (copies.length >= Number(state.settings.copyLimit || 1))
+      return setStatus(
+        lang("\u4E0A\u9650\u3067\u3059\u3002\u4E0D\u8981\u306A\u63A7\u3048\u3092\u9078\u3093\u3067\u524A\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Limit reached. Delete an unwanted copy first."),
+        "error"
+      );
+    if (!updateTransfer({ copies: [backupPayload(state, "records"), ...copies] }))
+      return setStatus(t("status.storageError"), "error");
+    render();
+  });
+  app.querySelectorAll("[data-copy7]").forEach(
+    (b) => b.onclick = () => {
+      const entry = state.transfer.copies[+b.dataset.copy7];
+      if (inspectBackup(entry) !== "ok") return setStatus(t("import.invalid"), "error");
+      previewImport(entry.records, [], void 0, void 0, "JSON");
+    }
+  );
+  app.querySelectorAll("[data-remove-copy]").forEach(
+    (b) => b.onclick = () => {
+      if (!confirm(lang("\u9078\u3093\u3060\u63A7\u3048\u3092\u524A\u9664\u3057\u307E\u3059\u304B\uFF1F", "Delete this local copy?"))) return;
+      if (!updateTransfer({ copies: state.transfer.copies.filter((_, i) => i !== +b.dataset.removeCopy) }))
+        return setStatus(t("status.storageError"), "error");
+      render();
+    }
+  );
+  bindFiles7(on);
+  on("plans", comparePlans);
+  on("periods", openIntervals);
+  on("recap", openRecap);
+  on("monthPNG", () => calendarImage(false));
+  on("yearPNG", () => calendarImage(true));
+  app.querySelectorAll("[data-month7]").forEach(
+    (b) => b.onclick = () => {
+      const [year, month] = b.dataset.month7.split("-");
+      calendarYear = +year;
+      calendarMonth = +month - 1;
+      render();
+    }
+  );
+  const yearFrom = app.querySelector("#yearFrom");
+  if (yearFrom)
+    yearFrom.onchange = () => {
+      if (!yearFrom.value) return;
+      recordDateFrom = yearFrom.value + "-01";
+      recordDateTo = shift(+yearFrom.value.slice(0, 4) + 1 + recordDateFrom.slice(4), -1);
+      pageIndex = 0;
+      render();
+    };
+  on("tagNotes", () => {
+    if (!extraFilters.tagQuery?.trim())
+      return setStatus(lang("\u30BF\u30B0\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Specify a tag."), "error");
+    const text = matchingRecords().map((r) => r.dt + "	" + (r.note || "")).join("\n");
+    if (!text) return setStatus(t("records.noMatch"), "error");
+    openSheet(
+      lang("\u65E5\u4ED8\u3068\u30E1\u30E2\u306E\u307F", "Dates and notes only"),
+      `<textarea readonly rows="8">${escapeAttr(text)}</textarea>`,
+      lang("\u4FDD\u5B58", "Save"),
+      () => {
+        downloadFile(text, "notes.txt", "text/plain").catch(() => setStatus(t("share.error"), "error"));
+      }
+    );
+  });
+}
+function openIntervals() {
+  const today = todayLocal();
+  openSheet(
+    lang("2\u671F\u9593\u306E\u6BD4\u8F03", "Compare two intervals"),
+    `<fieldset id="interval7">
+    ${["A", "B"].map((k, i) => `<label>${k}<input type="date" max="${today}" value="${shift(today, -13 + 7 * i)}"></label>`).join("")}
+    <label>${lang("\u65E5\u6570", "Days")}<input type="number" min="2" max="365" value="7"></label>
+    <label>${lang(
+      "\u6700\u5927\u5909\u52D5\u5E45",
+      "Max spread"
+    )} kg<input type="number" step=".01" min="0" value="0.5"></label></fieldset>
+    <div id="intervalResult" aria-live="polite"></div>`,
+    lang("\u9589\u3058\u308B", "Close"),
+    () => {
+    }
+  );
+  const box = document.querySelector("#interval7"), result = document.querySelector("#intervalResult");
+  box.onchange = () => {
+    const [a, b, n, limit] = Array.from(box.querySelectorAll("input"), (el) => el.value);
+    if (!a || !b || !n || !limit || box.querySelector(":invalid")) {
+      result.textContent = "\u2014";
+      return;
+    }
+    const ranges = periodComparison(state.records, a, b, +n);
+    const stable = stableRanges(state.records, +n, +limit);
+    result.innerHTML = (Math.abs(daysBetween(a, b)) < +n ? lang("\u671F\u9593\u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059", "Intervals overlap") : "") + ranges.map(
+      ({ from, to, count, mean, delta }) => `<p>${from} \u2192 ${to} \xB7 ${recordCount(count)} \xB7 ${t("chart.avg")} ${mean ?? "\u2014"} kg \xB7 \u0394 ${delta} kg</p>`
+    ).join("") + `<details><summary>${lang("\u5168\u8A18\u9332\u306E\u3046\u3061\u6B20\u6E2C\u304C\u306A\u304F\u6307\u5B9A\u5E45\u4EE5\u5185", "All complete intervals within spread")} \xB7 ${stable.length}</summary>${stable.map(([start, end, value]) => `<p>${start} \u2192 ${end} \xB7 ${value} kg</p>`).join("")}</details>`;
+  };
+  box.onchange();
+}
+function openRecap() {
+  const rows = matchingRecords(), months = groups(rows, (r) => r.dt.slice(0, 7)), weeks = groups(state.records, (r) => monday(r.dt));
+  const notes = state.settings.weekNotes || {};
+  openSheet(
+    lang("\u632F\u308A\u8FD4\u308A", "Review"),
+    `<label>${lang("\u5C65\u6B74\u306E\u7D5E\u308A\u8FBC\u307F\u7BC4\u56F2", "History selection")}<select id="recapPeriod">${renderOption(
+      "",
+      "",
+      lang("\u5168\u671F\u9593", "Full range")
+    )}${[...months.keys()].reverse().map((m) => renderOption(m, "", m)).join("")}</select></label>
+    <label>${lang("\u5171\u6709\u6587\uFF08\u7DE8\u96C6\u53EF\uFF09", "Editable summary")}<textarea id="recapText" rows="5"></textarea></label>
+    <button class="chip" id="saveRecap" type="button">${lang("\u30C6\u30AD\u30B9\u30C8\u3092\u4FDD\u5B58", "Save text")}</button>
+    <hr><label>${lang("\u9031\u306E\u958B\u59CB\u65E5\uFF08\u6708\u66DC\uFF09", "Week starting Monday")}<select id="week7" name="week">${[
+      ...weeks.keys()
+    ].reverse().map((d) => renderOption(d, "", d)).join("")}</select></label>
+    <p id="weekInfo"></p><label>${lang(
+      "\u9031\u30E1\u30E2",
+      "Week note"
+    )}<textarea id="weeklyNote" name="note" maxlength="400"></textarea></label>`,
+    lang("\u9031\u30E1\u30E2\u3092\u4FDD\u5B58", "Save week note"),
+    (fields) => {
+      const next = { ...notes }, day = fields.get("week"), text2 = fields.get("note").trim();
+      if (text2) next[day] = text2;
+      else delete next[day];
+      if (!optionSave({ weekNotes: next }, false)) return t("status.storageError");
+    }
+  );
+  const select = document.querySelector("#recapPeriod"), text = document.querySelector("#recapText"), week = document.querySelector("#week7"), note = document.querySelector("#weeklyNote");
+  const summary = (list) => list?.length ? `${list[0].dt} \u2192 ${list.at(-1).dt}
+${recordCount(list.length)} \xB7 ${list[0].wt} kg \u2192 ${list.at(-1).wt} kg
+${t("chart.avg")} ${avg(list.map((r) => r.wt))} kg` : "";
+  select.onchange = () => text.value = summary(select.value ? months.get(select.value) : rows);
+  week.onchange = () => {
+    note.value = notes[week.value] || "";
+    document.querySelector("#weekInfo").textContent = summary(weeks.get(week.value));
+  };
+  document.querySelector("#saveRecap").onclick = () => {
+    if (text.value)
+      downloadFile(text.value, "summary.txt", "text/plain").catch(() => setStatus(t("share.error"), "error"));
+  };
+  select.onchange();
+  week.onchange();
+}
+function previewDelimited(text, options, kind = "CSV") {
+  const parse = (mapping) => {
+    const data = parseCSVImport(text, { ...options, mapping });
+    previewImport(data.records, data.errors, void 0, void 0, kind);
+  };
+  if (!app.querySelector("#mapColumns")?.checked) return parse();
+  const header = parseCSVImport(text, { headerOnly: true });
+  if (!Array.isArray(header) || header.length > 128) return setStatus(t("import.invalid"), "error");
+  const previous = state.settings.columnPreset;
+  const match = previous && JSON.stringify(previous.header) === JSON.stringify(header);
+  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note"];
+  const labels = ["date", "weight", "bmi", "bodyfat", "source", "note"];
+  const all = header.map((h, i) => {
+    const selected = match ? previous.mapping[i] : labels.find((v, j) => v === h.toLowerCase() || t("export.header." + fields[j]) === h);
+    return `<label>${i + 1} \xB7 ${escapeAttr(h)}<select name="map">${renderOption(
+      "-",
+      selected,
+      lang("\u7121\u8996", "Ignore")
+    )}${labels.map((v, j) => renderOption(v, selected, t("export.header." + fields[j]))).join("")}</select></label>`;
+  }).join("");
+  openSheet(
+    lang("\u5217\u306E\u5BFE\u5FDC", "Map columns"),
+    (previous && !match ? lang("\u4FDD\u5B58\u6E08\u307F\u3068\u898B\u51FA\u3057\u304C\u7570\u306A\u308A\u307E\u3059\u3002", "Headers differ from the saved mapping.") : "") + all + `<label class="toggle7"><input name="save" type="checkbox">${lang(
+      "\u898B\u51FA\u3057\u3068\u5BFE\u5FDC\u3092\u7AEF\u672B\u306B\u4FDD\u5B58",
+      "Save headers and mapping locally"
+    )}</label>`,
+    lang("\u78BA\u8A8D", "Preview"),
+    (data) => {
+      const mapping = data.getAll("map");
+      if (!mapping.includes("date") || !mapping.includes("weight") || labels.some((v) => mapping.filter((x) => v === x).length > 1))
+        return t("import.invalid");
+      options.headerPounds = /\(lb\)/i.test(header[mapping.indexOf("weight")]);
+      if (data.has("save") && !optionSave({ columnPreset: { header, mapping } }, false))
+        return t("status.storageError");
+      queueMicrotask(() => parse(mapping));
+    }
+  );
+}
+function bindFiles7(on) {
+  const book = app.querySelector("#book7"), multi = app.querySelector("#multi7");
+  if (!book) return;
+  book.onchange = async () => {
+    const file = book.files[0];
+    book.value = "";
+    if (!file) return;
+    const session = ++importSession;
+    try {
+      if (file.size > 16 * 1024 * 1024) throw Error("size");
+      const { workbookSheets } = await import("./excel.js");
+      const sheets = workbookSheets(await file.arrayBuffer());
+      if (session !== importSession || !book.isConnected) return;
+      if (!sheets.length) throw Error("empty");
+      openSheet(
+        lang("\u30B7\u30FC\u30C8\u3092\u9078\u629E", "Select worksheet"),
+        `<select name="sheet" aria-label="Sheet">${sheets.map((s, i) => renderOption(i, 0, escapeAttr(s.name))).join("")}</select>`,
+        lang("\u78BA\u8A8D", "Preview"),
+        (data) => {
+          try {
+            const csv = sheets[+data.get("sheet")].csv();
+            if (!csv) return t("import.empty");
+            queueMicrotask(() => previewDelimited(csv, importOptions(), "Excel"));
+          } catch {
+            return t("import.invalid");
+          }
+        }
+      );
+    } catch {
+      setStatus(t("import.invalid"), "error");
+    }
+  };
+  multi.onchange = async () => {
+    const files = Array.from(multi.files);
+    multi.value = "";
+    if (!files.length) return;
+    const session = ++importSession;
+    try {
+      if (files.reduce((a, b) => a + b.size, 0) > 16 * 1024 * 1024) throw Error("size");
+      const options = importOptions(), records = [], errors = [];
+      for (const [i, file] of files.entries()) {
+        const data = parseCSVImport(
+          new TextDecoder(options.encoding, { fatal: true }).decode(await file.arrayBuffer()),
+          options
+        );
+        records.push(...data.records);
+        errors.push(...data.errors.map((s) => i + 1 + " " + s));
+      }
+      if (session === importSession && multi.isConnected)
+        previewImport(records, errors, void 0, void 0, "CSV");
+    } catch {
+      setStatus(t("import.invalid"), "error");
+    }
+  };
+  on("year7", () => {
+    const years = groups(matchingRecords(), (r) => r.dt.slice(0, 4));
+    if (!years.size) return setStatus(t("records.empty"), "error");
+    openSheet(
+      lang("\u5E74\u5225\u30FB\u30E1\u30E2\u3068\u5199\u771F\u540D\u3092\u542B\u307F\u307E\u3059", "By year, including notes and filenames"),
+      [...years].map(
+        ([year, list]) => `<button type="button" data-year7="${year}" class="chip">${year} \xB7 ${recordCount(
+          list.length
+        )}</button>`
+      ).join(""),
+      lang("\u9589\u3058\u308B", "Close"),
+      () => {
+      }
+    );
+    document.querySelectorAll("[data-year7]").forEach(
+      (el) => el.onclick = () => {
+        const year = el.dataset.year7;
+        downloadFile(
+          JSON.stringify(backupPayload({ records: years.get(year) }, "records")),
+          year + ".json",
+          "application/json"
+        ).catch(() => setStatus(t("export.error"), "error"));
+      }
+    );
+  });
+  on("presets7", () => {
+    const presets = state.settings.filePresets || [];
+    openSheet(
+      lang("\u691C\u7D22\u30FB\u51FA\u529B\u8A2D\u5B9A", "Search and export presets"),
+      `<label>${lang("\u540D\u524D", "Name")}<input name="title" required maxlength="32"></label>
+      <label>${lang(
+        "\u76F4\u8FD1\u306E\u65E5\u6570\uFF08\u7A7A\u6B04\u3067\u65E5\u4ED8\u3092\u56FA\u5B9A\uFF09",
+        "Rolling days (blank for fixed dates)"
+      )}<input name="days" type="number" min="1" max="3650"></label>
+      ${presets.map(
+        (p, i) => `<p>${escapeAttr(p.title)} <button type="button" class="chip" data-load7="${i}">${lang(
+          "\u9069\u7528",
+          "Apply"
+        )}</button> <button type="button" class="chip" data-delete7="${i}">${lang(
+          "\u524A\u9664",
+          "Delete"
+        )}</button></p>`
+      ).join("")}`,
+      lang("\u4FDD\u5B58", "Save"),
+      (data) => {
+        const title = data.get("title").trim();
+        if (!title || presets.some((p) => p.title === title))
+          return lang("\u5225\u306E\u540D\u524D\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044", "Choose a different name");
+        const preset = {
+          title,
+          days: +data.get("days"),
+          from: recordDateFrom,
+          to: recordDateTo,
+          query: recordSearchQuery,
+          filters: structuredClone(extraFilters),
+          columns: Array.from(app.querySelectorAll("[data-column]:checked"), (el) => el.dataset.column),
+          lang: app.querySelector("#fileLang").value,
+          date: app.querySelector("#fileDate").value,
+          newFirst: app.querySelector("#newFirst").checked,
+          monthSheet: app.querySelector("#monthSheet").checked
+        };
+        if (!optionSave({ filePresets: [...presets, preset] }, false)) return t("status.storageError");
+      }
+    );
+    document.querySelectorAll("[data-delete7]").forEach(
+      (b) => b.onclick = () => {
+        if (optionSave({ filePresets: presets.filter((_, i) => i !== +b.dataset.delete7) }, false))
+          document.querySelector("dialog [data-cancel]").click();
+      }
+    );
+    document.querySelectorAll("[data-load7]").forEach(
+      (b) => b.onclick = () => {
+        const p = presets[+b.dataset.load7];
+        document.querySelector("dialog [data-cancel]").click();
+        recordDateFrom = p.days ? shift(todayLocal(), 1 - p.days) : p.from;
+        recordDateTo = p.days ? todayLocal() : p.to;
+        recordSearchQuery = p.query;
+        extraFilters = structuredClone(p.filters);
+        pageIndex = 0;
+        render();
+        app.querySelectorAll("[data-column]").forEach((el) => el.checked = p.columns.includes(el.dataset.column));
+        app.querySelector("#fileLang").value = p.lang;
+        app.querySelector("#fileDate").value = p.date;
+        for (const k of ["monthSheet", "newFirst"]) app.querySelector("#" + k).checked = p[k];
+        app.querySelector("#file7").open = true;
+      }
+    );
+  });
+}
+function tagOptions(all = false) {
+  const base = [
+    .../* @__PURE__ */ new Set([
+      ...NOTE_TAGS,
+      "beforeMeal",
+      "clothed",
+      ...String(state.settings.customTags || "").split(/\s+/).map((s) => s.replace(/^#/, "")).filter(Boolean)
+    ])
+  ];
+  const prefs = state.settings.tagPrefs || [];
+  return base.map((key, i) => {
+    const p = prefs.find((x) => x.key === key);
+    const name = NOTE_TAGS.includes(key) ? t("note.tag." + key) : key === "beforeMeal" ? lang("\u98DF\u524D", "Before meal") : key === "clothed" ? lang("\u7740\u8863", "Clothed") : "#" + key;
+    return { key, label: p?.name || name, order: p?.order ?? i, hidden: p?.hidden, name: p?.name || "" };
+  }).filter((x) => all || !x.hidden).sort((a, b) => a.order - b.order);
+}
+function scaleOptions(selected, history = false) {
+  const names = /* @__PURE__ */ new Set([
+    selected,
+    ...String(state.settings.scales || "").split(/\n/).map((v) => v.trim().slice(0, 32))
+  ]);
+  if (history) state.records.forEach((r) => names.add(r.scale));
+  return renderOption("", selected || "", "\u2014") + [...names].filter(Boolean).map((k) => `<option value="${escapeAttr(k)}" ${k === selected ? "selected" : ""}>${escapeAttr(k)}</option>`).join("");
+}
+function displayDate(day) {
+  const locale = state.settings.dateLocale;
+  return ["en-US", "en-GB", "ja-JP"].includes(locale) ? (/* @__PURE__ */ new Date(day + "T12:00:00")).toLocaleDateString(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    weekday: "short"
+  }) : day + " (" + t("day." + new Date(day).getUTCDay()) + ")";
+}
+function releaseNotes(initial) {
+  if (initial && (!state.records.length || state.settings.seenVersion === APP_VERSION)) return "";
+  return `<details class="options7" ${initial ? "open" : ""}><summary>${lang(
+    "\u5909\u66F4\u70B9",
+    "What's new"
+  )} \xB7 ${APP_VERSION}</summary>
+    <p>${lang(
+    "\u5C65\u6B74\u3067\u671D\u3068\u591C\u3092\u5206\u3051\u3066\u8A18\u9332\u3002\u30B0\u30E9\u30D5\u3067\u306F\u671F\u9593\u3092\u6307\u5B9A\u3057\u3001\u4F53\u7D44\u6210\u3084\u9031\u306E\u8A18\u9332\u3092\u78BA\u8A8D\u3067\u304D\u307E\u3059\u3002\u8A2D\u5B9A\u3067\u30D0\u30C3\u30AF\u30A2\u30C3\u30D7\u3092\u4FDD\u8B77\u3067\u304D\u307E\u3059\u3002",
+    "Save AM and PM from History. Choose graph dates, compare body composition and review weeks. Protect JSON backups in Settings."
+  )}</p>
+    ${initial ? cmd("seen7", "\u6B21\u56DE\u304B\u3089\u9589\u3058\u308B", "Dismiss") : ""}</details>`;
+}
+function bindCustom() {
+  bindFinishing();
+  const layout = app.querySelector(".entry-layout");
+  if (layout) {
+    const first = state.settings.fieldFirst === "note" ? layout.querySelector("#entryNote")?.closest(".field") : state.settings.fieldFirst === "date" ? layout.querySelector(".input-grid") : null;
+    if (first) layout.prepend(first);
+  }
+  const seen = app.querySelector("[data-do=seen7]");
+  if (seen) {
+    seen.onclick = () => optionSave({ seenVersion: APP_VERSION });
+    if (!document.hidden && !state.settings.hideNumbers && !state.settings.simpleHome && !blocked && !conflict) {
+      const timer = setTimeout(() => {
+        if (seen.isConnected) optionSave({ seenVersion: APP_VERSION }, false);
+      }, 4e3);
+      seen.closest("details").ontoggle = (e) => {
+        if (!e.target.open) {
+          clearTimeout(timer);
+          optionSave({ seenVersion: APP_VERSION }, false);
+        }
+      };
+    }
+  }
+  const pref = app.querySelector("[data-do=tagPrefs]");
+  if (pref)
+    pref.onclick = () => {
+      const items = tagOptions(true);
+      openSheet(
+        lang("\u30BF\u30B0\u306E\u8868\u793A\u540D\u3068\u9806\u5E8F", "Tag labels and order"),
+        items.map(
+          (p, i) => `<fieldset><legend>${escapeAttr("#" + p.key)}</legend>
+    <label>${lang("\u8868\u793A\u540D", "Label")}<input maxlength="30" name="tag${i}" value="${escapeAttr(p.name)}"></label>
+    <label>${lang("\u9806\u756A", "Order")}<input type="number" name="order${i}" min="0" value="${+p.order}"></label>
+    <label class="toggle7"><input type="checkbox" name="hide${i}" ${p.hidden ? "checked" : ""}>${lang(
+            "\u5019\u88DC\u304B\u3089\u5916\u3059",
+            "Hide suggestion"
+          )}</label></fieldset>`
+        ).join(""),
+        lang("\u4FDD\u5B58", "Save"),
+        (fields) => {
+          const tagPrefs = items.map((x, i) => ({
+            key: x.key,
+            order: +fields.get("order" + i),
+            name: fields.get("tag" + i).trim(),
+            hidden: fields.has("hide" + i)
+          }));
+          if (!optionSave({ tagPrefs })) return t("status.storageError");
+        }
+      );
+    };
+  app.querySelectorAll("[data-tag-filter]").forEach(
+    (el) => el.onclick = () => {
+      const field = app.querySelector('[data-filter="tagQuery"]');
+      const list = new Set(field.value.split(/\s+/).filter(Boolean)), key = "#" + el.dataset.tagFilter;
+      list[list.has(key) ? "delete" : "add"](key);
+      field.value = [...list].join(" ");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  );
+}
+function priorRange(rows) {
+  if (!state.settings.showBand7 || !rows.length) return null;
+  const from = shift(rows[0].dt, -30), to = shift(rows[0].dt, -1);
+  const values = state.records.filter((r) => r.dt >= from && r.dt <= to).map((r) => r.wt);
+  return values.length ? { from, to, low: Math.min(...values), high: Math.max(...values) } : null;
+}
+function weeklyCalendar() {
+  const first = state.settings.mondayFirst ? monday(weekFocus) : shift(monday(shift(weekFocus, 1)), -1);
+  return `<div class="options7" id="weekCalendar7"><div class="range-actions">${cmd(
+    "weekBack",
+    "\u2190 \u524D\u306E\u9031",
+    "\u2190 Previous week"
+  )}${cmd("weekNext", "\u6B21\u306E\u9031 \u2192", "Next week \u2192")}</div>
+  ${Array.from({ length: 7 }, (_, i) => {
+    const d = shift(first, i), row = state.records.find((r) => r.dt === d);
+    return `<p><button class="chip" type="button" data-day="${d}" ${d > todayLocal() ? "disabled" : ""}>${displayDate(d)} \xB7 ${row ? formatWeight(row.wt) : "\u2014"}</button></p>`;
+  }).join("")}</div>`;
+}
+function heightFor(date, history = state.settings.heights || [], fallback = state.profile.heightCm) {
+  return history.filter((item) => item.dt <= date).at(-1)?.cm ?? fallback;
+}
+function editEvents() {
+  const items = state.settings.events7 || [];
+  openSheet(
+    lang("\u51FA\u6765\u4E8B\u306E\u7E26\u7DDA", "Event markers"),
+    `<p>${lang(
+      "\u7A7A\u6B04\u3067\u524A\u9664\u3002\u540D\u524D\u306F\u5171\u6709\u753B\u50CF\u306B\u3082\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
+      "Clear a name to delete it. Labels appear in shared charts."
+    )}</p>
+    ${[...items, { dt: todayLocal(), name: "" }].map(
+      (item, i) => `<fieldset><legend>${i + 1}</legend><label>${t(
+        "entry.date"
+      )}<input type="date" name="date" value="${escapeAttr(
+        item.dt
+      )}" required max="${todayLocal()}"></label><label>${lang(
+        "\u540D\u524D",
+        "Name"
+      )}<input name="label" maxlength="24" value="${escapeAttr(item.name)}"></label></fieldset>`
+    ).join("")}`,
+    lang("\u4FDD\u5B58", "Save"),
+    (fields) => {
+      const labels = fields.getAll("label");
+      const events7 = fields.getAll("date").map((dt, i) => ({ dt, name: labels[i].trim() })).filter((r) => r.name);
+      if (!optionSave({ events7 })) return t("status.storageError");
+    }
+  );
+}
+function bindFinishing() {
+  const bind = (action, handler) => {
+    const button = app.querySelector(`[data-do="${action}"]`);
+    if (button) button.onclick = handler;
+  };
+  const heat = app.querySelector("#heat7");
+  if (heat)
+    heat.onchange = () => {
+      if (!heat.value || !heat.validity.valid) return;
+      const [year, month] = heat.value.split("-").map(Number);
+      heatDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+      if (heatDate > todayLocal()) heatDate = todayLocal();
+      render();
+      app.querySelector("#heat7")?.focus();
+    };
+  bind("todayHeat", () => {
+    heatDate = "";
+    render();
+  });
+  bind("week7view", () => {
+    weekFocus = weekFocus ? "" : todayLocal();
+    render();
+  });
+  bind("weekBack", () => {
+    weekFocus = shift(weekFocus, -7);
+    render();
+  });
+  bind("weekNext", () => {
+    const next = shift(weekFocus, 7);
+    if (next <= todayLocal()) {
+      weekFocus = next;
+      render();
+    }
+  });
+  const decimal = app.querySelector("#decimalSpeech");
+  if (decimal)
+    decimal.onchange = () => {
+      stopVoice();
+      voiceTranscript = "";
+      voiceChoices = [];
+      optionSave({ decimalSpeech: decimal.checked });
+    };
+  app.querySelectorAll("[data-dow7],[data-fluctuation]").forEach((el) => {
+    el.onkeydown = (e) => {
+      if (["Enter", " "].includes(e.key)) {
+        e.preventDefault();
+        el.click();
+      }
+    };
+    el.onclick = () => {
+      if (el.dataset.dow7 != null) {
+        extraFilters = { weekday: el.dataset.dow7, sources: [] };
+        recordDateFrom = recordDateTo = recordSearchQuery = "";
+        activeTab = "records";
+        pageIndex = 0;
+        render();
+        window.scrollTo(0, 0);
+        return;
+      }
+      const i = state.records.findIndex((r) => r.dt === el.dataset.fluctuation);
+      if (i < 1) return;
+      const a = state.records[i - 1], b = state.records[i];
+      openSheet(
+        t("dfl.title"),
+        `<p>${a.dt} \xB7 ${a.wt} kg \u2192 ${b.dt} \xB7 ${b.wt} kg</p><p>${daysBetween(a.dt, b.dt)}${t(
+          "sht.days"
+        )} \xB7 ${signedWeight(b.wt - a.wt)}</p>`,
+        t("tab.records"),
+        () => {
+          showHistoryDay(b.dt);
+        }
+      );
+    };
+  });
+  bind("rest7", () => {
+    const { restFrom, restTo } = state.settings;
+    openSheet(
+      lang("\u4F11\u307F\u306E\u4E88\u5B9A", "Planned rest"),
+      `<p>${lang(
+        "\u4ECA\u65E5\u304C\u672A\u5165\u529B\u306A\u3089\u6628\u65E5\u307E\u3067\u3002\u4E21\u65B9\u306E\u6B04\u3092\u7A7A\u306B\u3059\u308B\u3068\u89E3\u9664\u3057\u307E\u3059\u3002",
+        "Through yesterday if today is blank. Clear both dates to reset."
+      )}</p>
+      <fieldset id="restDates"><label>${t("records.from")}<input type="date" name="from" value="${escapeAttr(
+        restFrom
+      )}"></label>
+      <label>${t("records.to")}<input type="date" name="to" value="${escapeAttr(
+        restTo
+      )}"></label></fieldset><output id="restOutput"></output>`,
+      t("entry.save"),
+      (fields) => {
+        const restFrom2 = fields.get("from"), restTo2 = fields.get("to");
+        if (!!restFrom2 !== !!restTo2 || restFrom2 > restTo2) return t("entry.invalidDate");
+        if (!optionSave({ restFrom: restFrom2, restTo: restTo2 })) return t("status.storageError");
+      }
+    );
+    const box = document.querySelector("#restDates");
+    box.onchange = () => {
+      const [from, to] = box.querySelectorAll("input");
+      const counts = restAdjusted(state.records, from.value, to.value, todayLocal());
+      document.querySelector("#restOutput").textContent = lang("\u5B9F\u969B\u306E\u9023\u7D9A\u65E5\u6570", "Actual streak") + " " + counts.actual + " \xB7 " + lang("\u4F11\u307F\u3092\u9664\u304F\u8A18\u9332\u65E5\u6570", "Recorded days across rest") + " " + counts.adjusted + " \xB7 " + lang("\u4F11\u307F", "Skipped") + " " + counts.skipped;
+    };
+    box.onchange();
+  });
+  bind("height7", () => {
+    const history = state.settings.heights || [];
+    openSheet(
+      lang("\u65E5\u4ED8\u5225\u306E\u8EAB\u9577", "Height by date"),
+      `<p>${lang(
+        "\u958B\u59CB\u65E5\u3088\u308A\u524D\u306F\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u306E\u8EAB\u9577\u3092\u4F7F\u7528\u3002\u7A7A\u6B04\u3067\u524A\u9664\u3002",
+        "Dates before the first change use profile height. Clear to delete."
+      )}</p>
+      ${[...history, { dt: todayLocal(), cm: "" }].map(
+        (item) => `<label>${t(
+          "entry.date"
+        )}<input type="date" required max="${todayLocal()}" name="date" value="${escapeAttr(
+          item.dt
+        )}"></label><label>cm<input type="number" step="0.1" name="cm" value="${escapeAttr(item.cm)}"></label>`
+      ).join("")}
+      <label class="toggle7"><input type="checkbox" name="recalc">${lang(
+        "\u65E5\u4ED8\u306B\u5408\u308F\u305B\u3066BMI\u3092\u518D\u8A08\u7B97",
+        "Recalculate BMI by date"
+      )} \xB7 ${recordCount(state.records.length)}</label>`,
+      lang("\u4FDD\u5B58", "Save"),
+      (fields) => {
+        const values = fields.getAll("cm");
+        const heights = fields.getAll("date").map((dt, i) => ({ dt, cm: values[i] })).filter((r) => r.cm).sort((a, b) => a.dt.localeCompare(b.dt));
+        if (heights.some((r) => !validateProfile({ ...state.profile, heightCm: r.cm }).valid) || new Set(heights.map((r) => r.dt)).size !== heights.length)
+          return lang("\u5165\u529B\u5024\u3068\u65E5\u4ED8\u306E\u91CD\u8907\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Check heights and duplicate dates.");
+        const rows = fields.has("recalc") ? state.records.map((r) => {
+          const cm = heightFor(r.dt, heights);
+          return cm ? {
+            ...r,
+            bmi: calculateBMI(r.wt, cm),
+            ...r.alternate ? { alternate: { ...r.alternate, bmi: calculateBMI(r.alternate.wt, cm) } } : {}
+          } : r;
+        }) : state.records;
+        if (!commitRecords(rows, null, { ...state.settings, heights })) return t("status.storageError");
+        showUndoSnackbar(t("profile.saved"));
+      }
+    );
+  });
+  bind("steps7", () => {
+    const s = state.settings, rows = goalRows(), start = rows[0]?.wt, target = s.goalWeight;
+    if (!start || start === target)
+      return setStatus(
+        lang("\u958B\u59CB\u3068\u76EE\u6A19\u306B\u7570\u306A\u308B\u5024\u304C\u5FC5\u8981\u3067\u3059\u3002", "Choose different starting and goal values."),
+        "error"
+      );
+    const steps = (s.goalSteps || []).filter(
+      (r) => r.start === start && r.target === target && r.date === (s.goalStart || "")
+    );
+    openSheet(
+      lang("\u4E2D\u9593\u76EE\u6A19", "Milestones"),
+      `<p>${start} \u2192 ${target} kg</p>
+      ${steps.map((item) => {
+        const reached = rows.find((r) => target > start ? r.wt >= item.wt : r.wt <= item.wt);
+        return `<p>${escapeAttr(item.name)} \xB7 ${Number(item.wt)} kg \xB7 ${reached?.dt ?? "\u2014"}</p>`;
+      }).join("")}
+      <label>${lang("\u540D\u524D", "Name")}<input required name="title" maxlength="24"></label>
+      <label>kg<input required name="value" type="number" step=".01"></label>`,
+      lang("\u8FFD\u52A0", "Add"),
+      (fields) => {
+        const wt = +fields.get("value"), name = fields.get("title").trim();
+        if (!name || !(wt > Math.min(start, target) && wt < Math.max(start, target)))
+          return lang("\u958B\u59CB\u3068\u76EE\u6A19\u306E\u9593\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Use a value between start and target.");
+        if (!optionSave({ goalSteps: [...steps, { name, wt, start, target, date: s.goalStart || "" }] }))
+          return t("status.storageError");
+      }
+    );
+  });
+}
+function needed(i) {
+  const minimum = [
+    7,
+    1,
+    3,
+    3,
+    2,
+    1,
+    1,
+    3,
+    3,
+    2,
+    2,
+    2,
+    7,
+    2,
+    3,
+    1,
+    2,
+    7,
+    3,
+    1,
+    1,
+    5,
+    2,
+    3,
+    30,
+    3,
+    5,
+    7,
+    1,
+    5,
+    14,
+    2,
+    30,
+    5,
+    7,
+    3,
+    5,
+    3,
+    7
+  ][i];
+  const n = minimum - (i === 4 ? state.records.filter((r) => r.bf != null).length : [19, 37].includes(i) ? state.records.filter((r) => r.bmi != null).length : state.records.length);
+  return n > 0 ? " \xB7 " + lang("\u6700\u4F4E\u3042\u3068", "At least ") + n + ([19, 37].includes(i) ? " BMI" : i === 4 ? " %" : "") : "";
+}
+function cardGuide(i) {
+  const periods = [
+    "7 / 5",
+    "\u221E",
+    "7D / 30D",
+    "7D / 30D",
+    "\u221E",
+    "\u221E",
+    "6M",
+    "14",
+    "\u221E",
+    "7D + 7D",
+    "7D",
+    "\u221E",
+    "30",
+    "3M",
+    "10",
+    "30D",
+    "\u221E",
+    "\u221E",
+    "7D",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "7 / 30",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "8W",
+    "14",
+    "14",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "\u221E",
+    "12W"
+  ];
+  const methods = [
+    ["\u5909\u5316\u30FB\u983B\u5EA6\u30FB\u3070\u3089\u3064\u304D\u30FB\u76EE\u6A19\u3068\u306E\u5DEE\u306E\u52A0\u70B9", "Trend, frequency, spread and goal points"],
+    ["\u8A18\u9332\u65E5\u306E\u9023\u7D9A\u6570", "Consecutive recorded dates"],
+    ["\u521D\u56DE\u3068\u6700\u7D42\u306E\u5DEE \xF7 \u7D4C\u904E\u65E5\u6570", "First to last change divided by elapsed days"],
+    ["\u671F\u9593\u306E\u5DEE\u304B\u3089\u6C42\u3081\u305F\u63A8\u5B9A\u5024", "Estimate from change over the interval"],
+    ["\u4F53\u8102\u80AA\u7387\u3092\u5165\u529B\u3057\u305F\u65E5\u306E\u307F", "Only days with body fat"],
+    ["\u6700\u65B0\u5024\u3001\u521D\u56DE\u3068\u306E\u5DEE\u3001\u9023\u7D9A\u8A18\u9332", "Latest, change since first entry and streak"],
+    ["\u66A6\u6708\u5225\u306E\u8A18\u9332\u4EF6\u6570", "Entries by calendar month"],
+    ["\u9023\u7D9A\u65E5\u306E\u5DEE\u306E\u7D76\u5BFE\u5024\u3002\u68D2\u306F\u6700\u65B014\u7D44", "Absolute changes on consecutive days, latest 14 pairs shown"],
+    ["\u76EE\u6A19\u958B\u59CB\u65E5\u304B\u3089\u306E\u5909\u5316\u3068\u6B8B\u308A\u306E\u5DEE", "Change since goal start and remaining gap"],
+    ["\u524D\u5F8C\u306E\u9031\u306E\u5E73\u5747\u306E\u5DEE", "Difference between weekly means"],
+    ["\u6700\u7D42\u65E5\u3092\u542B\u30807\u65E5\u9593\u306E\u521D\u56DE\u3068\u6700\u7D42\u306E\u5DEE", "First to last change over seven days ending at last entry"],
+    ["\u6700\u521D\u306E\u6E2C\u5B9A\u65E5\u304B\u3089\u306E\u7D4C\u904E\u671F\u9593", "Elapsed time since first entry"],
+    ["\u76F4\u8FD1\u306E\u8A18\u9332\u304B\u3089\u6C42\u3081\u305F\u63A8\u5B9A\u5E45", "Interval estimated from recent readings"],
+    ["\u6708\u3054\u3068\u306E\u8A18\u9332\u3092\u6BD4\u8F03", "Compare entries by month"],
+    ["\u76F4\u8FD110\u4EF6\u306E\u63A8\u79FB", "Last ten measurements"],
+    ["30\u65E5\u4E2D\u306E\u8A18\u9332\u72B6\u6CC1", "Coverage across 30 days"],
+    ["\u904E\u53BB\u306E\u6700\u5C0F\u5024\u30FB\u6700\u5927\u5024\u3068\u6BD4\u8F03", "Compare with historical extremes"],
+    ["\u540C\u3058\u66DC\u65E5\u306E\u5408\u8A08 \xF7 \u305D\u306E\u66DC\u65E5\u306E\u4EF6\u6570", "Sum per weekday divided by its count"],
+    ["\u76F4\u8FD1\u306E\u6E2C\u5B9A\u5024\u306E\u3070\u3089\u3064\u304D", "Variation in recent readings"],
+    ["\u4FDD\u5B58\u3055\u308C\u305FBMI\u3092\u533A\u5206\u5225\u306B\u96C6\u8A08", "Count saved BMI by category"],
+    ["\u6B21\u306E\u7BC0\u76EE\u307E\u3067\u306E\u5DEE", "Gap to the next milestone"],
+    ["\u5E73\u65E5\u3068\u571F\u65E5\u306E\u5E73\u5747\u5024", "Weekday and weekend means"],
+    ["\u9023\u7D9A\u3057\u305F\u8A18\u9332\u65E5\u306E\u96C6\u8A08", "Runs of recorded days"],
+    ["\u5168\u6E2C\u5B9A\u5024\u306E\u4E2D\u306E\u76F8\u5BFE\u4F4D\u7F6E", "Relative position among all readings"],
+    ["\u76F4\u8FD17\u4EF6\u306830\u4EF6\u306E\u7B97\u8853\u5E73\u5747", "Mean of the latest 7 and 30 entries"],
+    ["\u6700\u5927\u5024\u3068\u6700\u5C0F\u5024\u306E\u5DEE", "Maximum minus minimum"],
+    ["\u30BF\u30B0\u3054\u3068\u306E\u8A18\u9332\u306E\u6BD4\u8F03", "Compare entries by tag"],
+    ["\u904E\u53BB\u306E\u5404\u671F\u9593\u306E\u5909\u5316\u3092\u6BD4\u8F03", "Compare changes across past intervals"],
+    ["\u9031\u3054\u3068\u306E\u8A18\u9332\u4EF6\u6570", "Counts by week"],
+    ["\u5E73\u5747\u304B\u3089\u306E\u3070\u3089\u3064\u304D", "Dispersion about the mean"],
+    ["\u76F4\u8FD1\u306E\u4F53\u91CD\u306E\u5909\u52D5\u5E45", "Variation among recent weights"],
+    ["\u96A3\u63A5\u3059\u308B\u65E5\u4ED8\u306E\u9593\u306E\u7A7A\u767D\u65E5\u6570", "Missing dates between entries"],
+    ["\u5B63\u7BC0\u3054\u3068\u306E\u5E73\u5747", "Means by season"],
+    ["\u4E00\u5B9A\u5E45\u306B\u533A\u5207\u3063\u305F\u4F53\u91CD\u306E\u5EA6\u6570", "Counts in weight bins"],
+    ["\u9023\u7D9A\u65E5\u3068\u306E\u5DEE\u3092\u66DC\u65E5\u5225\u306B\u5E73\u5747", "Average consecutive changes by weekday"],
+    ["\u8A18\u9332\u4E2D\u306E\u6975\u5024\u3068\u65E5\u4ED8", "Extremes and dates"],
+    ["\u6E2C\u5B9A\u65E5\u3068\u4F53\u91CD\u306E\u76F4\u7DDA\u8FD1\u4F3C", "Linear regression on date and weight"],
+    ["BMI\u304C\u3042\u308B\u65E5\u306E\u63A8\u79FB", "Days with recorded BMI"],
+    ["\u5F53\u65E5\u3068\u524D\u65E5\u306E\u5DEE", "Difference from the previous day"]
+  ];
+  return `<details class="helper"><summary>${lang("\u96C6\u8A08\u306E\u898B\u65B9", "Calculation notes")}</summary>
+  <p>${lang(...methods[i])} \xB7 ${lang("\u5BFE\u8C61", "Window")} \xB7 ${periods[i]} \xB7 ${lang(
+    "\u221E \u306F\u5168\u5C65\u6B74\u3001\u6570\u5B57\u306F\u76F4\u8FD1\u306E\u4EF6\u6570\u3001D \u306F\u65E5\u3001W \u306F\u9031\u3001M \u306F\u6708\u3002\u4F53\u91CD\u306E\u6B20\u6E2C\u306F0\u3068\u3057\u3066\u88DC\u3044\u307E\u305B\u3093\u3002\u8868\u793A\u306F\u5404\u6B04\u306E\u6841\u6570\u306B\u4E38\u3081\u307E\u3059\u3002\u5143\u306E\u6E2C\u5B9A\u5024\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002",
+    "\u221E means full history, numbers count latest entries, D days, W weeks, M months. Missing weights are never filled with zero. Display rounding leaves measurements unchanged."
+  )}</p></details>`;
+}
 /*! Bundled license information:
 
 @capacitor/core/dist/index.js:
