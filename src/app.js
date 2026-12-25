@@ -30,6 +30,7 @@ import {
   buildCalendarMonth,
   calcWeeklyRate,
   calcMonthlyStats,
+  recentRange,
   filterRecords,
   calcInsight,
   NOTE_TAGS,
@@ -145,7 +146,7 @@ let showAdvancedAnalytics = false;
 let recordSearchQuery = "";
 let recordDateFrom = "";
 let recordDateTo = "";
-let searchDebounceTimer = null;
+
 
 // Initialize quick weight from last record
 {
@@ -792,20 +793,27 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("section.records")}</h2>
-              <p>${state.records.length} ${t("chart.records")}</p>
+              <p id="recordSummary" role="status"></p>
             </div>
             ${state.records.length > 5 ? `<button type="button" class="btn secondary" data-action="toggle-records">${showAllRecords ? t("records.showLess") : t("records.showAll")}</button>` : ""}
           </div>
-          ${state.records.length > 3 ? `
+          ${lastUndoState ? `<div class="status" id="recordUndo" role="status">${escapeAttr(statusMessage)} <button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button></div>` : ""}
+          ${state.records.length ? `
           <div class="record-search">
             <input id="recordSearch" type="search" placeholder="${escapeAttr(t("records.search"))}" value="${escapeAttr(recordSearchQuery)}" autocomplete="off" aria-label="${t("records.search")}" />
-          </div>` : ""}
-          <div class="record-list">
-            ${state.records.length ? renderRecordList() : `<div class="empty-state">
-              <div style="font-size:2.4rem;margin-bottom:8px;" aria-hidden="true"></div>
-              <div class="helper">${t("records.empty")}</div>
-            </div>`}
           </div>
+          <div class="record-date-range" role="group" aria-label="${t("records.dateRange")}">
+            <div class="date-range-fields">
+              <label>${t("records.from")}<input type="date" id="dateRangeFrom" value="${recordDateFrom}"></label>
+              <label>${t("records.to")}<input type="date" id="dateRangeTo" value="${recordDateTo}"></label>
+            </div>
+            <div class="range-actions">
+              <button class="chip" type="button" data-days="7">${t("velocity.week")}</button>
+              <button class="chip" type="button" data-days="30">${t("velocity.month")}</button>
+              <button class="chip" type="button" data-action="reset-filters">${t("records.clearRange")}</button>
+            </div>
+          </div>` : ""}
+          <div class="record-list"></div>
           ${renderSourceBreakdown()}
           <div class="export-grid">
             <button type="button" class="btn secondary" data-action="export-excel">${t("export.excel")}</button>
@@ -830,6 +838,10 @@ function render() {
         <button type="button" class="bottom-tab ${activeTab === "graph" ? "active" : ""}" data-tab="graph" role="tab" aria-selected="${activeTab === "graph"}">
           <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
           <span class="bottom-tab-label">${t("tab.graph")}</span>
+        </button>
+        <button type="button" class="bottom-tab ${activeTab === "records" ? "active" : ""}" data-tab="records" role="tab" aria-selected="${activeTab === "records"}">
+          <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg>
+          <span class="bottom-tab-label">${t("tab.records")}</span>
         </button>
         <button type="button" class="bottom-tab ${activeTab === "settings" ? "active" : ""}" data-tab="settings" role="tab" aria-selected="${activeTab === "settings"}">
           <svg class="bottom-tab-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
@@ -999,7 +1011,7 @@ function renderRecord(record, prevRecord, badge) {
   return `
     <div class="record-item${badge ? ` record-${badge.type}` : ""}">
       <div class="record-row">
-        <div class="tag tag-${record.source}">${t(`entry.source.${record.source}`)}${badgeHtml}</div>
+        <div class="tag tag-${escapeAttr(record.source || "manual")}">${escapeAttr(t(`entry.source.${record.source || "manual"}`))}${badgeHtml}</div>
         <div>
           <div class="record-weight">${formatWeight(record.wt)} ${diffHtml}</div>
           <div class="helper">${escapeAttr(record.dt)} (${t("day." + new Date(record.dt + "T00:00:00").getDay())})${record.imageName ? ` / ${escapeAttr(record.imageName)}` : ""}</div>
@@ -1024,7 +1036,7 @@ function renderSourceBreakdown() {
         ${entries.map(([src, count]) => {
           const icon = sourceIcons[src] || "📊";
           const pct = Math.round((count / state.records.length) * 100);
-          return `<span class="source-chip"><span class="source-icon">${icon}</span> ${t("entry.source." + src)} <strong>${count}</strong> (${pct}%)</span>`;
+          return `<span class="source-chip"><span class="source-icon">${icon}</span> ${escapeAttr(t("entry.source." + src))} <strong>${count}</strong> (${pct}%)</span>`;
         }).join("")}
       </div>
     </div>
@@ -1955,11 +1967,22 @@ function renderPersonalBest() {
   `;
 }
 
-function renderRecordList() {
+function updateRecordList() {
+  const list = app.querySelector(".record-list");
+  if (!list) return;
   let filtered = filterRecords(state.records, recordSearchQuery);
   filtered = filterRecordsByDateRange(filtered, recordDateFrom, recordDateTo);
   const reversed = filtered.slice().reverse();
-  const hasFilter = recordSearchQuery || recordDateFrom || recordDateTo;
+  const hasFilter = Boolean(recordSearchQuery.trim() || recordDateFrom || recordDateTo);
+  const toggle = app.querySelector('[data-action="toggle-records"]');
+  if (toggle) toggle.style.display = hasFilter ? "none" : "";
+  const count = t(hasFilter ? "records.searchResult" : "records.total").replace("{count}", filtered.length);
+  const average = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
+  app.querySelector("#recordSummary").textContent = average === null ? count : count + " · " + t("chart.avg") + " " + formatWeight(average);
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
+    return;
+  }
   const displayed = showAllRecords || hasFilter ? reversed : reversed.slice(0, 5);
 
   // Find all-time min/max for badge display (only when 3+ records)
@@ -1976,7 +1999,7 @@ function renderRecordList() {
 
   // Build dt→index map for O(1) lookup instead of O(n) indexOf
   const dtIndex = new Map(state.records.map((r, i) => [r.dt, i]));
-  return displayed.map((record) => {
+  list.innerHTML = displayed.map((record) => {
     const idx = dtIndex.get(record.dt) ?? -1;
     const prevRecord = idx > 0 ? state.records[idx - 1] : null;
     let badge = null;
@@ -2057,33 +2080,31 @@ function bindEvents() {
   });
   app.querySelector("#recordSearch")?.addEventListener("input", (e) => {
     recordSearchQuery = e.target.value;
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = setTimeout(() => {
-      const pos = e.target.selectionStart;
-      render();
-      // Restore focus and cursor position after render
-      const input = document.getElementById("recordSearch");
-      if (input) { input.focus(); input.selectionStart = input.selectionEnd = pos; }
-    }, 150);
+    updateRecordList();
   });
-  app.querySelector("#dateRangeFrom")?.addEventListener("change", (e) => {
-    recordDateFrom = e.target.value;
-    if (recordDateFrom && recordDateTo && recordDateFrom > recordDateTo) {
-      recordDateTo = recordDateFrom;
-    }
-    render();
+  function applyRange(from, to) {
+    recordDateFrom = from;
+    recordDateTo = to;
+    app.querySelector("#dateRangeFrom").value = from;
+    app.querySelector("#dateRangeTo").value = to;
+    updateRecordList();
+  }
+  app.querySelector("#dateRangeFrom")?.addEventListener("change", ({target: {value}}) => {
+    applyRange(value, recordDateTo && value > recordDateTo ? value : recordDateTo);
   });
-  app.querySelector("#dateRangeTo")?.addEventListener("change", (e) => {
-    recordDateTo = e.target.value;
-    if (recordDateFrom && recordDateTo && recordDateFrom > recordDateTo) {
-      recordDateFrom = recordDateTo;
-    }
-    render();
+  app.querySelector("#dateRangeTo")?.addEventListener("change", ({target: {value}}) => {
+    applyRange(value && value < recordDateFrom ? value : recordDateFrom, value);
   });
-  app.querySelector('[data-action="clear-date-range"]')?.addEventListener("click", () => {
-    recordDateFrom = "";
-    recordDateTo = "";
-    render();
+  app.querySelectorAll("[data-days]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const {from, to} = recentRange(todayLocal(), Number(button.dataset.days));
+      applyRange(from, to);
+    });
+  });
+  app.querySelector('[data-action="reset-filters"]')?.addEventListener("click", () => {
+    recordSearchQuery = "";
+    app.querySelector("#recordSearch").value = "";
+    applyRange("", "");
   });
   app.querySelectorAll('[data-action="export-excel"]').forEach((b) => b.addEventListener("click", exportExcel));
   app.querySelectorAll('[data-action="export-csv"]').forEach((b) => b.addEventListener("click", exportCSV));
@@ -2162,14 +2183,15 @@ function bindEvents() {
     });
   });
 
-  app.querySelectorAll("[data-delete-date]").forEach((button) => {
-    button.addEventListener("click", () => {
-      if (!window.confirm(t("confirm.deleteRecord"))) return;
-      lastUndoState = { records: [...state.records], quickWeight };
-      state.records = state.records.filter((r) => r.dt !== button.dataset.deleteDate);
-      persist();
-      showUndoSnackbar(t("records.deleted"));
-    });
+  updateRecordList();
+  app.querySelector(".record-list")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-delete-date]");
+    if (!button || !window.confirm(t("confirm.deleteRecord"))) return;
+    lastUndoState = { records: [...state.records], quickWeight };
+    state.records = state.records.filter((r) => r.dt !== button.dataset.deleteDate);
+    if (!state.records.length) recordSearchQuery = recordDateFrom = recordDateTo = "";
+    persist();
+    showUndoSnackbar(t("records.deleted"));
   });
 
   app.querySelector('[data-action="share-chart"]')?.addEventListener("click", shareChart);
@@ -2416,7 +2438,8 @@ function showUndoSnackbar(message) {
   undoTimer = setTimeout(() => {
     lastUndoState = null;
     undoTimer = null;
-    render();
+    if (activeTab === "records") document.getElementById("recordUndo")?.remove();
+    else render();
   }, 5000);
 }
 

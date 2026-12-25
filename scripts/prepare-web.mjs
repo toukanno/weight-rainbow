@@ -33,7 +33,7 @@ async function main() {
 
   // Read original index.html and rewrite the script tag to point at the bundle
   const html = await readFile(resolve(root, "index.html"), "utf8");
-  const patched = html.replace(
+  const patched = html.replace('    <script src="https://accounts.google.com/gsi/client" async defer></script>', "").replace(
     '<script type="module" src="./src/app.js"></script>',
     '<script type="module" src="./app.bundle.js"></script>',
   );

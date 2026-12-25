@@ -454,14 +454,18 @@ describe("calcPeriodSummary", () => {
 });
 
 describe("calcStreak", () => {
+  function localDateStr(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
   it("returns 0 for empty records", () => {
     expect(calcStreak([])).toBe(0);
   });
 
   it("counts consecutive days", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    const dayBefore = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    const today = localDateStr(new Date());
+    const yesterday = localDateStr(new Date(Date.now() - 86400000));
+    const dayBefore = localDateStr(new Date(Date.now() - 2 * 86400000));
     const records = [
       { dt: dayBefore, wt: 70 },
       { dt: yesterday, wt: 69.5 },
@@ -471,8 +475,8 @@ describe("calcStreak", () => {
   });
 
   it("breaks on gap", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    const today = localDateStr(new Date());
+    const twoDaysAgo = localDateStr(new Date(Date.now() - 2 * 86400000));
     const records = [
       { dt: twoDaysAgo, wt: 70 },
       { dt: today, wt: 69 },
@@ -484,7 +488,7 @@ describe("calcStreak", () => {
     const records = Array.from({ length: 366 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      return { dt: d.toISOString().slice(0, 10), wt: 70 };
+      return { dt: localDateStr(d), wt: 70 };
     }).reverse();
 
     expect(calcStreak(records)).toBe(366);
@@ -6620,12 +6624,14 @@ describe("calcWeeklyAverages", () => {
 
   it("calculates correct averages for multiple records in a week", () => {
     const now = new Date();
-    const d1 = new Date(now);
-    d1.setDate(d1.getDate() - 1);
+    const monday = new Date(now);
+    monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    const tuesday = new Date(monday);
+    tuesday.setDate(monday.getDate() + 1);
     const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const records = [
-      { dt: fmt(d1), wt: 68 },
-      { dt: fmt(now), wt: 72 },
+      { dt: fmt(monday), wt: 68 },
+      { dt: fmt(tuesday), wt: 72 },
     ];
     const result = calcWeeklyAverages(records);
     const current = result[result.length - 1];
