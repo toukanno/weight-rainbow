@@ -1,0 +1,24 @@
+{
+  "name": "Weight Rainbow",
+  "short_name": "Weight Rainbow",
+  "description": "Record weight and review trends on this device.",
+  "lang": "en",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#fbf8ff",
+  "theme_color": "#ff5f6d",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

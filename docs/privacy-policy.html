@@ -27,9 +27,12 @@
 <ul>
   <li>名前（表示用ニックネーム）</li>
   <li>身長・体重・年齢・性別</li>
-  <li>体重記録の履歴</li>
+  <li>測定日、作成日時、体脂肪率、BMI、メモ、タグ、入力方法、写真のファイル名</li>
+  <li>目標体重、言語、テーマ、グラフ表示、通知設定</li>
 </ul>
-<p>これらのデータは端末のローカルストレージに保存され、外部サーバーへの送信は行いません。</p>
+<p>アプリは記録を端末内に保存します。開発者のサーバーには送信しません。下書き、週メモ、身長履歴、編集前の記録（最新10件）、取込履歴、控えも端末に残ることがあります。ごみ箱の記録は削除日から7日後以降の次回起動時に消去します。</p>
+<p>1.1以降のiOS版では、本人が選択して許可した場合にヘルスケアの体重を読み込んだり、選択日の代表値を書き込んだりできます。読み込みと書き込みは別操作です。許可しなくても手入力できます。体重データを広告には利用しません。アプリのロックは端末の認証機能を利用し、生体情報はアプリが保存しません。</p>
+<p>本人の操作で共有・書き出しをすると、保存先や送信先に内容が渡ります。パスフレーズによる保護は選択したJSONファイルにだけ適用され、通常の書き出しや端末内の控えは対象外です。</p>
 
 <h2>2. カメラ・マイク・写真ライブラリの使用</h2>
 <p>本アプリは体重入力の補助として、カメラ撮影、写真ライブラリからの画像読み込み、マイクによる音声入力、および音声認識機能を使用します。これらの機能で取得したデータ（画像・音声）は端末内の入力処理にのみ使用され、外部へ送信されることはありません。</p>
@@ -41,7 +44,7 @@
 <p>現在のビルドには広告SDK、トラッキングコード、またはATT（App Tracking Transparency）の仕組みは含まれていません。将来的に広告を導入する場合は、本ポリシーを更新し、適切な同意取得を行います。</p>
 
 <h2>5. データの削除</h2>
-<p>アプリを端末から削除することで、保存されたすべてのデータが削除されます。</p>
+<p>設定で記録とプロフィールを削除するか、通知・設定を含めて全消去できます。書き出したファイルやヘルスケアに保存した記録は、各保存先で別途削除してください。</p>
 
 <h2>6. お問い合わせ</h2>
 <p>本ポリシーに関するお問い合わせは、以下のGitHubリポジトリのIssuesページよりお願いします。</p>
@@ -60,9 +63,12 @@
 <ul>
   <li>Name (display nickname)</li>
   <li>Height, weight, age, and gender</li>
-  <li>Weight record history</li>
+  <li>Measurement dates, creation times, body fat percentage, BMI, notes, tags, entry method, photo filenames</li>
+  <li>Goal weight, language, theme, chart and reminder settings</li>
 </ul>
-<p>All data is stored in the device's local storage and is never transmitted to external servers.</p>
+<p>The app stores entries on your device and does not send them to the developer. Drafts, weekly notes, height history, up to ten revisions per entry, import history and local copies may also remain on the device. Optional trash is cleared at the next launch on or after the seventh day after deletion.</p>
+<p>From version 1.1 on iOS, you can choose to read body mass from Apple Health or write a selected daily value. Each action requires your permission. Manual entry remains available. Health data is not used for advertising. App lock uses system authentication. The app does not store biometric data.</p>
+<p>When you choose to share or export, the selected recipient or destination receives the data. Password protection applies only to the chosen JSON export. Standard exports and local copies are not encrypted by this option.</p>
 
 <h2>2. Camera, Microphone, and Photo Library</h2>
 <p>This app uses the camera, photo library, microphone, and speech recognition as input assistance for weight entry. Data captured by these features (images and audio) is used only for on-device input processing and is never sent externally.</p>
@@ -74,7 +80,7 @@
 <p>The current build does not include any advertising SDK, tracking code, or App Tracking Transparency (ATT) mechanism. If advertising is introduced in a future update, this policy will be updated and appropriate consent will be obtained.</p>
 
 <h2>5. Data Deletion</h2>
-<p>Deleting the app from the device removes all stored data.</p>
+<p>In Settings, delete records and profile or erase all including reminders and settings. Delete Apple Health entries and exported files separately at the destination you chose.</p>
 
 <h2>6. Contact</h2>
 <p>For questions about this policy, please use the Issues page of the GitHub repository below.</p>

@@ -1,4 +1,6 @@
 export const STORAGE_KEYS = {
+  transfer: "weightRainbow.transfer",
+  draft: "weightRainbow.draft",
   records: "weightRainbow.records",
   profile: "weightRainbow.profile",
   settings: "weightRainbow.settings",
@@ -19,6 +21,7 @@ export const THEME_LIST = [
   { id: "mint",     color: "#14b8a6" },
 ];
 
+// Legacy public API for callers choosing the old limit. Storage is unbounded.
 export const MAX_RECORDS = 180;
 export const WEIGHT_RANGE = { min: 20, max: 300 };
 export const HEIGHT_RANGE = { min: 80, max: 250 };
@@ -61,7 +64,7 @@ export function normalizeNumericInput(value) {
     .replace(/[０-９]/g, (char) => String(char.charCodeAt(0) - 0xff10))
     .replace(/[．，]/g, ".")
     .replace(/,/g, ".")
-    .replace(/\s+/g, "");
+    .replace(/\s*\.\s*/g, ".");
 }
 
 export function validateWeight(value) {
@@ -128,7 +131,7 @@ export function validateProfile(profile) {
 export function calculateBMI(weightKg, heightCm) {
   const weight = Number(weightKg);
   const height = Number(heightCm);
-  if (!Number.isFinite(weight) || !Number.isFinite(height) || weight <= 0 || height <= 0) {
+  if (!Number.isFinite(weight) || !Number.isFinite(height) || weight <= 0 || height < HEIGHT_RANGE.min || height > HEIGHT_RANGE.max) {
     return null;
   }
 
@@ -157,18 +160,24 @@ export function getBMIStatus(bmi) {
 }
 
 export function extractWeightCandidates(text) {
-  const normalized = normalizeNumericInput(text)
-    .replace(/kg/gi, " ")
-    .replace(/キロ/g, " ")
-    .replace(/点/g, ".")
-    .replace(/[^\d.]/g, " ");
+  const input = String(text ?? "").normalize("NFKC").replace(/\s*(?:点|point)\s*|,/gi, ".");
+  const explicit = [], other = [];
+  for (const match of input.matchAll(/\d+(?:\.\d+)?/g)) {
+    const before = input.slice(0, match.index);
+    const after = input.slice(match.index + match[0].length);
+    if (/[-−]\s*$|[./:年月日]$/.test(before) || /^\s*(?:%|年|月|日|時|分|歳|cm|lb|pounds?|ポンド|[/:]|[.-]\d)/i.test(after)
+        || /(?:体脂肪率?|body fat|bmi)\s*[:=]?\s*$/i.test(before)) continue;
+    const result = validateWeight(match[0]);
+    if (!result.valid) continue;
+    const labeled = /^\s*(?:kg|キロ)/i.test(after) || /(?:体重|weight)\s*[:=]?\s*$/i.test(before);
+    (labeled ? explicit : other).push(result.weight);
+  }
+  return [...new Set(explicit.length ? explicit : other)];
+}
 
-  const matches = normalized.match(/\d{2,3}(?:\.\d{1,2})?/g) ?? [];
-  const candidates = matches
-    .map((token) => Number(token))
-    .filter((weight) => weight >= WEIGHT_RANGE.min && weight <= WEIGHT_RANGE.max);
-
-  return [...new Set(candidates)];
+export function pickerValue(value) {
+  const tenths = Math.round(value * 10);
+  return { weight: (tenths / 10).toFixed(1), pickerInt: Math.floor(tenths / 10), pickerDec: tenths % 10 };
 }
 
 export function pickWeightCandidate(candidates, fallbackWeight = null) {
@@ -194,7 +203,7 @@ export function buildRecord({ date, weight, profile, source, imageName = "", bod
     wt: weight,
     bmi,
     bf: bodyFat,
-    note: String(note || "").trim().slice(0, 100),
+    note: limitNote(String(note || "").trim()),
     source,
     imageName,
     createdAt: new Date().toISOString(),
@@ -215,7 +224,7 @@ export function upsertRecord(records, record) {
   return next;
 }
 
-export function trimRecords(records, maxCount = MAX_RECORDS) {
+export function trimRecords(records, maxCount = records.length) {
   if (records.length <= maxCount) return records;
   return records.slice(records.length - maxCount);
 }
@@ -284,9 +293,11 @@ export function calcWeightComparison(records) {
   ];
 
   for (const { key, days } of periods) {
-    const pastDate = new Date(Date.now() - days * 86400000);
+    const pastDate = new Date();
+    pastDate.setDate(pastDate.getDate() - days);
     const pastRecord = findRecordNearDate(pastDate);
-    if (pastRecord && pastRecord.dt !== latest.dt) {
+    if (pastRecord && pastRecord.dt !== latest.dt &&
+        Date.parse(localDateStr(pastDate)) - Date.parse(pastRecord.dt) <= Math.ceil(days / 7) * 86400000) {
       const diff = Math.round((latest.wt - pastRecord.wt) * 10) / 10;
       result[key] = { diff, from: pastRecord.wt, to: latest.wt, fromDate: pastRecord.dt };
     }
@@ -313,10 +324,13 @@ export function calcGoalProgress(records, goalWeight) {
   const firstWeight = records[0].wt;
   const latestWeight = records[records.length - 1].wt;
   const totalToLose = firstWeight - goalWeight;
-  if (totalToLose === 0) return { percent: 100, remaining: 0 };
+  if (totalToLose === 0) {
+    const delta = Math.round((latestWeight - goalWeight) * 100) / 100;
+    return { percent: delta === 0 ? 100 : 0, remaining: Math.abs(delta), delta };
+  }
   const lost = firstWeight - latestWeight;
   const percent = Math.max(0, Math.min(100, Math.round((lost / totalToLose) * 100)));
-  const remaining = Math.round((latestWeight - goalWeight) * 10) / 10;
+  const remaining = Math.round(Math.sign(totalToLose) * (latestWeight - goalWeight) * 100) / 100;
   return { percent, remaining };
 }
 
@@ -325,11 +339,11 @@ export function calcGoalMilestones(records, goalWeight) {
   const firstWeight = records[0].wt;
   const latestWeight = records[records.length - 1].wt;
   const totalToLose = firstWeight - goalWeight;
-  if (totalToLose <= 0) return null;
+  if (totalToLose === 0) return null;
   const checkpoints = [25, 50, 75, 100];
   return checkpoints.map((pct) => {
     const targetWeight = firstWeight - (totalToLose * pct) / 100;
-    const reached = latestWeight <= targetWeight;
+    const reached = totalToLose > 0 ? latestWeight <= targetWeight : latestWeight >= targetWeight;
     return { pct, targetWeight: Math.round(targetWeight * 10) / 10, reached };
   });
 }
@@ -349,7 +363,7 @@ export function calcStreak(records) {
 
 export function calcWeightTrend(records, days = 7) {
   if (records.length < 2) return null;
-  const cutoff = daysAgoStr(days);
+  const cutoff = daysAgoStr(days - 1);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 2) return null;
   const first = recent[0].wt;
@@ -363,21 +377,21 @@ export function calcWeightTrend(records, days = 7) {
 export function calcGoalPrediction(records, goalWeight) {
   if (!records.length || !Number.isFinite(goalWeight)) return null;
   const latestWeight = records[records.length - 1].wt;
-  if (latestWeight <= goalWeight) return { achieved: true, days: 0 };
+  if (calcGoalProgress(records, goalWeight).remaining <= 0) return { achieved: true, days: 0 };
 
   // Use last 14 days of data to calculate average daily change
-  const cutoff = daysAgoStr(14);
+  const cutoff = daysAgoStr(13);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 2) return { achieved: false, insufficient: true };
 
   const firstRecent = recent[0].wt;
   const lastRecent = recent[recent.length - 1].wt;
-  const daySpan = Math.max(1, (new Date(recent[recent.length - 1].dt + "T00:00:00") - new Date(recent[0].dt + "T00:00:00")) / 86400000);
+  const daySpan = Math.max(1, (Date.parse(recent.at(-1).dt) - Date.parse(recent[0].dt)) / 86400000);
   const dailyChange = (lastRecent - firstRecent) / daySpan;
 
-  if (dailyChange >= 0) return { achieved: false, noTrend: true };
+  if (dailyChange * (goalWeight - latestWeight) <= 0) return { achieved: false, noTrend: true };
 
-  const remaining = latestWeight - goalWeight;
+  const remaining = Math.abs(latestWeight - goalWeight);
   const days = Math.ceil(remaining / Math.abs(dailyChange));
   const pd = new Date();
   pd.setDate(pd.getDate() + days);
@@ -406,7 +420,7 @@ export function calcWeeklyRate(records) {
   if (records.length < 2) return null;
   const first = records[0];
   const last = records[records.length - 1];
-  const daySpan = (new Date(last.dt + "T00:00:00") - new Date(first.dt + "T00:00:00")) / 86400000;
+  const daySpan = (Date.parse(last.dt) - Date.parse(first.dt)) / 86400000;
   if (daySpan < 7) return null;
   const totalChange = last.wt - first.wt;
   const weeklyRate = Math.round((totalChange / daySpan) * 7 * 100) / 100;
@@ -473,7 +487,7 @@ export function calcAchievements(records, streak, goalWeight) {
   }
 
   // Weight loss milestones
-  if (records.length >= 2) {
+  if (records.length >= 2 && (!Number.isFinite(goalWeight) || goalWeight < records[0].wt)) {
     const firstWt = records[0].wt;
     const latestWt = records[records.length - 1].wt;
     const lost = firstWt - latestWt;
@@ -486,7 +500,7 @@ export function calcAchievements(records, streak, goalWeight) {
   }
 
   // Goal achieved
-  if (Number.isFinite(goalWeight) && records[records.length - 1].wt <= goalWeight) {
+  if (calcGoalProgress(records, goalWeight)?.remaining <= 0) {
     achievements.push({ id: "goal_achieved", icon: "🎯", tier: "gold" });
   }
 
@@ -547,24 +561,31 @@ export function calcInsight(records) {
 
 export const NOTE_TAGS = ["exercise", "diet", "cheatday", "sick", "travel", "stress", "sleep", "alcohol"];
 
+export function limitNote(text) {
+  return String(text ?? "").slice(0, 100).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 export function toggleNoteTag(note, tag) {
   const tagStr = `#${tag}`;
   const current = String(note || "").trim();
-  if (current.includes(tagStr)) {
-    return current.replace(tagStr, "").replace(/\s{2,}/g, " ").trim();
+  if (current.split(/\s+/).includes(tagStr)) {
+    return current.split(/(\s+)/).map((part, i, parts) =>
+      part === tagStr || (parts[i - 1] === tagStr && !part.includes("\n")) ? "" : part
+    ).join("").trim();
   }
   const combined = current ? `${current} ${tagStr}` : tagStr;
-  return combined.slice(0, 100);
+  return combined.length > 100 ? limitNote(current) : combined;
 }
 
-export function filterRecords(records, query) {
+export function filterRecords(records, query, sourceLabel = source => source) {
   if (!query || !query.trim()) return records;
-  const q = query.trim().toLowerCase();
+  const q = query.normalize("NFKC").trim().toLowerCase();
   return records.filter((r) => {
     if (r.dt.includes(q)) return true;
-    if (r.note && r.note.toLowerCase().includes(q)) return true;
-    if (r.source && r.source.toLowerCase().includes(q)) return true;
-    if (String(r.wt).includes(q)) return true;
+    if (r.tags?.some(tag=>tag.normalize("NFKC").toLowerCase().includes(q)))return true;
+    if (r.note && r.note.normalize("NFKC").toLowerCase().includes(q)) return true;
+    if (sourceLabel(r.source || "manual").toLowerCase().includes(q) || r.source?.toLowerCase().includes(q)) return true;
+    if (String(r.wt).includes(q) || (Number.isInteger(r.wt) && r.wt.toFixed(1).includes(q))) return true;
     return false;
   });
 }
@@ -597,7 +618,7 @@ export function calcSourceBreakdown(records) {
 
 export function calcWeightStability(records, days = 7) {
   if (records.length < 3) return null;
-  const cutoff = daysAgoStr(days);
+  const cutoff = daysAgoStr(days - 1);
   const recent = records.filter((r) => r.dt >= cutoff);
   if (recent.length < 3) return null;
   const weights = recent.map((r) => r.wt);
@@ -663,12 +684,14 @@ export function filterRecordsByDateRange(records, fromDate, toDate) {
   });
 }
 
-export function parseCSVImport(csvText) {
+export function parseCSVImport(csvText, options={}) {
   if (!csvText || !csvText.trim()) return { records: [], errors: [] };
 
   // Strip UTF-8 BOM if present (Excel exports BOM-prefixed files)
   // Single-pass CSV parser handling quoted fields with newlines, commas, and escaped quotes
   const text = csvText.replace(/^\uFEFF/, "").trim();
+  const firstLine=text.split(/[\r\n]/,1)[0].replace(/"(?:[^"]|"")*"/g,"");
+  const delimiter=[",","\t",";"].sort((a,b)=>firstLine.split(b).length-firstLine.split(a).length)[0];
   const allRows = [];
   let fields = [];
   let field = "";
@@ -681,13 +704,13 @@ export function parseCSVImport(csvText) {
       else { field += ch; }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       fields.push(field); field = "";
     } else if (ch === "\r" && text[i + 1] === "\n") {
       fields.push(field); field = "";
       allRows.push(fields); fields = [];
       i++; // skip \n
-    } else if (ch === "\n") {
+    } else if (ch === "\n" || ch === "\r") {
       fields.push(field); field = "";
       allRows.push(fields); fields = [];
     } else {
@@ -700,17 +723,34 @@ export function parseCSVImport(csvText) {
   fields.push(field);
   allRows.push(fields);
 
-  if (allRows.length < 2) return { records: [], errors: ["No data rows found"] };
-
-  // Skip header row
+  if(options.headerOnly)return allRows[0];
+  if(Array.isArray(options.mapping))allRows[0]=options.mapping;
+  const names = allRows[0].map(v => v.trim().toLowerCase().replace(/[\s_]/g, ""));
+  const aliases = [["date","dt","日付"],["weight","wt","weight(kg)","体重","体重(kg)","weight(lb)","体重(lb)"],
+    ["bmi"],["bf","bodyfat","bodyfat(%)","体脂肪率","体脂肪率(%)"],["source","入力方法","記録元"],["note","メモ"]];
+  const header = aliases.map(group => names.findIndex(v => group.includes(v)));
+  const start = header.some(index => index >= 0) && !/^\d{4}-/.test(names[0]) ? 1 : 0;
+  if (start && (header[0] < 0 || header[1] < 0 || aliases.some(group => names.filter(v => group.includes(v)).length > 1))) {
+    return { records: [], errors: ["Row 1: date / weight / duplicate column"] };
+  }
+  if (allRows.length <= start) return { records: [], errors: ["No data rows found"] };
   const records = [];
   const errors = [];
-  for (let i = 1; i < allRows.length; i++) {
-    const row = allRows[i];
-    if (row.length === 1 && !row[0].trim()) continue;
-
-    const dt = row[0]?.trim();
-    const wt = Number(row[1]?.trim());
+  const pounds=options.unit==="lb"||options.headerPounds||names[header[1]]?.endsWith("(lb)");
+  for (let i = start; i < allRows.length; i++) {
+    if (allRows[i].every(v => !v.trim())) continue;
+    const row = start ? header.map(index => allRows[i][index]) : allRows[i];
+    let dt = row[0]?.trim();
+    const slash=dt?.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+    const iso=dt?.match(/^(\d{4})[\/年](\d{1,2})[\/月](\d{1,2})日?$/);
+    if(iso)dt=[iso[1],iso[2].padStart(2,"0"),iso[3].padStart(2,"0")].join("-");
+    if(slash&&["mdy","dmy"].includes(options.order)){
+      const m=options.order==="mdy"?1:2;
+      dt=[slash[3],slash[m].padStart(2,"0"),slash[3-m].padStart(2,"0")].join("-");
+    }
+    if(options.blanks)for(const i of [2,3])if(/^(?:-|—|未測定|N\/A)$/i.test(row[i]?.trim()))row[i]="";
+    const raw=row[1]?.trim()||"";
+    const wt=validateWeight(pounds?(/^\d+(?:\.\d+)?$/.test(raw)?Math.round(Number(raw)*45.359237)/100:NaN):row[1]).weight;
 
     if (!dt || !isValidISODate(dt)) {
       errors.push(`Row ${i + 1}: invalid date "${row[0]}"`);
@@ -722,13 +762,23 @@ export function parseCSVImport(csvText) {
     }
 
     const bmi = row[2]?.trim() ? Number(row[2]) : null;
-    const bf = row[3]?.trim() ? Number(row[3]) : null;
+    const fat = validateBodyFat(row[3]);
+    if (!fat.valid) {
+      errors.push(`Row ${i + 1}: bodyFat`);
+      continue;
+    }
+    const bf = fat.bodyFat;
     const note = row[5]?.trim() || "";
 
     const VALID_SOURCES = ["manual", "voice", "photo", "quick", "import"];
     const rawSource = row[4]?.trim().toLowerCase() || "";
     const source = VALID_SOURCES.includes(rawSource) ? rawSource : "import";
-    records.push({ dt, wt, bmi: Number.isFinite(bmi) ? bmi : null, bf: Number.isFinite(bf) ? bf : null, source, note: note.slice(0, 100), createdAt: new Date().toISOString() });
+    const record = {dt, wt, bmi: Number.isFinite(bmi) ? bmi : null};
+    if(pounds||slash)record.original=[row[0],raw+(pounds?" lb":" kg")].join(" · ");
+    if (row[3] !== undefined) record.bf = bf;
+    if (row[4] !== undefined) record.source = source;
+    if (row[5] !== undefined) record.note = note;
+    records.push(record);
   }
 
   return { records, errors };
@@ -779,11 +829,10 @@ export function calcLongestStreak(records) {
   return longest;
 }
 
-export function calcTrendForecast(records, forecastDays = 14) {
+export function calcTrendForecast(records, forecastDays = 14, asOf = null) {
   if (records.length < 7) return null;
-  // Use last 14 days to calculate linear regression
-  const cutoff = daysAgoStr(14);
-  const recent = records.filter((r) => r.dt >= cutoff);
+  const cutoff = asOf ? new Date(Date.parse(asOf)-13*86400000).toISOString().slice(0,10) : daysAgoStr(13);
+  const recent = records.filter((r) => r.dt >= cutoff && (!asOf || r.dt<=asOf));
   if (recent.length < 4) return null;
 
   // Simple linear regression: day index vs weight
@@ -892,7 +941,7 @@ export function calcWeightPercentile(records) {
 }
 
 export function calcRecordingTimeStats(records) {
-  const withTime = records.filter((r) => r.createdAt);
+  const withTime = records.filter((r) => r.createdAt && Number.isFinite(Date.parse(r.createdAt)));
   if (withTime.length < 3) return null;
   const hours = withTime.map((r) => new Date(r.createdAt).getHours());
   const buckets = { morning: 0, afternoon: 0, evening: 0, night: 0 };
@@ -903,7 +952,11 @@ export function calcRecordingTimeStats(records) {
     else buckets.night++;
   }
   const total = withTime.length;
-  const avgHour = Math.round(hours.reduce((s, h) => s + h, 0) / total);
+  // A circular mean keeps 23:00 and 01:00 near midnight.
+  const angle = h => h * Math.PI / 12;
+  const x = hours.reduce((s,h)=>s+Math.cos(angle(h)),0);
+  const y = hours.reduce((s,h)=>s+Math.sin(angle(h)),0);
+  const avgHour = Math.hypot(x,y) < 1e-8 ? null : (Math.round(Math.atan2(y,x)*12/Math.PI)+24)%24;
   const most = Object.entries(buckets).sort((a, b) => b[1] - a[1])[0];
   return {
     morning: { count: buckets.morning, pct: Math.round((buckets.morning / total) * 100) },
@@ -928,8 +981,8 @@ export function calcMovingAverages(records, shortWindow = 7, longWindow = 30) {
     const prevShort = weights.slice(-(shortWindow + 1), -1).reduce((s, w) => s + w, 0) / shortWindow;
     const prevLong = weights.slice(-(longWindow + 1), -1).reduce((s, w) => s + w, 0) / longWindow;
     const prevDiff = prevShort - prevLong;
-    if (prevDiff > 0 && diff <= 0) prevSignal = "crossDown";
-    else if (prevDiff < 0 && diff >= 0) prevSignal = "crossUp";
+    if (prevDiff > 0 && shortAvg < longAvg) prevSignal = "crossDown";
+    else if (prevDiff < 0 && shortAvg > longAvg) prevSignal = "crossUp";
   }
   return {
     shortAvg: Math.round(shortAvg * 10) / 10,
@@ -945,7 +998,7 @@ export function calcConsistencyStreak(records, tolerance = 0.5) {
   const latest = records[records.length - 1].wt;
   let streak = 1;
   for (let i = records.length - 2; i >= 0; i--) {
-    if (Math.abs(records[i].wt - latest) <= tolerance) streak++;
+    if (Math.abs(records[i].wt - records[i + 1].wt) <= tolerance) streak++;
     else break;
   }
   // Find best ever consistency streak
@@ -1046,10 +1099,11 @@ export function calcTagImpact(records) {
   if (records.length < 5) return null;
   const tagData = {};
   for (let i = 1; i < records.length; i++) {
-    const note = records[i].note || "";
+    if (Date.parse(records[i].dt) - Date.parse(records[i - 1].dt) !== 86400000) continue;
+    const note = [records[i - 1].note,...records[i-1].tags||[]].join(" ");
     const diff = Math.round((records[i].wt - records[i - 1].wt) * 10) / 10;
     for (const tag of NOTE_TAGS) {
-      if (note.includes(`#${tag}`)) {
+      if (note.split(/\s+/).includes(`#${tag}`)) {
         if (!tagData[tag]) tagData[tag] = { diffs: [], count: 0 };
         tagData[tag].diffs.push(diff);
         tagData[tag].count++;
@@ -1075,6 +1129,7 @@ export function calcBestPeriod(records) {
     let bestChange = Infinity;
     let bestStart = 0;
     for (let i = 0; i <= records.length - window; i++) {
+      if (Date.parse(records[i + window - 1].dt) - Date.parse(records[i].dt) !== (window - 1) * 86400000) continue;
       const change = records[i + window - 1].wt - records[i].wt;
       if (change < bestChange) {
         bestChange = change;
@@ -1083,6 +1138,7 @@ export function calcBestPeriod(records) {
     }
     if (bestChange === Infinity) continue;
     result[window] = {
+      count: window,
       change: Math.round(bestChange * 10) / 10,
       from: records[bestStart].dt,
       to: records[bestStart + window - 1].dt,
@@ -1097,7 +1153,8 @@ export function calcWeeklyFrequency(records, weeks = 8) {
   if (!records.length) return null;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const dayOfWeek = today.getDay();
+  const firstDate = records.reduce((date,r)=>r.dt < date ? r.dt : date, records[0].dt);
+  const dayOfWeek = (today.getDay()+6)%7;
   const currentWeekStart = new Date(today);
   currentWeekStart.setDate(today.getDate() - dayOfWeek);
 
@@ -1110,25 +1167,26 @@ export function calcWeeklyFrequency(records, weeks = 8) {
     const startStr = `${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, "0")}-${String(weekStart.getDate()).padStart(2, "0")}`;
     const endStr = `${weekEnd.getFullYear()}-${String(weekEnd.getMonth() + 1).padStart(2, "0")}-${String(weekEnd.getDate()).padStart(2, "0")}`;
     const count = records.filter((r) => r.dt >= startStr && r.dt <= endStr).length;
-    buckets.push({ startStr, count });
+    buckets.push({ startStr, endStr, count, active: endStr >= firstDate });
   }
   const maxCount = Math.max(...buckets.map((b) => b.count), 1);
   const totalRecords = buckets.reduce((s, b) => s + b.count, 0);
-  const avgPerWeek = Math.round((totalRecords / weeks) * 10) / 10;
-  return { buckets, maxCount, avgPerWeek, weeks };
+  const activeWeeks = buckets.filter(b=>b.active).length;
+  const avgPerWeek = Math.round((totalRecords / Math.max(1,activeWeeks)) * 10) / 10;
+  return { buckets, maxCount, avgPerWeek, weeks, activeWeeks };
 }
 
 export function calcWeightVelocity(records) {
   if (records.length < 3) return null;
   const calc = (days) => {
     const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - days);
+    cutoff.setDate(cutoff.getDate() - days + 1);
     const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
     const recent = records.filter((r) => r.dt >= cutoffStr);
     if (recent.length < 2) return null;
     const first = recent[0];
     const last = recent[recent.length - 1];
-    const daySpan = (new Date(last.dt + "T00:00:00") - new Date(first.dt + "T00:00:00")) / 86400000;
+    const daySpan = (Date.parse(last.dt) - Date.parse(first.dt)) / 86400000;
     if (daySpan < 1) return null;
     const dailyRate = (last.wt - first.wt) / daySpan;
     return {
@@ -1215,7 +1273,9 @@ export function calcRecordGaps(records) {
     const curr = new Date(records[i].dt + "T00:00:00");
     const days = Math.round((curr - prev) / 86400000);
     if (days > 1) {
-      gaps.push({ from: records[i - 1].dt, to: records[i].dt, days });
+      prev.setDate(prev.getDate() + 1);
+      curr.setDate(curr.getDate() - 1);
+      gaps.push({ from: localDateStr(prev), to: localDateStr(curr), days: days - 1 });
     }
   }
   gaps.sort((a, b) => b.days - a.days);
@@ -1236,13 +1296,13 @@ export function calcCalorieEstimate(records) {
   const KCAL_PER_KG = 7700;
   const calc = (days) => {
     const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - days);
+    cutoff.setDate(cutoff.getDate() - days + 1);
     const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
     const recent = records.filter((r) => r.dt >= cutoffStr);
     if (recent.length < 2) return null;
     const first = recent[0];
     const last = recent[recent.length - 1];
-    const daySpan = (new Date(last.dt + "T00:00:00") - new Date(first.dt + "T00:00:00")) / 86400000;
+    const daySpan = (Date.parse(last.dt) - Date.parse(first.dt)) / 86400000;
     if (daySpan < 1) return null;
     const weightChange = last.wt - first.wt;
     const totalKcal = Math.round(weightChange * KCAL_PER_KG);
@@ -1338,7 +1398,6 @@ export function calcNextMilestones(records, heightCm = null) {
     const currentBMI = latest / hm2;
     const boundaries = [
       { bmi: 25, label: "normalMax" },
-      { bmi: 18.5, label: "underMax" },
       { bmi: 30, label: "overMax" },
     ];
     for (const b of boundaries) {
@@ -1355,6 +1414,11 @@ export function calcNextMilestones(records, heightCm = null) {
     }
   }
 
+  if (heightCm) {
+    const floor = 18.5 * (heightCm / 100) ** 2;
+    const safe = milestones.filter(m => m.target > floor);
+    return safe.length ? safe.sort((a,b) => a.remaining - b.remaining).slice(0, 3) : null;
+  }
   milestones.sort((a, b) => a.remaining - b.remaining);
   return milestones.length ? milestones.slice(0, 3) : null;
 }
@@ -1426,7 +1490,7 @@ export function calcDayOfWeekChange(records) {
   for (let i = 1; i < records.length; i++) {
     const prev = new Date(records[i - 1].dt + "T00:00:00");
     const curr = new Date(records[i].dt + "T00:00:00");
-    const gap = (curr - prev) / 86400000;
+    const gap = Math.round((curr - prev) / 86400000);
     if (gap !== 1) continue; // only consecutive days
     const dow = curr.getDay();
     const diff = records[i].wt - records[i - 1].wt;
@@ -1438,7 +1502,7 @@ export function calcDayOfWeekChange(records) {
   if (valid.length < 3) return null;
   const worstDay = avgs.reduce((best, a, i) => a !== null && (best === null || a > avgs[best]) ? i : best, null);
   const bestDay = avgs.reduce((best, a, i) => a !== null && (best === null || a < avgs[best]) ? i : best, null);
-  return { avgs, counts, worstDay, bestDay };
+  return { avgs, counts, worstDay: avgs[worstDay] > 0 ? worstDay : null, bestDay: avgs[bestDay] < 0 ? bestDay : null };
 }
 
 export function calcPersonalRecords(records) {
@@ -1451,6 +1515,7 @@ export function calcPersonalRecords(records) {
   let biggestDrop = 0;
   let biggestDropDate = null;
   for (let i = 1; i < records.length; i++) {
+    if (Date.parse(records[i].dt) - Date.parse(records[i - 1].dt) !== 86400000) continue;
     const drop = records[i - 1].wt - records[i].wt;
     if (drop > biggestDrop) {
       biggestDrop = drop;
@@ -1459,19 +1524,9 @@ export function calcPersonalRecords(records) {
   }
   biggestDrop = Math.round(biggestDrop * 10) / 10;
 
-  // Best 7-day change
-  let best7 = Infinity;
-  let best7From = null;
-  if (records.length >= 7) {
-    for (let i = 0; i <= records.length - 7; i++) {
-      const change = records[i + 6].wt - records[i].wt;
-      if (change < best7) {
-        best7 = change;
-        best7From = records[i].dt;
-      }
-    }
-  }
-  best7 = best7 === Infinity ? null : Math.round(best7 * 10) / 10;
+  const best = calcBestPeriod(records)?.[7];
+  const best7 = best?.change ?? null;
+  const best7From = best?.from ?? null;
 
   // Total weight lost from first record
   const totalChange = Math.round((weights[weights.length - 1] - weights[0]) * 10) / 10;
@@ -1566,13 +1621,13 @@ export function calcBMIHistory(records) {
  * Calculates a weekly weight-change heatmap for the last 12 weeks.
  * Each cell represents one day with a change intensity level (0-4).
  */
-export function calcWeightHeatmap(records) {
+export function calcWeightHeatmap(records, anchor = new Date()) {
   if (records.length < 7) return null;
   const sorted = [...records].sort((a, b) => a.dt.localeCompare(b.dt));
   const byDate = new Map(sorted.map((r) => [r.dt, r.wt]));
 
   // Build last 12 weeks (84 days)
-  const today = new Date();
+  const today = new Date(anchor);
   const dayOfWeek = today.getDay(); // 0=Sun
   // Start from the beginning of the week 11 weeks ago
   const startOffset = dayOfWeek + 7 * 11;
@@ -1983,10 +2038,9 @@ export function calcGoalCountdown(records, goalWeight) {
   const absRemaining = Math.abs(remaining);
 
   const first = sorted[0].wt;
-  const isLossGoal = first > goalWeight;
 
   // Already at or past goal
-  if (absRemaining < 0.1 || (isLossGoal && latest <= goalWeight) || (!isLossGoal && latest >= goalWeight)) {
+  if (calcGoalProgress(sorted, goalWeight).remaining <= 0) {
     return { reached: true, latest, goal: goalWeight, remaining: 0, pct: 100 };
   }
 
@@ -2542,7 +2596,7 @@ export function generateAICoachReport(records, profile, goalWeight) {
   } else if (trend === "up" && wantsLoss) {
     score -= 10;
     risks.push("trendAgainstGoal");
-  } else if (!trend && (wantsLoss || wantsGain)) {
+  } else if (trend === "flat" && (wantsLoss || wantsGain)) {
     score -= 5;
     risks.push("flatTrend");
   }
@@ -5098,12 +5152,7 @@ export function calcShareText(records, goalWeight, heightCm) {
     bmi = +(latest.wt / (hm * hm)).toFixed(1);
   }
 
-  let goalPct = null;
-  if (goalWeight && goalWeight > 0 && Math.abs(first.wt - goalWeight) > 0.5) {
-    const total = first.wt - goalWeight;
-    const progress = first.wt - latest.wt;
-    goalPct = Math.max(0, Math.min(100, Math.round((progress / total) * 100)));
-  }
+  const goalPct = goalWeight > 0 ? calcGoalProgress(sorted, goalWeight)?.percent ?? null : null;
 
   return {
     currentWt: +latest.wt.toFixed(1),
@@ -5155,6 +5204,7 @@ export function calcDailyFluctuation(records) {
   const fluctuations = [];
 
   for (let i = 1; i < sorted.length; i++) {
+    if (Date.parse(sorted[i].dt)-Date.parse(sorted[i-1].dt) !== 86400000) continue;
     const diff = Math.abs(sorted[i].wt - sorted[i - 1].wt);
     fluctuations.push({
       dt: sorted[i].dt,
@@ -5162,6 +5212,7 @@ export function calcDailyFluctuation(records) {
     });
   }
 
+  if (!fluctuations.length) return null;
   const values = fluctuations.map((f) => f.change);
   const avg = Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100) / 100;
   const max = Math.max(...values);
@@ -5214,7 +5265,7 @@ export function calcWeekOverWeek(records) {
   const change = Math.round((thisWeekAvg - lastWeekAvg) * 10) / 10;
   const direction = change < 0 ? "down" : change > 0 ? "up" : "flat";
 
-  return { thisWeekAvg, lastWeekAvg, change, direction, thisWeekCount: thisWeek.length, lastWeekCount: lastWeek.length };
+  return { thisMon, lastMon, thisWeekAvg, lastWeekAvg, change, direction, thisWeekCount: thisWeek.length, lastWeekCount: lastWeek.length };
 }
 
 /**
@@ -5230,7 +5281,7 @@ export function calcTrendSummary(records) {
   const latestDt = sorted[sorted.length - 1].dt;
   const latestDate = new Date(latestDt + "T00:00:00");
   const cutoff = new Date(latestDate);
-  cutoff.setDate(cutoff.getDate() - 7);
+  cutoff.setDate(cutoff.getDate() - 6);
   const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
 
   const recent = sorted.filter((r) => r.dt >= cutoffStr);
@@ -5398,8 +5449,8 @@ export function calcPersonalBest(records) {
     if (r.wt > allTimeHigh) { allTimeHigh = r.wt; highDt = r.dt; }
   }
 
-  const isNewLow = currentWt <= allTimeLow;
-  const isNewHigh = currentWt >= allTimeHigh;
+  const isNewLow = lowDt === sorted.at(-1).dt;
+  const isNewHigh = highDt === sorted.at(-1).dt;
   const distFromLow = Math.round((currentWt - allTimeLow) * 10) / 10;
   const distFromHigh = Math.round((allTimeHigh - currentWt) * 10) / 10;
 

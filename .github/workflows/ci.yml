@@ -14,7 +14,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies
         run: npm ci
@@ -24,3 +24,40 @@ jobs:
 
       - name: Build web assets
         run: npm run prepare:web
+
+      - name: Check date boundaries outside UTC
+        run: |
+          TZ=Asia/Tokyo npm test
+          TZ=America/Los_Angeles npm test
+
+      - name: Check iOS release and synced resources
+        run: |
+          npm run release:ios:check
+          for file in app.bundle.js excel.js index.html manifest.webmanifest manifest.en.webmanifest; do
+            cmp "web/$file" "ios/App/App/public/$file"
+          done
+          diff -r web/assets ios/App/App/public/assets
+
+      - name: Test Japanese and English workflows
+        run: |
+          python3 -m venv "$RUNNER_TEMP/smoke"
+          source "$RUNNER_TEMP/smoke/bin/activate"
+          pip install playwright
+          playwright install --with-deps chromium
+          python3 -m http.server 8946 --bind 127.0.0.1 -d web &
+          server=$!
+          trap 'kill "$server"' EXIT
+          python3 scripts/smoke.py
+          python3 scripts/review-smoke.py
+
+  swift-dependencies:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Resolve the pinned Swift packages without updating the lockfile
+        run: xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App -onlyUsePackageVersionsFromResolvedFile

@@ -6,6 +6,12 @@
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleURLTypes</key>
+	<array><dict><key>CFBundleURLSchemes</key><array><string>weightrainbow</string></array></dict></array>
+	<key>NSHealthShareUsageDescription</key>
+	<string>選んだ日の体重を読み込み、取込前の確認や重複の確認に使います。Read body mass to preview entries and check duplicates.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>選択した日の体重だけをヘルスケアへ保存します。Save only selected weights to Health.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Rainbow Weight Log</string>
 	<key>CFBundleExecutable</key>
@@ -24,6 +30,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+    <key>NSFaceIDUsageDescription</key>
+    <string>体重記録のロックを解除するためにFace IDを使用します。Use Face ID to unlock your records.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Read the scale photo or take a photo to help enter your weight. Images stay on this device.</string>
 	<key>NSMicrophoneUsageDescription</key>

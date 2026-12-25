@@ -67,7 +67,7 @@ describe("iOS reminder", () => {
     expect(b.id).toBe(a.id);
     expect(b.schedule).toEqual({on:{hour:7,minute:5},repeats:true});
     await configureReminder(plugin, false);
-    expect(plugin.cancel).toHaveBeenCalledWith({notifications:[{id:a.id}]});
+    expect(plugin.cancel).toHaveBeenLastCalledWith({notifications:expect.arrayContaining([{id:a.id}])});
   });
   it("does not schedule after denial", async () => {
     const plugin = api();
