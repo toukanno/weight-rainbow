@@ -51,7 +51,10 @@ with sync_playwright() as p:
   assert len(saved())==9 and not page.locator('dialog').count()
   page.locator('#heightCm').press_sequentially('172.5')
   assert page.input_value('#heightCm')=='172.5'
-  action('save-profile')
+  save_profile=page.locator('[data-action=save-profile]')
+  assert save_profile.is_visible() and save_profile.is_enabled()
+  save_profile.press('Enter')
+  assert page.evaluate('JSON.parse(localStorage.getItem("weightRainbow.profile")).heightCm')==172.5
   assert page.locator('#feedback').is_visible()
   tab('graph')
   click('[data-chart-period="7"]')
