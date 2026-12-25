@@ -4,7 +4,7 @@ date=lambda i:str(dt.date.today()-dt.timedelta(days=i))
 with sync_playwright() as p:
  b=p.chromium.launch()
  for lang,width in [('ja',320),('en',320),('ja',820)]:
-  page=b.new_page(viewport=dict(width=width,height=820))
+  page=b.new_page(reduced_motion='reduce',viewport=dict(width=width,height=820))
   page.set_default_timeout(25000)
   errors=[]
   page.on('pageerror',lambda e:errors.append(str(e)))
