@@ -1,762 +1,790 @@
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
 // node_modules/@capacitor/core/dist/index.js
-var ExceptionCode;
-(function(ExceptionCode2) {
-  ExceptionCode2["Unimplemented"] = "UNIMPLEMENTED";
-  ExceptionCode2["Unavailable"] = "UNAVAILABLE";
-})(ExceptionCode || (ExceptionCode = {}));
-var CapacitorException = class extends Error {
-  constructor(message, code, data) {
-    super(message);
-    this.message = message;
-    this.code = code;
-    this.data = data;
-  }
-};
-var getPlatformId = (win) => {
-  var _a, _b;
-  if (win === null || win === void 0 ? void 0 : win.androidBridge) {
-    return "android";
-  } else if ((_b = (_a = win === null || win === void 0 ? void 0 : win.webkit) === null || _a === void 0 ? void 0 : _a.messageHandlers) === null || _b === void 0 ? void 0 : _b.bridge) {
-    return "ios";
-  } else {
-    return "web";
-  }
-};
-var createCapacitor = (win) => {
-  const capCustomPlatform = win.CapacitorCustomPlatform || null;
-  const cap = win.Capacitor || {};
-  const Plugins = cap.Plugins = cap.Plugins || {};
-  const getPlatform = () => {
-    return capCustomPlatform !== null ? capCustomPlatform.name : getPlatformId(win);
-  };
-  const isNativePlatform2 = () => getPlatform() !== "web";
-  const isPluginAvailable = (pluginName) => {
-    const plugin = registeredPlugins.get(pluginName);
-    if (plugin === null || plugin === void 0 ? void 0 : plugin.platforms.has(getPlatform())) {
-      return true;
-    }
-    if (getPluginHeader(pluginName)) {
-      return true;
-    }
-    return false;
-  };
-  const getPluginHeader = (pluginName) => {
-    var _a;
-    return (_a = cap.PluginHeaders) === null || _a === void 0 ? void 0 : _a.find((h) => h.name === pluginName);
-  };
-  const handleError = (err) => win.console.error(err);
-  const registeredPlugins = /* @__PURE__ */ new Map();
-  const registerPlugin2 = (pluginName, jsImplementations = {}) => {
-    const registeredPlugin = registeredPlugins.get(pluginName);
-    if (registeredPlugin) {
-      console.warn(`Capacitor plugin "${pluginName}" already registered. Cannot register plugins twice.`);
-      return registeredPlugin.proxy;
-    }
-    const platform = getPlatform();
-    const pluginHeader = getPluginHeader(pluginName);
-    let jsImplementation;
-    const loadPluginImplementation = async () => {
-      if (!jsImplementation && platform in jsImplementations) {
-        jsImplementation = typeof jsImplementations[platform] === "function" ? jsImplementation = await jsImplementations[platform]() : jsImplementation = jsImplementations[platform];
-      } else if (capCustomPlatform !== null && !jsImplementation && "web" in jsImplementations) {
-        jsImplementation = typeof jsImplementations["web"] === "function" ? jsImplementation = await jsImplementations["web"]() : jsImplementation = jsImplementations["web"];
+var ExceptionCode, CapacitorException, getPlatformId, createCapacitor, initCapacitorGlobal, Capacitor, registerPlugin, WebPlugin, encode, decode, CapacitorCookiesPluginWeb, CapacitorCookies, readBlobAsBase64, normalizeHttpHeaders, buildUrlParams, buildRequestInit, CapacitorHttpPluginWeb, CapacitorHttp, SystemBarsStyle, SystemBarType, SystemBarsPluginWeb, SystemBars;
+var init_dist = __esm({
+  "node_modules/@capacitor/core/dist/index.js"() {
+    (function(ExceptionCode2) {
+      ExceptionCode2["Unimplemented"] = "UNIMPLEMENTED";
+      ExceptionCode2["Unavailable"] = "UNAVAILABLE";
+    })(ExceptionCode || (ExceptionCode = {}));
+    CapacitorException = class extends Error {
+      constructor(message, code, data) {
+        super(message);
+        this.message = message;
+        this.code = code;
+        this.data = data;
       }
-      return jsImplementation;
     };
-    const createPluginMethod = (impl, prop) => {
+    getPlatformId = (win) => {
       var _a, _b;
-      if (pluginHeader) {
-        const methodHeader = pluginHeader === null || pluginHeader === void 0 ? void 0 : pluginHeader.methods.find((m) => prop === m.name);
-        if (methodHeader) {
-          if (methodHeader.rtype === "promise") {
-            return (options) => cap.nativePromise(pluginName, prop.toString(), options);
-          } else {
-            return (options, callback) => cap.nativeCallback(pluginName, prop.toString(), options, callback);
-          }
-        } else if (impl) {
-          return (_a = impl[prop]) === null || _a === void 0 ? void 0 : _a.bind(impl);
-        }
-      } else if (impl) {
-        return (_b = impl[prop]) === null || _b === void 0 ? void 0 : _b.bind(impl);
+      if (win === null || win === void 0 ? void 0 : win.androidBridge) {
+        return "android";
+      } else if ((_b = (_a = win === null || win === void 0 ? void 0 : win.webkit) === null || _a === void 0 ? void 0 : _a.messageHandlers) === null || _b === void 0 ? void 0 : _b.bridge) {
+        return "ios";
       } else {
-        throw new CapacitorException(`"${pluginName}" plugin is not implemented on ${platform}`, ExceptionCode.Unimplemented);
+        return "web";
       }
     };
-    const createPluginMethodWrapper = (prop) => {
-      let remove;
-      const wrapper = (...args) => {
-        const p = loadPluginImplementation().then((impl) => {
-          const fn = createPluginMethod(impl, prop);
-          if (fn) {
-            const p2 = fn(...args);
-            remove = p2 === null || p2 === void 0 ? void 0 : p2.remove;
-            return p2;
-          } else {
-            throw new CapacitorException(`"${pluginName}.${prop}()" is not implemented on ${platform}`, ExceptionCode.Unimplemented);
-          }
-        });
-        if (prop === "addListener") {
-          p.remove = async () => remove();
-        }
-        return p;
+    createCapacitor = (win) => {
+      const capCustomPlatform = win.CapacitorCustomPlatform || null;
+      const cap = win.Capacitor || {};
+      const Plugins = cap.Plugins = cap.Plugins || {};
+      const getPlatform = () => {
+        return capCustomPlatform !== null ? capCustomPlatform.name : getPlatformId(win);
       };
-      wrapper.toString = () => `${prop.toString()}() { [capacitor code] }`;
-      Object.defineProperty(wrapper, "name", {
-        value: prop,
-        writable: false,
-        configurable: false
-      });
-      return wrapper;
-    };
-    const addListener = createPluginMethodWrapper("addListener");
-    const removeListener = createPluginMethodWrapper("removeListener");
-    const addListenerNative = (eventName, callback) => {
-      const call = addListener({ eventName }, callback);
-      const remove = async () => {
-        const callbackId = await call;
-        removeListener({
-          eventName,
-          callbackId
-        }, callback);
+      const isNativePlatform2 = () => getPlatform() !== "web";
+      const isPluginAvailable = (pluginName) => {
+        const plugin = registeredPlugins.get(pluginName);
+        if (plugin === null || plugin === void 0 ? void 0 : plugin.platforms.has(getPlatform())) {
+          return true;
+        }
+        if (getPluginHeader(pluginName)) {
+          return true;
+        }
+        return false;
       };
-      const p = new Promise((resolve) => call.then(() => resolve({ remove })));
-      p.remove = async () => {
-        console.warn(`Using addListener() without 'await' is deprecated.`);
-        await remove();
+      const getPluginHeader = (pluginName) => {
+        var _a;
+        return (_a = cap.PluginHeaders) === null || _a === void 0 ? void 0 : _a.find((h) => h.name === pluginName);
       };
-      return p;
-    };
-    const proxy = new Proxy({}, {
-      get(_, prop) {
-        switch (prop) {
-          // https://github.com/facebook/react/issues/20030
-          case "$$typeof":
-            return void 0;
-          case "toJSON":
-            return () => ({});
-          case "addListener":
-            return pluginHeader ? addListenerNative : addListener;
-          case "removeListener":
-            return removeListener;
-          default:
-            return createPluginMethodWrapper(prop);
+      const handleError = (err) => win.console.error(err);
+      const registeredPlugins = /* @__PURE__ */ new Map();
+      const registerPlugin2 = (pluginName, jsImplementations = {}) => {
+        const registeredPlugin = registeredPlugins.get(pluginName);
+        if (registeredPlugin) {
+          console.warn(`Capacitor plugin "${pluginName}" already registered. Cannot register plugins twice.`);
+          return registeredPlugin.proxy;
         }
-      }
-    });
-    Plugins[pluginName] = proxy;
-    registeredPlugins.set(pluginName, {
-      name: pluginName,
-      proxy,
-      platforms: /* @__PURE__ */ new Set([...Object.keys(jsImplementations), ...pluginHeader ? [platform] : []])
-    });
-    return proxy;
-  };
-  if (!cap.convertFileSrc) {
-    cap.convertFileSrc = (filePath) => filePath;
-  }
-  cap.getPlatform = getPlatform;
-  cap.handleError = handleError;
-  cap.isNativePlatform = isNativePlatform2;
-  cap.isPluginAvailable = isPluginAvailable;
-  cap.registerPlugin = registerPlugin2;
-  cap.Exception = CapacitorException;
-  cap.DEBUG = !!cap.DEBUG;
-  cap.isLoggingEnabled = !!cap.isLoggingEnabled;
-  return cap;
-};
-var initCapacitorGlobal = (win) => win.Capacitor = createCapacitor(win);
-var Capacitor = /* @__PURE__ */ initCapacitorGlobal(typeof globalThis !== "undefined" ? globalThis : typeof self !== "undefined" ? self : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : {});
-var registerPlugin = Capacitor.registerPlugin;
-var WebPlugin = class {
-  constructor() {
-    this.listeners = {};
-    this.retainedEventArguments = {};
-    this.windowListeners = {};
-  }
-  addListener(eventName, listenerFunc) {
-    let firstListener = false;
-    const listeners = this.listeners[eventName];
-    if (!listeners) {
-      this.listeners[eventName] = [];
-      firstListener = true;
-    }
-    this.listeners[eventName].push(listenerFunc);
-    const windowListener = this.windowListeners[eventName];
-    if (windowListener && !windowListener.registered) {
-      this.addWindowListener(windowListener);
-    }
-    if (firstListener) {
-      this.sendRetainedArgumentsForEvent(eventName);
-    }
-    const remove = async () => this.removeListener(eventName, listenerFunc);
-    const p = Promise.resolve({ remove });
-    return p;
-  }
-  async removeAllListeners() {
-    this.listeners = {};
-    for (const listener in this.windowListeners) {
-      this.removeWindowListener(this.windowListeners[listener]);
-    }
-    this.windowListeners = {};
-  }
-  notifyListeners(eventName, data, retainUntilConsumed) {
-    const listeners = this.listeners[eventName];
-    if (!listeners) {
-      if (retainUntilConsumed) {
-        let args = this.retainedEventArguments[eventName];
-        if (!args) {
-          args = [];
-        }
-        args.push(data);
-        this.retainedEventArguments[eventName] = args;
-      }
-      return;
-    }
-    listeners.forEach((listener) => listener(data));
-  }
-  hasListeners(eventName) {
-    var _a;
-    return !!((_a = this.listeners[eventName]) === null || _a === void 0 ? void 0 : _a.length);
-  }
-  registerWindowListener(windowEventName, pluginEventName) {
-    this.windowListeners[pluginEventName] = {
-      registered: false,
-      windowEventName,
-      pluginEventName,
-      handler: (event) => {
-        this.notifyListeners(pluginEventName, event);
-      }
-    };
-  }
-  unimplemented(msg = "not implemented") {
-    return new Capacitor.Exception(msg, ExceptionCode.Unimplemented);
-  }
-  unavailable(msg = "not available") {
-    return new Capacitor.Exception(msg, ExceptionCode.Unavailable);
-  }
-  async removeListener(eventName, listenerFunc) {
-    const listeners = this.listeners[eventName];
-    if (!listeners) {
-      return;
-    }
-    const index = listeners.indexOf(listenerFunc);
-    this.listeners[eventName].splice(index, 1);
-    if (!this.listeners[eventName].length) {
-      this.removeWindowListener(this.windowListeners[eventName]);
-    }
-  }
-  addWindowListener(handle) {
-    window.addEventListener(handle.windowEventName, handle.handler);
-    handle.registered = true;
-  }
-  removeWindowListener(handle) {
-    if (!handle) {
-      return;
-    }
-    window.removeEventListener(handle.windowEventName, handle.handler);
-    handle.registered = false;
-  }
-  sendRetainedArgumentsForEvent(eventName) {
-    const args = this.retainedEventArguments[eventName];
-    if (!args) {
-      return;
-    }
-    delete this.retainedEventArguments[eventName];
-    args.forEach((arg) => {
-      this.notifyListeners(eventName, arg);
-    });
-  }
-};
-var encode = (str) => encodeURIComponent(str).replace(/%(2[346B]|5E|60|7C)/g, decodeURIComponent).replace(/[()]/g, escape);
-var decode = (str) => str.replace(/(%[\dA-F]{2})+/gi, decodeURIComponent);
-var CapacitorCookiesPluginWeb = class extends WebPlugin {
-  async getCookies() {
-    const cookies = document.cookie;
-    const cookieMap = {};
-    cookies.split(";").forEach((cookie) => {
-      if (cookie.length <= 0)
-        return;
-      let [key, value] = cookie.replace(/=/, "CAP_COOKIE").split("CAP_COOKIE");
-      key = decode(key).trim();
-      value = decode(value).trim();
-      cookieMap[key] = value;
-    });
-    return cookieMap;
-  }
-  async setCookie(options) {
-    try {
-      const encodedKey = encode(options.key);
-      const encodedValue = encode(options.value);
-      const expires = options.expires ? `; expires=${options.expires.replace("expires=", "")}` : "";
-      const path = (options.path || "/").replace("path=", "");
-      const domain = options.url != null && options.url.length > 0 ? `domain=${options.url}` : "";
-      document.cookie = `${encodedKey}=${encodedValue || ""}${expires}; path=${path}; ${domain};`;
-    } catch (error) {
-      return Promise.reject(error);
-    }
-  }
-  async deleteCookie(options) {
-    try {
-      document.cookie = `${options.key}=; Max-Age=0`;
-    } catch (error) {
-      return Promise.reject(error);
-    }
-  }
-  async clearCookies() {
-    try {
-      const cookies = document.cookie.split(";") || [];
-      for (const cookie of cookies) {
-        document.cookie = cookie.replace(/^ +/, "").replace(/=.*/, `=;expires=${(/* @__PURE__ */ new Date()).toUTCString()};path=/`);
-      }
-    } catch (error) {
-      return Promise.reject(error);
-    }
-  }
-  async clearAllCookies() {
-    try {
-      await this.clearCookies();
-    } catch (error) {
-      return Promise.reject(error);
-    }
-  }
-};
-var CapacitorCookies = registerPlugin("CapacitorCookies", {
-  web: () => new CapacitorCookiesPluginWeb()
-});
-var readBlobAsBase64 = async (blob) => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => {
-    const base64String = reader.result;
-    resolve(base64String.indexOf(",") >= 0 ? base64String.split(",")[1] : base64String);
-  };
-  reader.onerror = (error) => reject(error);
-  reader.readAsDataURL(blob);
-});
-var normalizeHttpHeaders = (headers = {}) => {
-  const originalKeys = Object.keys(headers);
-  const loweredKeys = Object.keys(headers).map((k) => k.toLocaleLowerCase());
-  const normalized = loweredKeys.reduce((acc, key, index) => {
-    acc[key] = headers[originalKeys[index]];
-    return acc;
-  }, {});
-  return normalized;
-};
-var buildUrlParams = (params, shouldEncode = true) => {
-  if (!params)
-    return null;
-  const output = Object.entries(params).reduce((accumulator, entry) => {
-    const [key, value] = entry;
-    let encodedValue;
-    let item;
-    if (Array.isArray(value)) {
-      item = "";
-      value.forEach((str) => {
-        encodedValue = shouldEncode ? encodeURIComponent(str) : str;
-        item += `${key}=${encodedValue}&`;
-      });
-      item.slice(0, -1);
-    } else {
-      encodedValue = shouldEncode ? encodeURIComponent(value) : value;
-      item = `${key}=${encodedValue}`;
-    }
-    return `${accumulator}&${item}`;
-  }, "");
-  return output.substr(1);
-};
-var buildRequestInit = (options, extra = {}) => {
-  const output = Object.assign({ method: options.method || "GET", headers: options.headers }, extra);
-  const headers = normalizeHttpHeaders(options.headers);
-  const type = headers["content-type"] || "";
-  if (typeof options.data === "string") {
-    output.body = options.data;
-  } else if (type.includes("application/x-www-form-urlencoded")) {
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(options.data || {})) {
-      params.set(key, value);
-    }
-    output.body = params.toString();
-  } else if (type.includes("multipart/form-data") || options.data instanceof FormData) {
-    const form = new FormData();
-    if (options.data instanceof FormData) {
-      options.data.forEach((value, key) => {
-        form.append(key, value);
-      });
-    } else {
-      for (const key of Object.keys(options.data)) {
-        form.append(key, options.data[key]);
-      }
-    }
-    output.body = form;
-    const headers2 = new Headers(output.headers);
-    headers2.delete("content-type");
-    output.headers = headers2;
-  } else if (type.includes("application/json") || typeof options.data === "object") {
-    output.body = JSON.stringify(options.data);
-  }
-  return output;
-};
-var CapacitorHttpPluginWeb = class extends WebPlugin {
-  /**
-   * Perform an Http request given a set of options
-   * @param options Options to build the HTTP request
-   */
-  async request(options) {
-    const requestInit = buildRequestInit(options, options.webFetchExtra);
-    const urlParams = buildUrlParams(options.params, options.shouldEncodeUrlParams);
-    const url = urlParams ? `${options.url}?${urlParams}` : options.url;
-    const response = await fetch(url, requestInit);
-    const contentType = response.headers.get("content-type") || "";
-    let { responseType = "text" } = response.ok ? options : {};
-    if (contentType.includes("application/json")) {
-      responseType = "json";
-    }
-    let data;
-    let blob;
-    switch (responseType) {
-      case "arraybuffer":
-      case "blob":
-        blob = await response.blob();
-        data = await readBlobAsBase64(blob);
-        break;
-      case "json":
-        data = await response.json();
-        break;
-      case "document":
-      case "text":
-      default:
-        data = await response.text();
-    }
-    const headers = {};
-    response.headers.forEach((value, key) => {
-      headers[key] = value;
-    });
-    return {
-      data,
-      headers,
-      status: response.status,
-      url: response.url
-    };
-  }
-  /**
-   * Perform an Http GET request given a set of options
-   * @param options Options to build the HTTP request
-   */
-  async get(options) {
-    return this.request(Object.assign(Object.assign({}, options), { method: "GET" }));
-  }
-  /**
-   * Perform an Http POST request given a set of options
-   * @param options Options to build the HTTP request
-   */
-  async post(options) {
-    return this.request(Object.assign(Object.assign({}, options), { method: "POST" }));
-  }
-  /**
-   * Perform an Http PUT request given a set of options
-   * @param options Options to build the HTTP request
-   */
-  async put(options) {
-    return this.request(Object.assign(Object.assign({}, options), { method: "PUT" }));
-  }
-  /**
-   * Perform an Http PATCH request given a set of options
-   * @param options Options to build the HTTP request
-   */
-  async patch(options) {
-    return this.request(Object.assign(Object.assign({}, options), { method: "PATCH" }));
-  }
-  /**
-   * Perform an Http DELETE request given a set of options
-   * @param options Options to build the HTTP request
-   */
-  async delete(options) {
-    return this.request(Object.assign(Object.assign({}, options), { method: "DELETE" }));
-  }
-};
-var CapacitorHttp = registerPlugin("CapacitorHttp", {
-  web: () => new CapacitorHttpPluginWeb()
-});
-var SystemBarsStyle;
-(function(SystemBarsStyle2) {
-  SystemBarsStyle2["Dark"] = "DARK";
-  SystemBarsStyle2["Light"] = "LIGHT";
-  SystemBarsStyle2["Default"] = "DEFAULT";
-})(SystemBarsStyle || (SystemBarsStyle = {}));
-var SystemBarType;
-(function(SystemBarType2) {
-  SystemBarType2["StatusBar"] = "StatusBar";
-  SystemBarType2["NavigationBar"] = "NavigationBar";
-})(SystemBarType || (SystemBarType = {}));
-var SystemBarsPluginWeb = class extends WebPlugin {
-  async setStyle() {
-    this.unavailable("not available for web");
-  }
-  async setAnimation() {
-    this.unavailable("not available for web");
-  }
-  async show() {
-    this.unavailable("not available for web");
-  }
-  async hide() {
-    this.unavailable("not available for web");
-  }
-};
-var SystemBars = registerPlugin("SystemBars", {
-  web: () => new SystemBarsPluginWeb()
-});
-
-// node_modules/@capacitor/camera/dist/esm/definitions.js
-var CameraSource;
-(function(CameraSource2) {
-  CameraSource2["Prompt"] = "PROMPT";
-  CameraSource2["Camera"] = "CAMERA";
-  CameraSource2["Photos"] = "PHOTOS";
-})(CameraSource || (CameraSource = {}));
-var CameraDirection;
-(function(CameraDirection2) {
-  CameraDirection2["Rear"] = "REAR";
-  CameraDirection2["Front"] = "FRONT";
-})(CameraDirection || (CameraDirection = {}));
-var CameraResultType;
-(function(CameraResultType2) {
-  CameraResultType2["Uri"] = "uri";
-  CameraResultType2["Base64"] = "base64";
-  CameraResultType2["DataUrl"] = "dataUrl";
-})(CameraResultType || (CameraResultType = {}));
-
-// node_modules/@capacitor/camera/dist/esm/web.js
-var CameraWeb = class extends WebPlugin {
-  async getPhoto(options) {
-    return new Promise(async (resolve, reject) => {
-      if (options.webUseInput || options.source === CameraSource.Photos) {
-        this.fileInputExperience(options, resolve, reject);
-      } else if (options.source === CameraSource.Prompt) {
-        let actionSheet = document.querySelector("pwa-action-sheet");
-        if (!actionSheet) {
-          actionSheet = document.createElement("pwa-action-sheet");
-          document.body.appendChild(actionSheet);
-        }
-        actionSheet.header = options.promptLabelHeader || "Photo";
-        actionSheet.cancelable = true;
-        actionSheet.options = [
-          { title: options.promptLabelPhoto || "From Photos" },
-          { title: options.promptLabelPicture || "Take Picture" }
-        ];
-        actionSheet.addEventListener("onSelection", async (e) => {
-          const selection = e.detail;
-          if (selection === 0) {
-            this.fileInputExperience(options, resolve, reject);
-          } else {
-            this.cameraExperience(options, resolve, reject);
+        const platform = getPlatform();
+        const pluginHeader = getPluginHeader(pluginName);
+        let jsImplementation;
+        const loadPluginImplementation = async () => {
+          if (!jsImplementation && platform in jsImplementations) {
+            jsImplementation = typeof jsImplementations[platform] === "function" ? jsImplementation = await jsImplementations[platform]() : jsImplementation = jsImplementations[platform];
+          } else if (capCustomPlatform !== null && !jsImplementation && "web" in jsImplementations) {
+            jsImplementation = typeof jsImplementations["web"] === "function" ? jsImplementation = await jsImplementations["web"]() : jsImplementation = jsImplementations["web"];
           }
-        });
-        actionSheet.addEventListener("onCanceled", async () => {
-          reject(new CapacitorException("User cancelled photos app"));
-        });
-      } else {
-        this.cameraExperience(options, resolve, reject);
-      }
-    });
-  }
-  async pickImages(_options) {
-    return new Promise(async (resolve, reject) => {
-      this.multipleFileInputExperience(resolve, reject);
-    });
-  }
-  async cameraExperience(options, resolve, reject) {
-    if (customElements.get("pwa-camera-modal")) {
-      const cameraModal = document.createElement("pwa-camera-modal");
-      cameraModal.facingMode = options.direction === CameraDirection.Front ? "user" : "environment";
-      document.body.appendChild(cameraModal);
-      try {
-        await cameraModal.componentOnReady();
-        cameraModal.addEventListener("onPhoto", async (e) => {
-          const photo = e.detail;
-          if (photo === null) {
-            reject(new CapacitorException("User cancelled photos app"));
-          } else if (photo instanceof Error) {
-            reject(photo);
-          } else {
-            resolve(await this._getCameraPhoto(photo, options));
-          }
-          cameraModal.dismiss();
-          document.body.removeChild(cameraModal);
-        });
-        cameraModal.present();
-      } catch (e) {
-        this.fileInputExperience(options, resolve, reject);
-      }
-    } else {
-      console.error(`Unable to load PWA Element 'pwa-camera-modal'. See the docs: https://capacitorjs.com/docs/web/pwa-elements.`);
-      this.fileInputExperience(options, resolve, reject);
-    }
-  }
-  fileInputExperience(options, resolve, reject) {
-    let input = document.querySelector("#_capacitor-camera-input");
-    const cleanup = () => {
-      var _a;
-      (_a = input.parentNode) === null || _a === void 0 ? void 0 : _a.removeChild(input);
-    };
-    if (!input) {
-      input = document.createElement("input");
-      input.id = "_capacitor-camera-input";
-      input.type = "file";
-      input.hidden = true;
-      document.body.appendChild(input);
-      input.addEventListener("change", (_e) => {
-        const file = input.files[0];
-        let format = "jpeg";
-        if (file.type === "image/png") {
-          format = "png";
-        } else if (file.type === "image/gif") {
-          format = "gif";
-        }
-        if (options.resultType === "dataUrl" || options.resultType === "base64") {
-          const reader = new FileReader();
-          reader.addEventListener("load", () => {
-            if (options.resultType === "dataUrl") {
-              resolve({
-                dataUrl: reader.result,
-                format
-              });
-            } else if (options.resultType === "base64") {
-              const b64 = reader.result.split(",")[1];
-              resolve({
-                base64String: b64,
-                format
-              });
+          return jsImplementation;
+        };
+        const createPluginMethod = (impl, prop) => {
+          var _a, _b;
+          if (pluginHeader) {
+            const methodHeader = pluginHeader === null || pluginHeader === void 0 ? void 0 : pluginHeader.methods.find((m) => prop === m.name);
+            if (methodHeader) {
+              if (methodHeader.rtype === "promise") {
+                return (options) => cap.nativePromise(pluginName, prop.toString(), options);
+              } else {
+                return (options, callback) => cap.nativeCallback(pluginName, prop.toString(), options, callback);
+              }
+            } else if (impl) {
+              return (_a = impl[prop]) === null || _a === void 0 ? void 0 : _a.bind(impl);
             }
-            cleanup();
-          });
-          reader.readAsDataURL(file);
-        } else {
-          resolve({
-            webPath: URL.createObjectURL(file),
-            format
-          });
-          cleanup();
-        }
-      });
-      input.addEventListener("cancel", (_e) => {
-        reject(new CapacitorException("User cancelled photos app"));
-        cleanup();
-      });
-    }
-    input.accept = "image/*";
-    input.capture = true;
-    if (options.source === CameraSource.Photos || options.source === CameraSource.Prompt) {
-      input.removeAttribute("capture");
-    } else if (options.direction === CameraDirection.Front) {
-      input.capture = "user";
-    } else if (options.direction === CameraDirection.Rear) {
-      input.capture = "environment";
-    }
-    input.click();
-  }
-  multipleFileInputExperience(resolve, reject) {
-    let input = document.querySelector("#_capacitor-camera-input-multiple");
-    const cleanup = () => {
-      var _a;
-      (_a = input.parentNode) === null || _a === void 0 ? void 0 : _a.removeChild(input);
-    };
-    if (!input) {
-      input = document.createElement("input");
-      input.id = "_capacitor-camera-input-multiple";
-      input.type = "file";
-      input.hidden = true;
-      input.multiple = true;
-      document.body.appendChild(input);
-      input.addEventListener("change", (_e) => {
-        const photos = [];
-        for (let i = 0; i < input.files.length; i++) {
-          const file = input.files[i];
-          let format = "jpeg";
-          if (file.type === "image/png") {
-            format = "png";
-          } else if (file.type === "image/gif") {
-            format = "gif";
-          }
-          photos.push({
-            webPath: URL.createObjectURL(file),
-            format
-          });
-        }
-        resolve({ photos });
-        cleanup();
-      });
-      input.addEventListener("cancel", (_e) => {
-        reject(new CapacitorException("User cancelled photos app"));
-        cleanup();
-      });
-    }
-    input.accept = "image/*";
-    input.click();
-  }
-  _getCameraPhoto(photo, options) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      const format = photo.type.split("/")[1];
-      if (options.resultType === "uri") {
-        resolve({
-          webPath: URL.createObjectURL(photo),
-          format,
-          saved: false
-        });
-      } else {
-        reader.readAsDataURL(photo);
-        reader.onloadend = () => {
-          const r = reader.result;
-          if (options.resultType === "dataUrl") {
-            resolve({
-              dataUrl: r,
-              format,
-              saved: false
-            });
+          } else if (impl) {
+            return (_b = impl[prop]) === null || _b === void 0 ? void 0 : _b.bind(impl);
           } else {
-            resolve({
-              base64String: r.split(",")[1],
-              format,
-              saved: false
-            });
+            throw new CapacitorException(`"${pluginName}" plugin is not implemented on ${platform}`, ExceptionCode.Unimplemented);
           }
         };
-        reader.onerror = (e) => {
-          reject(e);
+        const createPluginMethodWrapper = (prop) => {
+          let remove;
+          const wrapper = (...args) => {
+            const p = loadPluginImplementation().then((impl) => {
+              const fn = createPluginMethod(impl, prop);
+              if (fn) {
+                const p2 = fn(...args);
+                remove = p2 === null || p2 === void 0 ? void 0 : p2.remove;
+                return p2;
+              } else {
+                throw new CapacitorException(`"${pluginName}.${prop}()" is not implemented on ${platform}`, ExceptionCode.Unimplemented);
+              }
+            });
+            if (prop === "addListener") {
+              p.remove = async () => remove();
+            }
+            return p;
+          };
+          wrapper.toString = () => `${prop.toString()}() { [capacitor code] }`;
+          Object.defineProperty(wrapper, "name", {
+            value: prop,
+            writable: false,
+            configurable: false
+          });
+          return wrapper;
+        };
+        const addListener = createPluginMethodWrapper("addListener");
+        const removeListener = createPluginMethodWrapper("removeListener");
+        const addListenerNative = (eventName, callback) => {
+          const call = addListener({ eventName }, callback);
+          const remove = async () => {
+            const callbackId = await call;
+            removeListener({
+              eventName,
+              callbackId
+            }, callback);
+          };
+          const p = new Promise((resolve) => call.then(() => resolve({ remove })));
+          p.remove = async () => {
+            console.warn(`Using addListener() without 'await' is deprecated.`);
+            await remove();
+          };
+          return p;
+        };
+        const proxy = new Proxy({}, {
+          get(_, prop) {
+            switch (prop) {
+              // https://github.com/facebook/react/issues/20030
+              case "$$typeof":
+                return void 0;
+              case "toJSON":
+                return () => ({});
+              case "addListener":
+                return pluginHeader ? addListenerNative : addListener;
+              case "removeListener":
+                return removeListener;
+              default:
+                return createPluginMethodWrapper(prop);
+            }
+          }
+        });
+        Plugins[pluginName] = proxy;
+        registeredPlugins.set(pluginName, {
+          name: pluginName,
+          proxy,
+          platforms: /* @__PURE__ */ new Set([...Object.keys(jsImplementations), ...pluginHeader ? [platform] : []])
+        });
+        return proxy;
+      };
+      if (!cap.convertFileSrc) {
+        cap.convertFileSrc = (filePath) => filePath;
+      }
+      cap.getPlatform = getPlatform;
+      cap.handleError = handleError;
+      cap.isNativePlatform = isNativePlatform2;
+      cap.isPluginAvailable = isPluginAvailable;
+      cap.registerPlugin = registerPlugin2;
+      cap.Exception = CapacitorException;
+      cap.DEBUG = !!cap.DEBUG;
+      cap.isLoggingEnabled = !!cap.isLoggingEnabled;
+      return cap;
+    };
+    initCapacitorGlobal = (win) => win.Capacitor = createCapacitor(win);
+    Capacitor = /* @__PURE__ */ initCapacitorGlobal(typeof globalThis !== "undefined" ? globalThis : typeof self !== "undefined" ? self : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : {});
+    registerPlugin = Capacitor.registerPlugin;
+    WebPlugin = class {
+      constructor() {
+        this.listeners = {};
+        this.retainedEventArguments = {};
+        this.windowListeners = {};
+      }
+      addListener(eventName, listenerFunc) {
+        let firstListener = false;
+        const listeners = this.listeners[eventName];
+        if (!listeners) {
+          this.listeners[eventName] = [];
+          firstListener = true;
+        }
+        this.listeners[eventName].push(listenerFunc);
+        const windowListener = this.windowListeners[eventName];
+        if (windowListener && !windowListener.registered) {
+          this.addWindowListener(windowListener);
+        }
+        if (firstListener) {
+          this.sendRetainedArgumentsForEvent(eventName);
+        }
+        const remove = async () => this.removeListener(eventName, listenerFunc);
+        const p = Promise.resolve({ remove });
+        return p;
+      }
+      async removeAllListeners() {
+        this.listeners = {};
+        for (const listener in this.windowListeners) {
+          this.removeWindowListener(this.windowListeners[listener]);
+        }
+        this.windowListeners = {};
+      }
+      notifyListeners(eventName, data, retainUntilConsumed) {
+        const listeners = this.listeners[eventName];
+        if (!listeners) {
+          if (retainUntilConsumed) {
+            let args = this.retainedEventArguments[eventName];
+            if (!args) {
+              args = [];
+            }
+            args.push(data);
+            this.retainedEventArguments[eventName] = args;
+          }
+          return;
+        }
+        listeners.forEach((listener) => listener(data));
+      }
+      hasListeners(eventName) {
+        var _a;
+        return !!((_a = this.listeners[eventName]) === null || _a === void 0 ? void 0 : _a.length);
+      }
+      registerWindowListener(windowEventName, pluginEventName) {
+        this.windowListeners[pluginEventName] = {
+          registered: false,
+          windowEventName,
+          pluginEventName,
+          handler: (event) => {
+            this.notifyListeners(pluginEventName, event);
+          }
         };
       }
+      unimplemented(msg = "not implemented") {
+        return new Capacitor.Exception(msg, ExceptionCode.Unimplemented);
+      }
+      unavailable(msg = "not available") {
+        return new Capacitor.Exception(msg, ExceptionCode.Unavailable);
+      }
+      async removeListener(eventName, listenerFunc) {
+        const listeners = this.listeners[eventName];
+        if (!listeners) {
+          return;
+        }
+        const index = listeners.indexOf(listenerFunc);
+        this.listeners[eventName].splice(index, 1);
+        if (!this.listeners[eventName].length) {
+          this.removeWindowListener(this.windowListeners[eventName]);
+        }
+      }
+      addWindowListener(handle) {
+        window.addEventListener(handle.windowEventName, handle.handler);
+        handle.registered = true;
+      }
+      removeWindowListener(handle) {
+        if (!handle) {
+          return;
+        }
+        window.removeEventListener(handle.windowEventName, handle.handler);
+        handle.registered = false;
+      }
+      sendRetainedArgumentsForEvent(eventName) {
+        const args = this.retainedEventArguments[eventName];
+        if (!args) {
+          return;
+        }
+        delete this.retainedEventArguments[eventName];
+        args.forEach((arg) => {
+          this.notifyListeners(eventName, arg);
+        });
+      }
+    };
+    encode = (str) => encodeURIComponent(str).replace(/%(2[346B]|5E|60|7C)/g, decodeURIComponent).replace(/[()]/g, escape);
+    decode = (str) => str.replace(/(%[\dA-F]{2})+/gi, decodeURIComponent);
+    CapacitorCookiesPluginWeb = class extends WebPlugin {
+      async getCookies() {
+        const cookies = document.cookie;
+        const cookieMap = {};
+        cookies.split(";").forEach((cookie) => {
+          if (cookie.length <= 0)
+            return;
+          let [key, value] = cookie.replace(/=/, "CAP_COOKIE").split("CAP_COOKIE");
+          key = decode(key).trim();
+          value = decode(value).trim();
+          cookieMap[key] = value;
+        });
+        return cookieMap;
+      }
+      async setCookie(options) {
+        try {
+          const encodedKey = encode(options.key);
+          const encodedValue = encode(options.value);
+          const expires = options.expires ? `; expires=${options.expires.replace("expires=", "")}` : "";
+          const path = (options.path || "/").replace("path=", "");
+          const domain = options.url != null && options.url.length > 0 ? `domain=${options.url}` : "";
+          document.cookie = `${encodedKey}=${encodedValue || ""}${expires}; path=${path}; ${domain};`;
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }
+      async deleteCookie(options) {
+        try {
+          document.cookie = `${options.key}=; Max-Age=0`;
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }
+      async clearCookies() {
+        try {
+          const cookies = document.cookie.split(";") || [];
+          for (const cookie of cookies) {
+            document.cookie = cookie.replace(/^ +/, "").replace(/=.*/, `=;expires=${(/* @__PURE__ */ new Date()).toUTCString()};path=/`);
+          }
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }
+      async clearAllCookies() {
+        try {
+          await this.clearCookies();
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }
+    };
+    CapacitorCookies = registerPlugin("CapacitorCookies", {
+      web: () => new CapacitorCookiesPluginWeb()
+    });
+    readBlobAsBase64 = async (blob) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const base64String = reader.result;
+        resolve(base64String.indexOf(",") >= 0 ? base64String.split(",")[1] : base64String);
+      };
+      reader.onerror = (error) => reject(error);
+      reader.readAsDataURL(blob);
+    });
+    normalizeHttpHeaders = (headers = {}) => {
+      const originalKeys = Object.keys(headers);
+      const loweredKeys = Object.keys(headers).map((k) => k.toLocaleLowerCase());
+      const normalized = loweredKeys.reduce((acc, key, index) => {
+        acc[key] = headers[originalKeys[index]];
+        return acc;
+      }, {});
+      return normalized;
+    };
+    buildUrlParams = (params, shouldEncode = true) => {
+      if (!params)
+        return null;
+      const output = Object.entries(params).reduce((accumulator, entry) => {
+        const [key, value] = entry;
+        let encodedValue;
+        let item;
+        if (Array.isArray(value)) {
+          item = "";
+          value.forEach((str) => {
+            encodedValue = shouldEncode ? encodeURIComponent(str) : str;
+            item += `${key}=${encodedValue}&`;
+          });
+          item.slice(0, -1);
+        } else {
+          encodedValue = shouldEncode ? encodeURIComponent(value) : value;
+          item = `${key}=${encodedValue}`;
+        }
+        return `${accumulator}&${item}`;
+      }, "");
+      return output.substr(1);
+    };
+    buildRequestInit = (options, extra = {}) => {
+      const output = Object.assign({ method: options.method || "GET", headers: options.headers }, extra);
+      const headers = normalizeHttpHeaders(options.headers);
+      const type = headers["content-type"] || "";
+      if (typeof options.data === "string") {
+        output.body = options.data;
+      } else if (type.includes("application/x-www-form-urlencoded")) {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(options.data || {})) {
+          params.set(key, value);
+        }
+        output.body = params.toString();
+      } else if (type.includes("multipart/form-data") || options.data instanceof FormData) {
+        const form = new FormData();
+        if (options.data instanceof FormData) {
+          options.data.forEach((value, key) => {
+            form.append(key, value);
+          });
+        } else {
+          for (const key of Object.keys(options.data)) {
+            form.append(key, options.data[key]);
+          }
+        }
+        output.body = form;
+        const headers2 = new Headers(output.headers);
+        headers2.delete("content-type");
+        output.headers = headers2;
+      } else if (type.includes("application/json") || typeof options.data === "object") {
+        output.body = JSON.stringify(options.data);
+      }
+      return output;
+    };
+    CapacitorHttpPluginWeb = class extends WebPlugin {
+      /**
+       * Perform an Http request given a set of options
+       * @param options Options to build the HTTP request
+       */
+      async request(options) {
+        const requestInit = buildRequestInit(options, options.webFetchExtra);
+        const urlParams = buildUrlParams(options.params, options.shouldEncodeUrlParams);
+        const url = urlParams ? `${options.url}?${urlParams}` : options.url;
+        const response = await fetch(url, requestInit);
+        const contentType = response.headers.get("content-type") || "";
+        let { responseType = "text" } = response.ok ? options : {};
+        if (contentType.includes("application/json")) {
+          responseType = "json";
+        }
+        let data;
+        let blob;
+        switch (responseType) {
+          case "arraybuffer":
+          case "blob":
+            blob = await response.blob();
+            data = await readBlobAsBase64(blob);
+            break;
+          case "json":
+            data = await response.json();
+            break;
+          case "document":
+          case "text":
+          default:
+            data = await response.text();
+        }
+        const headers = {};
+        response.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+        return {
+          data,
+          headers,
+          status: response.status,
+          url: response.url
+        };
+      }
+      /**
+       * Perform an Http GET request given a set of options
+       * @param options Options to build the HTTP request
+       */
+      async get(options) {
+        return this.request(Object.assign(Object.assign({}, options), { method: "GET" }));
+      }
+      /**
+       * Perform an Http POST request given a set of options
+       * @param options Options to build the HTTP request
+       */
+      async post(options) {
+        return this.request(Object.assign(Object.assign({}, options), { method: "POST" }));
+      }
+      /**
+       * Perform an Http PUT request given a set of options
+       * @param options Options to build the HTTP request
+       */
+      async put(options) {
+        return this.request(Object.assign(Object.assign({}, options), { method: "PUT" }));
+      }
+      /**
+       * Perform an Http PATCH request given a set of options
+       * @param options Options to build the HTTP request
+       */
+      async patch(options) {
+        return this.request(Object.assign(Object.assign({}, options), { method: "PATCH" }));
+      }
+      /**
+       * Perform an Http DELETE request given a set of options
+       * @param options Options to build the HTTP request
+       */
+      async delete(options) {
+        return this.request(Object.assign(Object.assign({}, options), { method: "DELETE" }));
+      }
+    };
+    CapacitorHttp = registerPlugin("CapacitorHttp", {
+      web: () => new CapacitorHttpPluginWeb()
+    });
+    (function(SystemBarsStyle2) {
+      SystemBarsStyle2["Dark"] = "DARK";
+      SystemBarsStyle2["Light"] = "LIGHT";
+      SystemBarsStyle2["Default"] = "DEFAULT";
+    })(SystemBarsStyle || (SystemBarsStyle = {}));
+    (function(SystemBarType2) {
+      SystemBarType2["StatusBar"] = "StatusBar";
+      SystemBarType2["NavigationBar"] = "NavigationBar";
+    })(SystemBarType || (SystemBarType = {}));
+    SystemBarsPluginWeb = class extends WebPlugin {
+      async setStyle() {
+        this.unavailable("not available for web");
+      }
+      async setAnimation() {
+        this.unavailable("not available for web");
+      }
+      async show() {
+        this.unavailable("not available for web");
+      }
+      async hide() {
+        this.unavailable("not available for web");
+      }
+    };
+    SystemBars = registerPlugin("SystemBars", {
+      web: () => new SystemBarsPluginWeb()
     });
   }
-  async checkPermissions() {
-    if (typeof navigator === "undefined" || !navigator.permissions) {
-      throw this.unavailable("Permissions API not available in this browser");
-    }
-    try {
-      const permission = await window.navigator.permissions.query({
-        name: "camera"
-      });
-      return {
-        camera: permission.state,
-        photos: "granted"
-      };
-    } catch (_a) {
-      throw this.unavailable("Camera permissions are not available in this browser");
-    }
-  }
-  async requestPermissions() {
-    throw this.unimplemented("Not implemented on web.");
-  }
-  async pickLimitedLibraryPhotos() {
-    throw this.unavailable("Not implemented on web.");
-  }
-  async getLimitedLibraryPhotos() {
-    throw this.unavailable("Not implemented on web.");
-  }
-};
-var Camera = new CameraWeb();
+});
 
-// node_modules/@capacitor/camera/dist/esm/index.js
-var Camera2 = registerPlugin("Camera", {
-  web: () => new CameraWeb()
+// node_modules/@capacitor/local-notifications/dist/esm/web.js
+var web_exports = {};
+__export(web_exports, {
+  LocalNotificationsWeb: () => LocalNotificationsWeb
+});
+var LocalNotificationsWeb;
+var init_web = __esm({
+  "node_modules/@capacitor/local-notifications/dist/esm/web.js"() {
+    init_dist();
+    LocalNotificationsWeb = class extends WebPlugin {
+      constructor() {
+        super(...arguments);
+        this.pending = [];
+        this.deliveredNotifications = [];
+        this.hasNotificationSupport = () => {
+          if (!("Notification" in window) || !Notification.requestPermission) {
+            return false;
+          }
+          if (Notification.permission !== "granted") {
+            try {
+              new Notification("");
+            } catch (e) {
+              if (e instanceof Error && e.name === "TypeError") {
+                return false;
+              }
+            }
+          }
+          return true;
+        };
+      }
+      async getDeliveredNotifications() {
+        const deliveredSchemas = [];
+        for (const notification of this.deliveredNotifications) {
+          const deliveredSchema = {
+            title: notification.title,
+            id: parseInt(notification.tag),
+            body: notification.body
+          };
+          deliveredSchemas.push(deliveredSchema);
+        }
+        return {
+          notifications: deliveredSchemas
+        };
+      }
+      async removeDeliveredNotifications(delivered) {
+        for (const toRemove of delivered.notifications) {
+          const found = this.deliveredNotifications.find((n) => n.tag === String(toRemove.id));
+          found === null || found === void 0 ? void 0 : found.close();
+          this.deliveredNotifications = this.deliveredNotifications.filter(() => !found);
+        }
+      }
+      async removeDeliveredNotificationsById(options) {
+        for (const id of options.ids) {
+          const found = this.deliveredNotifications.find((n) => n.tag === String(id));
+          found === null || found === void 0 ? void 0 : found.close();
+          this.deliveredNotifications = this.deliveredNotifications.filter((n) => n !== found);
+        }
+      }
+      async removeAllDeliveredNotifications() {
+        for (const notification of this.deliveredNotifications) {
+          notification.close();
+        }
+        this.deliveredNotifications = [];
+      }
+      async getByIds(options) {
+        const ids = options.ids.map((id) => String(id));
+        const scheduled = this.pending.filter((n) => ids.includes(String(n.id)));
+        const delivered = this.deliveredNotifications.filter((n) => ids.includes(n.tag)).map((n) => this.deliveredToSchema(n));
+        return { notifications: [...scheduled, ...delivered] };
+      }
+      async getAll(options) {
+        const scheduled = [...this.pending];
+        const delivered = this.deliveredNotifications.map((n) => this.deliveredToSchema(n));
+        if ((options === null || options === void 0 ? void 0 : options.state) === "SCHEDULED") {
+          return { notifications: scheduled };
+        }
+        if ((options === null || options === void 0 ? void 0 : options.state) === "TRIGGERED") {
+          return { notifications: delivered };
+        }
+        return { notifications: [...scheduled, ...delivered] };
+      }
+      deliveredToSchema(notification) {
+        return {
+          title: notification.title,
+          id: parseInt(notification.tag),
+          body: notification.body
+        };
+      }
+      async createChannel() {
+        throw this.unimplemented("Not implemented on web.");
+      }
+      async deleteChannel() {
+        throw this.unimplemented("Not implemented on web.");
+      }
+      async listChannels() {
+        throw this.unimplemented("Not implemented on web.");
+      }
+      async schedule(options) {
+        if (!this.hasNotificationSupport()) {
+          throw this.unavailable("Notifications not supported in this browser.");
+        }
+        for (const notification of options.notifications) {
+          this.sendNotification(notification);
+        }
+        return {
+          notifications: options.notifications.map((notification) => ({
+            id: notification.id
+          }))
+        };
+      }
+      async update(options) {
+        if (!this.hasNotificationSupport()) {
+          throw this.unavailable("Notifications not supported in this browser.");
+        }
+        const updated = [];
+        for (const notification of options.notifications) {
+          const index = this.pending.findIndex((n) => n.id === notification.id);
+          if (index === -1) {
+            continue;
+          }
+          this.pending.splice(index, 1);
+          this.sendNotification(notification);
+          updated.push(notification);
+        }
+        return {
+          notifications: updated.map((notification) => ({ id: notification.id }))
+        };
+      }
+      async getPending() {
+        return {
+          notifications: this.pending
+        };
+      }
+      async cancelAll() {
+        this.pending = [];
+      }
+      async registerActionTypes() {
+        throw this.unimplemented("Not implemented on web.");
+      }
+      async cancel(pending) {
+        this.pending = this.pending.filter((notification) => !pending.notifications.find((n) => n.id === notification.id));
+      }
+      async areEnabled() {
+        const { display } = await this.checkPermissions();
+        return {
+          value: display === "granted"
+        };
+      }
+      async changeExactNotificationSetting() {
+        throw this.unimplemented("Not implemented on web.");
+      }
+      async checkExactNotificationSetting() {
+        throw this.unimplemented("Not implemented on web.");
+      }
+      async requestPermissions() {
+        if (!this.hasNotificationSupport()) {
+          throw this.unavailable("Notifications not supported in this browser.");
+        }
+        const display = this.transformNotificationPermission(await Notification.requestPermission());
+        return { display };
+      }
+      async checkPermissions() {
+        if (!this.hasNotificationSupport()) {
+          throw this.unavailable("Notifications not supported in this browser.");
+        }
+        const display = this.transformNotificationPermission(Notification.permission);
+        return { display };
+      }
+      transformNotificationPermission(permission) {
+        switch (permission) {
+          case "granted":
+            return "granted";
+          case "denied":
+            return "denied";
+          default:
+            return "prompt";
+        }
+      }
+      sendPending() {
+        var _a;
+        const toRemove = [];
+        const now = (/* @__PURE__ */ new Date()).getTime();
+        for (const notification of this.pending) {
+          if (((_a = notification.schedule) === null || _a === void 0 ? void 0 : _a.at) && notification.schedule.at.getTime() <= now) {
+            this.buildNotification(notification);
+            toRemove.push(notification);
+          }
+        }
+        this.pending = this.pending.filter((notification) => !toRemove.find((n) => n === notification));
+      }
+      sendNotification(notification) {
+        var _a;
+        if ((_a = notification.schedule) === null || _a === void 0 ? void 0 : _a.at) {
+          const diff = notification.schedule.at.getTime() - (/* @__PURE__ */ new Date()).getTime();
+          this.pending.push(notification);
+          setTimeout(() => {
+            this.sendPending();
+          }, diff);
+          return;
+        }
+        this.buildNotification(notification);
+      }
+      buildNotification(notification) {
+        const localNotification = new Notification(notification.title, {
+          body: notification.body,
+          tag: String(notification.id)
+        });
+        localNotification.addEventListener("click", this.onClick.bind(this, notification), false);
+        localNotification.addEventListener("show", this.onShow.bind(this, notification), false);
+        localNotification.addEventListener("close", () => {
+          this.deliveredNotifications = this.deliveredNotifications.filter(() => !this);
+        }, false);
+        this.deliveredNotifications.push(localNotification);
+        return localNotification;
+      }
+      onClick(notification) {
+        const data = {
+          actionId: "tap",
+          notification
+        };
+        this.notifyListeners("localNotificationActionPerformed", data);
+      }
+      onShow(notification) {
+        this.notifyListeners("localNotificationReceived", notification);
+      }
+    };
+  }
+});
+
+// src/reminder.js
+var notificationId = 90401;
+async function configureReminder(plugin, enabled, time, title, body) {
+  if (!enabled) {
+    await plugin.cancel({ notifications: [{ id: notificationId }] });
+    return;
+  }
+  let permission = await plugin.checkPermissions();
+  if (permission.display === "prompt" || permission.display === "prompt-with-rationale") {
+    permission = await plugin.requestPermissions();
+  }
+  if (permission.display !== "granted") throw new Error("denied");
+  const [hour, minute] = time.split(":").map(Number);
+  await plugin.schedule({ notifications: [{
+    id: notificationId,
+    title,
+    body,
+    schedule: { on: { hour, minute }, repeats: true }
+  }] });
+}
+
+// node_modules/@capacitor/local-notifications/dist/esm/index.js
+init_dist();
+
+// node_modules/@capacitor/local-notifications/dist/esm/definitions.js
+var Weekday;
+(function(Weekday2) {
+  Weekday2[Weekday2["Sunday"] = 1] = "Sunday";
+  Weekday2[Weekday2["Monday"] = 2] = "Monday";
+  Weekday2[Weekday2["Tuesday"] = 3] = "Tuesday";
+  Weekday2[Weekday2["Wednesday"] = 4] = "Wednesday";
+  Weekday2[Weekday2["Thursday"] = 5] = "Thursday";
+  Weekday2[Weekday2["Friday"] = 6] = "Friday";
+  Weekday2[Weekday2["Saturday"] = 7] = "Saturday";
+})(Weekday || (Weekday = {}));
+
+// node_modules/@capacitor/local-notifications/dist/esm/index.js
+var LocalNotifications = registerPlugin("LocalNotifications", {
+  web: () => Promise.resolve().then(() => (init_web(), web_exports)).then((m) => new m.LocalNotificationsWeb())
 });
 
 // src/logic.js
@@ -779,7 +807,6 @@ var THEME_LIST = [
   { id: "rose", color: "#f43f5e" },
   { id: "mint", color: "#14b8a6" }
 ];
-var MAX_RECORDS = 180;
 var WEIGHT_RANGE = { min: 20, max: 300 };
 var HEIGHT_RANGE = { min: 80, max: 250 };
 var AGE_RANGE = { min: 1, max: 120 };
@@ -933,10 +960,6 @@ function upsertRecord(records, record) {
   next.sort((left, right) => left.dt.localeCompare(right.dt));
   return next;
 }
-function trimRecords(records, maxCount = MAX_RECORDS) {
-  if (records.length <= maxCount) return records;
-  return records.slice(records.length - maxCount);
-}
 function calcStats(records, profile = {}) {
   if (!records.length) return null;
   const weights = records.map((record) => record.wt);
@@ -1077,9 +1100,9 @@ function calcGoalPrediction(records, goalWeight) {
   const predictedDate = localDateStr(pd);
   return { achieved: false, days: days2, predictedDate };
 }
-function calcPeriodSummary(records, days2) {
-  const cutoff = daysAgoStr(days2);
-  const filtered = records.filter((r) => r.dt >= cutoff);
+function calcPeriodSummary(records, days2, today = localDateStr()) {
+  const { from, to } = recentRange(today, days2);
+  const filtered = filterRecordsByDateRange(records, from, to);
   if (!filtered.length) return null;
   const weights = filtered.map((r) => r.wt);
   const avg = Math.round(weights.reduce((s, w) => s + w, 0) / weights.length * 10) / 10;
@@ -2485,9 +2508,347 @@ function calcPersonalBest(records) {
   return { allTimeLow, allTimeHigh, currentWt, isNewLow, isNewHigh, distFromLow, distFromHigh, lowDt, highDt };
 }
 
+// src/history.js
+function chartWindow(records, period, today) {
+  if (period === "all") return records;
+  const { from, to } = recentRange(today, Number(period));
+  return filterRecordsByDateRange(records, from, to);
+}
+function planImport(current, rows, today, parseErrors = 0) {
+  const local = new Map(current.map((r) => [r.dt, r]));
+  const incoming = /* @__PURE__ */ new Map();
+  let skipped = parseErrors;
+  for (const row of rows) {
+    const fat = validateBodyFat(row?.bf);
+    if (!row || typeof row.dt !== "string" || !isValidISODate(row.dt) || row.dt > today || !Number.isFinite(row.wt) || !validateWeight(row.wt).valid || !fat.valid || row.note != null && typeof row.note !== "string") {
+      skipped++;
+      continue;
+    }
+    if (incoming.has(row.dt)) skipped++;
+    incoming.set(row.dt, {
+      dt: row.dt,
+      wt: row.wt,
+      bf: fat.bodyFat,
+      bmi: Number.isFinite(row.bmi) && row.bmi > 0 ? row.bmi : null,
+      note: (row.note || "").slice(0, 100),
+      source: ["manual", "voice", "quick", "photo"].includes(row.source) ? row.source : "import",
+      imageName: typeof row.imageName === "string" ? row.imageName.slice(0, 255) : "",
+      createdAt: typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) ? row.createdAt : row.dt + "T12:00:00"
+    });
+  }
+  const duplicates = [...incoming.keys()].filter((date) => local.has(date)).length;
+  return {
+    added: incoming.size - duplicates,
+    duplicates,
+    skipped,
+    merge(replace) {
+      const result = new Map(local);
+      for (const [date, row] of incoming) {
+        if (replace || !result.has(date)) result.set(date, row);
+      }
+      return [...result.values()].sort((a, b) => a.dt.localeCompare(b.dt));
+    }
+  };
+}
+function storeChanges(storage, changes) {
+  const previous = [];
+  try {
+    for (const [key, value] of Object.entries(changes)) {
+      const before = storage.getItem(key);
+      const after = JSON.stringify(value);
+      if (before === after) continue;
+      storage.setItem(key, after);
+      previous.push([key, before]);
+    }
+    return true;
+  } catch {
+    for (const [key, value] of previous.reverse()) {
+      if (value === null) storage.removeItem(key);
+      else storage.setItem(key, value);
+    }
+    return false;
+  }
+}
+
+// src/app.js
+init_dist();
+
+// node_modules/@capacitor/camera/dist/esm/index.js
+init_dist();
+
+// node_modules/@capacitor/camera/dist/esm/web.js
+init_dist();
+
+// node_modules/@capacitor/camera/dist/esm/definitions.js
+var CameraSource;
+(function(CameraSource2) {
+  CameraSource2["Prompt"] = "PROMPT";
+  CameraSource2["Camera"] = "CAMERA";
+  CameraSource2["Photos"] = "PHOTOS";
+})(CameraSource || (CameraSource = {}));
+var CameraDirection;
+(function(CameraDirection2) {
+  CameraDirection2["Rear"] = "REAR";
+  CameraDirection2["Front"] = "FRONT";
+})(CameraDirection || (CameraDirection = {}));
+var CameraResultType;
+(function(CameraResultType2) {
+  CameraResultType2["Uri"] = "uri";
+  CameraResultType2["Base64"] = "base64";
+  CameraResultType2["DataUrl"] = "dataUrl";
+})(CameraResultType || (CameraResultType = {}));
+
+// node_modules/@capacitor/camera/dist/esm/web.js
+var CameraWeb = class extends WebPlugin {
+  async getPhoto(options) {
+    return new Promise(async (resolve, reject) => {
+      if (options.webUseInput || options.source === CameraSource.Photos) {
+        this.fileInputExperience(options, resolve, reject);
+      } else if (options.source === CameraSource.Prompt) {
+        let actionSheet = document.querySelector("pwa-action-sheet");
+        if (!actionSheet) {
+          actionSheet = document.createElement("pwa-action-sheet");
+          document.body.appendChild(actionSheet);
+        }
+        actionSheet.header = options.promptLabelHeader || "Photo";
+        actionSheet.cancelable = true;
+        actionSheet.options = [
+          { title: options.promptLabelPhoto || "From Photos" },
+          { title: options.promptLabelPicture || "Take Picture" }
+        ];
+        actionSheet.addEventListener("onSelection", async (e) => {
+          const selection = e.detail;
+          if (selection === 0) {
+            this.fileInputExperience(options, resolve, reject);
+          } else {
+            this.cameraExperience(options, resolve, reject);
+          }
+        });
+        actionSheet.addEventListener("onCanceled", async () => {
+          reject(new CapacitorException("User cancelled photos app"));
+        });
+      } else {
+        this.cameraExperience(options, resolve, reject);
+      }
+    });
+  }
+  async pickImages(_options) {
+    return new Promise(async (resolve, reject) => {
+      this.multipleFileInputExperience(resolve, reject);
+    });
+  }
+  async cameraExperience(options, resolve, reject) {
+    if (customElements.get("pwa-camera-modal")) {
+      const cameraModal = document.createElement("pwa-camera-modal");
+      cameraModal.facingMode = options.direction === CameraDirection.Front ? "user" : "environment";
+      document.body.appendChild(cameraModal);
+      try {
+        await cameraModal.componentOnReady();
+        cameraModal.addEventListener("onPhoto", async (e) => {
+          const photo = e.detail;
+          if (photo === null) {
+            reject(new CapacitorException("User cancelled photos app"));
+          } else if (photo instanceof Error) {
+            reject(photo);
+          } else {
+            resolve(await this._getCameraPhoto(photo, options));
+          }
+          cameraModal.dismiss();
+          document.body.removeChild(cameraModal);
+        });
+        cameraModal.present();
+      } catch (e) {
+        this.fileInputExperience(options, resolve, reject);
+      }
+    } else {
+      console.error(`Unable to load PWA Element 'pwa-camera-modal'. See the docs: https://capacitorjs.com/docs/web/pwa-elements.`);
+      this.fileInputExperience(options, resolve, reject);
+    }
+  }
+  fileInputExperience(options, resolve, reject) {
+    let input = document.querySelector("#_capacitor-camera-input");
+    const cleanup = () => {
+      var _a;
+      (_a = input.parentNode) === null || _a === void 0 ? void 0 : _a.removeChild(input);
+    };
+    if (!input) {
+      input = document.createElement("input");
+      input.id = "_capacitor-camera-input";
+      input.type = "file";
+      input.hidden = true;
+      document.body.appendChild(input);
+      input.addEventListener("change", (_e) => {
+        const file = input.files[0];
+        let format = "jpeg";
+        if (file.type === "image/png") {
+          format = "png";
+        } else if (file.type === "image/gif") {
+          format = "gif";
+        }
+        if (options.resultType === "dataUrl" || options.resultType === "base64") {
+          const reader = new FileReader();
+          reader.addEventListener("load", () => {
+            if (options.resultType === "dataUrl") {
+              resolve({
+                dataUrl: reader.result,
+                format
+              });
+            } else if (options.resultType === "base64") {
+              const b64 = reader.result.split(",")[1];
+              resolve({
+                base64String: b64,
+                format
+              });
+            }
+            cleanup();
+          });
+          reader.readAsDataURL(file);
+        } else {
+          resolve({
+            webPath: URL.createObjectURL(file),
+            format
+          });
+          cleanup();
+        }
+      });
+      input.addEventListener("cancel", (_e) => {
+        reject(new CapacitorException("User cancelled photos app"));
+        cleanup();
+      });
+    }
+    input.accept = "image/*";
+    input.capture = true;
+    if (options.source === CameraSource.Photos || options.source === CameraSource.Prompt) {
+      input.removeAttribute("capture");
+    } else if (options.direction === CameraDirection.Front) {
+      input.capture = "user";
+    } else if (options.direction === CameraDirection.Rear) {
+      input.capture = "environment";
+    }
+    input.click();
+  }
+  multipleFileInputExperience(resolve, reject) {
+    let input = document.querySelector("#_capacitor-camera-input-multiple");
+    const cleanup = () => {
+      var _a;
+      (_a = input.parentNode) === null || _a === void 0 ? void 0 : _a.removeChild(input);
+    };
+    if (!input) {
+      input = document.createElement("input");
+      input.id = "_capacitor-camera-input-multiple";
+      input.type = "file";
+      input.hidden = true;
+      input.multiple = true;
+      document.body.appendChild(input);
+      input.addEventListener("change", (_e) => {
+        const photos = [];
+        for (let i = 0; i < input.files.length; i++) {
+          const file = input.files[i];
+          let format = "jpeg";
+          if (file.type === "image/png") {
+            format = "png";
+          } else if (file.type === "image/gif") {
+            format = "gif";
+          }
+          photos.push({
+            webPath: URL.createObjectURL(file),
+            format
+          });
+        }
+        resolve({ photos });
+        cleanup();
+      });
+      input.addEventListener("cancel", (_e) => {
+        reject(new CapacitorException("User cancelled photos app"));
+        cleanup();
+      });
+    }
+    input.accept = "image/*";
+    input.click();
+  }
+  _getCameraPhoto(photo, options) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      const format = photo.type.split("/")[1];
+      if (options.resultType === "uri") {
+        resolve({
+          webPath: URL.createObjectURL(photo),
+          format,
+          saved: false
+        });
+      } else {
+        reader.readAsDataURL(photo);
+        reader.onloadend = () => {
+          const r = reader.result;
+          if (options.resultType === "dataUrl") {
+            resolve({
+              dataUrl: r,
+              format,
+              saved: false
+            });
+          } else {
+            resolve({
+              base64String: r.split(",")[1],
+              format,
+              saved: false
+            });
+          }
+        };
+        reader.onerror = (e) => {
+          reject(e);
+        };
+      }
+    });
+  }
+  async checkPermissions() {
+    if (typeof navigator === "undefined" || !navigator.permissions) {
+      throw this.unavailable("Permissions API not available in this browser");
+    }
+    try {
+      const permission = await window.navigator.permissions.query({
+        name: "camera"
+      });
+      return {
+        camera: permission.state,
+        photos: "granted"
+      };
+    } catch (_a) {
+      throw this.unavailable("Camera permissions are not available in this browser");
+    }
+  }
+  async requestPermissions() {
+    throw this.unimplemented("Not implemented on web.");
+  }
+  async pickLimitedLibraryPhotos() {
+    throw this.unavailable("Not implemented on web.");
+  }
+  async getLimitedLibraryPhotos() {
+    throw this.unavailable("Not implemented on web.");
+  }
+};
+var Camera = new CameraWeb();
+
+// node_modules/@capacitor/camera/dist/esm/index.js
+var Camera2 = registerPlugin("Camera", {
+  web: () => new CameraWeb()
+});
+
 // src/i18n.js
 var translations = {
   ja: {
+    "records.edit": "\u7DE8\u96C6",
+    "records.update": "\u5909\u66F4\u3092\u4FDD\u5B58",
+    "records.updated": "\u8A18\u9332\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F",
+    "entry.replace": "{date} \u306E\u8A18\u9332\uFF08{weight}kg\uFF09\u3092\u4E0A\u66F8\u304D\u3057\u307E\u3059\u304B\uFF1F\u30E1\u30E2\u3068\u4F53\u8102\u80AA\u7387\u3082\u4ECA\u56DE\u306E\u5165\u529B\u5185\u5BB9\u306B\u7F6E\u304D\u63DB\u308F\u308A\u307E\u3059\u3002",
+    "entry.invalidDate": "\u4ECA\u65E5\u4EE5\u524D\u306E\u6709\u52B9\u306A\u65E5\u4ED8\u3092\u9078\u3093\u3067\u304F\u3060\u3055\u3044\u3002",
+    "calendar.action": "\u65E5\u4ED8\u3092\u30BF\u30C3\u30D7\u3057\u3066\u8A18\u9332\u3092\u8FFD\u52A0\u30FB\u7DE8\u96C6\u3067\u304D\u307E\u3059\u3002",
+    "import.preview": "\u65B0\u898F {new}\u4EF6\u30FB\u65E2\u5B58\u3068\u91CD\u8907 {same}\u4EF6\u30FB\u9664\u5916 {skip}\u4EF6",
+    "import.replace": "\u540C\u3058\u65E5\u4ED8\u306E\u8A18\u9332\u3092\u4E0A\u66F8\u304D\u3059\u308B",
+    "import.skipped": "\u7121\u52B9\u306A\u884C\u3068\u30D5\u30A1\u30A4\u30EB\u5185\u306E\u91CD\u8907\u3092\u9664\u5916\u3057\u307E\u3059\u3002\u540C\u65E5\u306F\u6700\u5F8C\u306E\u6709\u52B9\u306A\u884C\u3092\u4F7F\u7528\u3057\u307E\u3059\u3002",
+    "import.empty": "\u8FFD\u52A0\u3067\u304D\u308B\u8A18\u9332\u304C\u3042\u308A\u307E\u305B\u3093\u3002",
+    "reminder.failed": "\u901A\u77E5\u3092\u8A2D\u5B9A\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u7AEF\u672B\u306E\u901A\u77E5\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "reminder.ios": "\u6307\u5B9A\u6642\u523B\u306B\u6BCE\u65E5\u901A\u77E5\u3057\u307E\u3059\u3002\u901A\u77E5\u306E\u8A31\u53EF\u306F\u7AEF\u672B\u306E\u8A2D\u5B9A\u3067\u5909\u66F4\u3067\u304D\u307E\u3059\u3002",
+    "reminder.web": "\u3053\u306E\u30DA\u30FC\u30B8\u3092\u958B\u3044\u3066\u3044\u308B\u9593\u306B\u901A\u77E5\u3057\u307E\u3059\u3002",
     "app.title": "\u30EC\u30A4\u30F3\u30DC\u30FC\u4F53\u91CD\u7BA1\u7406",
     "app.subtitle": "\u5199\u771F\u30FB\u97F3\u58F0\u30FB\u624B\u5165\u529B\u3067\u8A18\u9332\u3057\u3001BMI \u3092\u30ED\u30FC\u30AB\u30EB\u3067\u78BA\u8A8D\u3067\u304D\u308B\u4F53\u91CD\u30A2\u30D7\u30EA",
     "app.description": "\u5199\u771F\u30FB\u97F3\u58F0\u30FB\u624B\u5165\u529B\u306B\u5BFE\u5FDC\u3057\u305F\u3001\u30ED\u30FC\u30AB\u30EB\u4FDD\u5B58\u4E2D\u5FC3\u306E\u4F53\u91CD\u7BA1\u7406\u30A2\u30D7\u30EA\u3067\u3059\u3002",
@@ -2629,6 +2990,7 @@ var translations = {
     "records.best": "\u6700\u4F4E\u4F53\u91CD\u8A18\u9332",
     "records.highest": "\u6700\u9AD8\u4F53\u91CD\u8A18\u9332",
     "export.excel": "Excel\u51FA\u529B",
+    "export.count": "\u66F8\u304D\u51FA\u3057\u5BFE\u8C61\uFF1A{count}\u4EF6",
     "export.csv": "CSV\u51FA\u529B",
     "export.text": "\u30C6\u30AD\u30B9\u30C8\u51FA\u529B",
     "export.excelDone": "Excel\u30D5\u30A1\u30A4\u30EB\u3092\u51FA\u529B\u3057\u307E\u3057\u305F",
@@ -3126,6 +3488,19 @@ var translations = {
     "pb.from": "\u6700\u8EFD\u91CF\u307E\u3067"
   },
   en: {
+    "records.edit": "Edit",
+    "records.update": "Save changes",
+    "records.updated": "Record updated",
+    "entry.replace": "Replace the {weight}kg record for {date}? This also replaces its note and body fat.",
+    "entry.invalidDate": "Choose a valid date up to today.",
+    "calendar.action": "Tap a date to add or edit a record.",
+    "import.preview": "{new} new \xB7 {same} existing \xB7 {skip} skipped",
+    "import.replace": "Replace records on matching dates",
+    "import.skipped": "Invalid rows are skipped. The last valid row per date is used.",
+    "import.empty": "No records to add.",
+    "reminder.failed": "Could not schedule the reminder. Check notification settings.",
+    "reminder.ios": "Daily at the selected time. Manage notification access in device settings.",
+    "reminder.web": "Reminders work while this page is open.",
     "app.title": "Rainbow Weight Log",
     "app.subtitle": "Track weight with photo, voice, or manual input and review BMI locally.",
     "app.description": "A local-first weight tracker with photo, voice, and manual entry.",
@@ -3269,6 +3644,7 @@ var translations = {
     "records.best": "Lowest weight",
     "records.highest": "Highest weight",
     "export.excel": "Export Excel",
+    "export.count": "Records to export: {count}",
     "export.csv": "Export CSV",
     "export.text": "Export Text",
     "export.excelDone": "Excel file exported",
@@ -3772,6 +4148,7 @@ function createTranslator(language) {
 }
 
 // src/native-speech.js
+init_dist();
 var NativeSpeechRecognition = registerPlugin("SpeechRecognition");
 
 // node_modules/xlsx/xlsx.mjs
@@ -23830,26 +24207,6 @@ function writeSync(wb, opts) {
       throw new Error("Unrecognized bookType |" + o.bookType + "|");
   }
 }
-function resolve_book_type(o) {
-  if (o.bookType) return;
-  var _BT = {
-    "xls": "biff8",
-    "htm": "html",
-    "slk": "sylk",
-    "socialcalc": "eth",
-    "Sh33tJS": "WTF"
-  };
-  var ext = o.file.slice(o.file.lastIndexOf(".")).toLowerCase();
-  if (ext.match(/^\.[a-z]+$/)) o.bookType = ext.slice(1);
-  o.bookType = _BT[o.bookType] || o.bookType;
-}
-function writeFileSync(wb, filename, opts) {
-  var o = opts || {};
-  o.type = "file";
-  o.file = filename;
-  resolve_book_type(o);
-  return writeSync(wb, o);
-}
 function make_json_row(sheet, r, R, cols, header, hdr, dense, o) {
   var rr = encode_row(R);
   var defval = o.defval, raw = o.raw || !Object.prototype.hasOwnProperty.call(o, "raw");
@@ -24308,6 +24665,8 @@ var voiceTranscript = "";
 var imagePreviewUrl = "";
 var detectedWeights = [];
 var activeEntryMode = "manual";
+var lastUndoState = null;
+var undoTimer = null;
 var statusMessage = "";
 var statusKind = "ok";
 var showAllRecords = false;
@@ -24318,6 +24677,9 @@ var rainbowDetail = "";
 var summaryPeriod = "week";
 var chartPeriod = "all";
 var reminderTimer = null;
+var goalDraft = state.settings.goalWeight ?? "";
+var reminderDraft = { ...state.settings };
+var savingReminder = false;
 var calendarYear = (/* @__PURE__ */ new Date()).getFullYear();
 var calendarMonth = (/* @__PURE__ */ new Date()).getMonth();
 var showMonthlyStats = false;
@@ -24327,7 +24689,13 @@ var recordDateFrom = "";
 var recordDateTo = "";
 {
   const lastRecord = state.records[state.records.length - 1];
-  if (lastRecord) quickWeight = lastRecord.wt;
+  if (lastRecord) {
+    quickWeight = lastRecord.wt;
+    const tenths = Math.round(lastRecord.wt * 10);
+    state.form.pickerInt = Math.floor(tenths / 10);
+    state.form.pickerDec = tenths % 10;
+    state.form.weight = (tenths / 10).toFixed(1);
+  }
 }
 try {
   if (!window.localStorage.getItem(STORAGE_KEYS.firstLaunchDone)) {
@@ -24394,15 +24762,25 @@ function safeParse(key, fallback) {
     return fallback;
   }
 }
-function persist() {
+function persist(next = state, keys2 = ["records", "profile", "settings"]) {
   try {
-    window.localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records));
-    window.localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(state.profile));
-    window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
-    return true;
+    const changes = Object.fromEntries(keys2.map((key) => [STORAGE_KEYS[key], next[key]]));
+    return storeChanges(window.localStorage, changes);
   } catch {
     return false;
   }
+}
+function commitRecords(records, profile) {
+  const keys2 = profile ? ["records", "profile"] : ["records"];
+  if (!persist({ records, profile }, keys2)) {
+    setStatus(t("status.storageError"), "error");
+    return false;
+  }
+  lastUndoState = { records: state.records, quickWeight, profile: profile ? state.profile : null };
+  state.records = records;
+  if (profile) state.profile = profile;
+  quickWeight = records.at(-1)?.wt ?? 65;
+  return true;
 }
 function showFirstLaunchModal() {
   document.body.dataset.theme = "prism";
@@ -24442,7 +24820,7 @@ function setStatus(message, kind = "ok") {
   if (kind === "ok" && message) {
     statusClearTimer = setTimeout(() => {
       statusMessage = "";
-      render();
+      document.getElementById("feedback")?.remove();
     }, 4e3);
   }
   render();
@@ -24494,10 +24872,12 @@ function render() {
       const accent = getComputedStyle(document.body).getPropertyValue("--accent").trim();
       if (accent) themeColor.setAttribute("content", accent);
     }
+    const plotted = activeTab === "graph" ? chartWindow(state.records, chartPeriod, todayLocal()) : [];
+    const chartStats = calcStats(plotted, state.profile);
     const stats = calcStats(state.records, state.profile);
     const dailyDiff = calcDailyDiff(state.records);
     const weightComp = calcWeightComparison(state.records);
-    const goalWeight = Number(state.settings.goalWeight);
+    const goalWeight = validateWeight(state.settings.goalWeight).weight;
     const goalProgress = calcGoalProgress(state.records, goalWeight);
     const goalPrediction = calcGoalPrediction(state.records, goalWeight);
     const goalMilestones = calcGoalMilestones(state.records, goalWeight);
@@ -24651,10 +25031,6 @@ function render() {
             </div>
           </div>
 
-          <div class="status ${statusKind === "error" ? "warn" : ""}" role="status" aria-live="polite">
-            ${escapeAttr(statusMessage)}
-            ${lastUndoState ? `<button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button>` : ""}
-          </div>
         </section>
 
         <!-- Goal progress on input tab -->
@@ -24676,9 +25052,9 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("section.chart")}</h2>
-              <p>${stats?.latestDate ?? t("chart.empty")}</p>
+              <p>${chartStats?.latestDate ?? t("chart.empty")}</p>
             </div>
-            ${state.records.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
+            ${plotted.length ? `<button type="button" class="btn secondary" data-action="share-chart">${t("share.chart")}</button>` : ""}
           </div>
           <div class="summary-tabs" style="margin-bottom:10px;" role="tablist" aria-label="${t("section.chart")}">
             <button type="button" class="summary-tab ${chartPeriod === "7" ? "active" : ""}" data-chart-period="7" role="tab" aria-selected="${chartPeriod === "7"}">${t("chart.period.7")}</button>
@@ -24686,19 +25062,19 @@ function render() {
             <button type="button" class="summary-tab ${chartPeriod === "90" ? "active" : ""}" data-chart-period="90" role="tab" aria-selected="${chartPeriod === "90"}">${t("chart.period.90")}</button>
             <button type="button" class="summary-tab ${chartPeriod === "all" ? "active" : ""}" data-chart-period="all" role="tab" aria-selected="${chartPeriod === "all"}">${t("chart.period.all")}</button>
           </div>
-          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${stats ? ` \u2014 ${stats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${stats.change > 0 ? "+" : ""}${stats.change.toFixed(1)}kg, ${state.records.length} ${t("chart.records")}` : ""}"></canvas>
+          <canvas id="chart" width="960" height="${state.settings.chartStyle === "compact" ? 220 : 320}" role="img" aria-label="${t("section.chart")}${chartStats ? ` \u2014 ${chartStats.latestWeight.toFixed(1)}kg, ${t("chart.change")}: ${chartStats.change > 0 ? "+" : ""}${chartStats.change.toFixed(1)}kg, ${plotted.length} ${t("chart.records")}` : ""}"></canvas>
           <div id="chartTooltip" class="chart-tooltip" role="tooltip" aria-live="polite" style="display:none;"></div>
-          ${state.records.length >= 3 ? `<div class="chart-legend">
+          ${plotted.length >= 3 ? `<div class="chart-legend">
             <span class="chart-legend-item"><span class="chart-legend-line gradient"></span>${t("chart.legend.weight")}</span>
             <span class="chart-legend-item"><span class="chart-legend-line dashed accent3"></span>${t("chart.legend.movingAvg")}</span>
             ${Number.isFinite(goalWeight) ? `<span class="chart-legend-item"><span class="chart-legend-line dashed ok"></span>${t("chart.legend.goal")}</span>` : ""}
             <span class="chart-legend-item"><span class="chart-legend-line dashed accent2"></span>${t("chart.legend.forecast")}</span>
           </div>` : ""}
           <div class="stat-grid">
-            ${renderStat(t("chart.latest"), stats ? formatWeight(stats.latestWeight) : "--")}
-            ${renderStat(t("chart.min"), stats ? formatWeight(stats.minWeight) : "--")}
-            ${renderStat(t("chart.max"), stats ? formatWeight(stats.maxWeight) : "--")}
-            ${renderStat(t("chart.avg"), stats ? formatWeight(stats.avgWeight) : "--")}
+            ${renderStat(t("chart.latest"), chartStats ? formatWeight(chartStats.latestWeight) : "--")}
+            ${renderStat(t("chart.min"), chartStats ? formatWeight(chartStats.minWeight) : "--")}
+            ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
+            ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
           </div>
         </section>
 
@@ -24780,7 +25156,7 @@ function render() {
           <div class="section-header">
             <div>
               <h2>${t("calendar.title")}</h2>
-              <p>${t("calendar.hint")}</p>
+              <p>${t("calendar.action")}</p>
             </div>
           </div>
           ${renderCalendar()}
@@ -24830,7 +25206,7 @@ function render() {
           </div>
           <div class="field">
             <label for="goalWeight">${t("goal.set")}</label>
-            <input id="goalWeight" name="goalWeight" inputmode="decimal" autocomplete="off" value="${escapeAttr(state.settings.goalWeight ?? "")}" />
+            <input id="goalWeight" name="goalWeight" inputmode="decimal" autocomplete="off" value="${escapeAttr(goalDraft)}" />
           </div>
           ${goalProgress ? `
           <div class="goal-detail" style="margin-top:12px;">
@@ -24894,17 +25270,18 @@ function render() {
           <div class="section-header">
             <div><h2>${t("reminder.title")}</h2></div>
           </div>
+          <p class="helper">${t(isNativePlatform ? "reminder.ios" : "reminder.web")}</p>
           <div class="reminder-grid">
             <div class="field">
               <label for="reminderEnabled">${t("reminder.enable")}</label>
               <select id="reminderEnabled" name="reminderEnabled">
-                ${renderOption("true", String(state.settings.reminderEnabled), t("reminder.on"))}
-                ${renderOption("false", String(state.settings.reminderEnabled), t("reminder.off"))}
+                ${renderOption("true", String(reminderDraft.reminderEnabled), t("reminder.on"))}
+                ${renderOption("false", String(reminderDraft.reminderEnabled), t("reminder.off"))}
               </select>
             </div>
             <div class="field">
               <label for="reminderTime">${t("reminder.time")}</label>
-              <input id="reminderTime" name="reminderTime" type="time" value="${escapeAttr(state.settings.reminderTime || "21:00")}" />
+              <input id="reminderTime" name="reminderTime" type="time" value="${escapeAttr(reminderDraft.reminderTime || "21:00")}" />
             </div>
           </div>
           <div style="margin-top: 12px;">
@@ -24934,7 +25311,6 @@ function render() {
             </div>
             ${state.records.length > 5 ? `<button type="button" class="btn secondary" data-action="toggle-records">${showAllRecords ? t("records.showLess") : t("records.showAll")}</button>` : ""}
           </div>
-          ${lastUndoState ? `<div class="status" id="recordUndo" role="status">${escapeAttr(statusMessage)} <button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button></div>` : ""}
           ${state.records.length ? `
           <div class="record-search">
             <input id="recordSearch" type="search" placeholder="${escapeAttr(t("records.search"))}" value="${escapeAttr(recordSearchQuery)}" autocomplete="off" aria-label="${t("records.search")}" />
@@ -24952,6 +25328,7 @@ function render() {
           </div>` : ""}
           <div class="record-list"></div>
           ${renderSourceBreakdown()}
+          <p class="helper" id="exportCount"></p>
           <div class="export-grid">
             <button type="button" class="btn secondary" data-action="export-excel">${t("export.excel")}</button>
             <button type="button" class="btn secondary" data-action="export-csv">${t("export.csv")}</button>
@@ -24962,6 +25339,11 @@ function render() {
       </div>
       ` : ""}
 
+      ${statusMessage ? `<div id="feedback" class="status ${statusKind === "error" ? "warn" : ""}" role="${statusKind === "error" ? "alert" : "status"}">
+        <span>${escapeAttr(statusMessage)}</span>
+        ${statusKind === "error" ? `<button class="chip" data-action="dismiss" aria-label="${t("camera.cancel")}">\xD7</button>` : ""}
+        ${lastUndoState ? `<button type="button" class="undo-btn" data-action="undo">${t("undo.button")}</button>` : ""}
+      </div>` : ""}
       <!-- Bottom Tab Bar -->
       <nav class="bottom-tabs" role="tablist" aria-label="Navigation">
         <button type="button" class="bottom-tab ${activeTab === "input" ? "active" : ""}" data-tab="input" role="tab" aria-selected="${activeTab === "input"}">
@@ -24998,7 +25380,7 @@ function render() {
     ` : ""}
   `;
     bindEvents();
-    drawChart();
+    drawChart(plotted);
     if (rainbowVisible) {
       spawnConfetti();
       if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
@@ -25101,10 +25483,10 @@ function renderCalendar() {
       const intensity = d.intensity !== null ? d.intensity : 0;
       bg = `background: color-mix(in srgb, var(--accent) ${Math.round(20 + intensity * 60)}%, transparent)`;
     }
-    html += `<div class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day}${t("calendar.dayUnit")} ${d.wt}kg${changeLabel}"` : ""}>
+    html += `<button type="button" data-day="${d.dt}" ${d.dt > todayLocal() ? "disabled" : ""} class="calendar-cell${hasRecord ? " has-record" : ""}${isToday ? " today" : ""}" style="${bg}" title="${hasRecord ? `${d.wt}kg${changeLabel}` : ""}"${hasRecord ? ` aria-label="${d.day}${t("calendar.dayUnit")} ${d.wt}kg${changeLabel}"` : ""}>
       <span class="calendar-day">${d.day}</span>
       ${hasRecord ? `<span class="calendar-wt">${d.wt}</span>` : ""}
-    </div>`;
+    </button>`;
   }
   html += `</div>`;
   html += `<div class="calendar-legend"><span class="cal-legend-item"><span class="cal-dot cal-dot-down"></span>${t("calendar.decreased")}</span><span class="cal-legend-item"><span class="cal-dot cal-dot-up"></span>${t("calendar.increased")}</span></div>`;
@@ -25143,7 +25525,10 @@ function renderRecord(record, prevRecord, badge) {
         <div class="helper">${t("bmi.title")}: ${bmiText}${record.bf ? ` / ${t("bodyFat.label")}: ${Number(record.bf).toFixed(1)}%` : ""}</div>
         ${record.note ? `<div class="helper record-note">\u{1F4DD} ${formatNote(record.note)}</div>` : ""}
       </div>
+      <div class="record-actions">
+      <button type="button" class="chip" data-edit-date="${escapeAttr(record.dt)}" aria-label="${t("records.edit")} ${escapeAttr(record.dt)}">${t("records.edit")}</button>
       <button type="button" class="record-delete" data-delete-date="${escapeAttr(record.dt)}" aria-label="${t("records.delete")} ${escapeAttr(record.dt)} ${record.wt.toFixed(1)}kg">${t("records.delete")}</button>
+      </div>
     </div>
   `;
 }
@@ -25986,11 +26371,17 @@ function renderPersonalBest() {
     </div>
   `;
 }
+function matchingRecords() {
+  return filterRecordsByDateRange(filterRecords(state.records, recordSearchQuery), recordDateFrom, recordDateTo);
+}
 function updateRecordList() {
   const list = app.querySelector(".record-list");
   if (!list) return;
-  let filtered = filterRecords(state.records, recordSearchQuery);
-  filtered = filterRecordsByDateRange(filtered, recordDateFrom, recordDateTo);
+  const filtered = matchingRecords();
+  app.querySelector("#exportCount").textContent = t("export.count").replace("{count}", filtered.length);
+  app.querySelectorAll('.export-grid [data-action^="export-"]').forEach((button) => {
+    button.disabled = !filtered.length;
+  });
   const reversed = filtered.slice().reverse();
   const hasFilter = Boolean(recordSearchQuery.trim() || recordDateFrom || recordDateTo);
   const toggle = app.querySelector('[data-action="toggle-records"]');
@@ -26044,8 +26435,23 @@ function renderPickerDecOptions(selected) {
   return html;
 }
 function bindEvents() {
+  app.querySelector(".calendar-grid")?.addEventListener("click", (event) => {
+    const date = event.target.closest("[data-day]")?.dataset.day;
+    if (!date || date > todayLocal()) return;
+    if (state.records.some((r) => r.dt === date)) return editRecord(date);
+    state.form.date = date;
+    activeTab = "input";
+    activeEntryMode = "manual";
+    render();
+    window.scrollTo(0, 0);
+  });
+  app.querySelector('[data-action="dismiss"]')?.addEventListener("click", () => {
+    statusMessage = "";
+    document.getElementById("feedback")?.remove();
+  });
   app.querySelectorAll("[data-tab]").forEach((button) => {
     button.addEventListener("click", () => {
+      if (!lastUndoState) statusMessage = "";
       activeTab = button.dataset.tab;
       render();
       window.scrollTo(0, 0);
@@ -26065,7 +26471,7 @@ function bindEvents() {
   app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", pickNativePhoto);
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
-  app.querySelector("#importInput")?.addEventListener("change", handleImportData);
+  app.querySelector("#importInput")?.addEventListener("change", (event) => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
   app.querySelector('[data-action="toggle-records"]')?.addEventListener("click", () => {
     showAllRecords = !showAllRecords;
@@ -26128,7 +26534,7 @@ function bindEvents() {
   app.querySelector('[data-action="import-csv"]')?.addEventListener("click", () => {
     document.getElementById("csvImportInput")?.click();
   });
-  document.getElementById("csvImportInput")?.addEventListener("change", handleCSVImport);
+  document.getElementById("csvImportInput")?.addEventListener("change", (event) => readImport(event, true));
   app.querySelector('[data-action="save-goal"]')?.addEventListener("click", saveGoal);
   app.querySelector('[data-action="save-reminder"]')?.addEventListener("click", saveReminder);
   app.querySelector('[data-action="google-backup"]')?.addEventListener("click", googleBackup);
@@ -26201,12 +26607,12 @@ function bindEvents() {
   });
   updateRecordList();
   app.querySelector(".record-list")?.addEventListener("click", (event) => {
+    const edit = event.target.closest("[data-edit-date]");
+    if (edit) return editRecord(edit.dataset.editDate);
     const button = event.target.closest("[data-delete-date]");
     if (!button || !window.confirm(t("confirm.deleteRecord"))) return;
-    lastUndoState = { records: [...state.records], quickWeight };
-    state.records = state.records.filter((r) => r.dt !== button.dataset.deleteDate);
+    if (!commitRecords(state.records.filter((r) => r.dt !== button.dataset.deleteDate))) return;
     if (!state.records.length) recordSearchQuery = recordDateFrom = recordDateTo = "";
-    persist();
     showUndoSnackbar(t("records.deleted"));
   });
   app.querySelector('[data-action="share-chart"]')?.addEventListener("click", shareChart);
@@ -26234,7 +26640,7 @@ function bindEvents() {
   const noteInput = document.getElementById("entryNote");
   const bfInput = document.getElementById("bodyFat");
   const handleEnterSave = (e) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       saveRecordFromPicker();
     }
@@ -26246,7 +26652,6 @@ function handleFieldInput(event) {
   const { name, value } = event.target;
   if (["name", "heightCm", "age", "gender"].includes(name)) {
     state.profile = { ...state.profile, [name]: value };
-    if (name === "heightCm") render();
     return;
   }
   if (name === "pickerInt") {
@@ -26263,6 +26668,7 @@ function handleFieldInput(event) {
   }
   if (["weight", "date", "bodyFat", "note"].includes(name)) {
     state.form = { ...state.form, [name]: value };
+    if (name === "date" && event.type === "change") render();
     return;
   }
   if (name === "language") {
@@ -26282,15 +26688,15 @@ function handleFieldInput(event) {
     return;
   }
   if (name === "goalWeight") {
-    state.settings.goalWeight = value;
+    goalDraft = value;
     return;
   }
   if (name === "reminderEnabled") {
-    state.settings.reminderEnabled = value === "true";
+    reminderDraft.reminderEnabled = value === "true";
     return;
   }
   if (name === "reminderTime") {
-    state.settings.reminderTime = value;
+    reminderDraft.reminderTime = value;
     return;
   }
   if (name === "autoTheme") {
@@ -26328,12 +26734,12 @@ function saveSettings() {
   updateLanguage(state.settings.language);
   setStatus(t("settings.saved"));
 }
-function checkRainbow(newWeight) {
-  const lastRecord = state.records[state.records.length - 1];
+function checkRainbow(newWeight, previous) {
+  const lastRecord = previous.at(-1);
   if (lastRecord && newWeight < lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
     rainbowDetail = `-${diff.toFixed(1)}kg (${lastRecord.wt.toFixed(1)} \u2192 ${newWeight.toFixed(1)})`;
-    const milestone = detectMilestone(state.records, newWeight, state.profile.heightCm);
+    const milestone = detectMilestone(previous, newWeight, state.profile.heightCm);
     if (milestone) {
       if (milestone.type === "allTimeLow") {
         rainbowDetail += ` \u2B50 ${t("milestone.allTimeLow").replace("{diff}", milestone.diff.toFixed(1))}`;
@@ -26354,9 +26760,11 @@ function saveRecordFromPicker() {
 function quickSaveRecord() {
   saveRecordWithWeight(quickWeight, "quick");
 }
-var lastUndoState = null;
-var undoTimer = null;
 function saveRecordWithWeight(weight, source) {
+  if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
+    setStatus(t("entry.invalidDate"), "error");
+    return;
+  }
   const weightResult = validateWeight(String(weight));
   if (!weightResult.valid) {
     setStatus(t(weightResult.error || "entry.noWeight"), "error");
@@ -26373,11 +26781,9 @@ function saveRecordWithWeight(weight, source) {
     heightCm: profileResult.profile.heightCm ?? "",
     age: profileResult.profile.age ?? ""
   } : state.profile;
-  lastUndoState = { records: [...state.records], quickWeight };
-  checkRainbow(weightResult.weight);
-  if (profileResult.valid) {
-    state.profile = profileForRecord;
-  }
+  const existing = state.records.find((r) => r.dt === state.form.date);
+  if (existing && !window.confirm(t("entry.replace").replace("{date}", existing.dt).replace("{weight}", existing.wt.toFixed(1)))) return;
+  const previous = state.records;
   const record = buildRecord({
     date: state.form.date || todayLocal(),
     weight: weightResult.weight,
@@ -26388,8 +26794,8 @@ function saveRecordWithWeight(weight, source) {
     note: state.form.note
   });
   const updated = upsertRecord(state.records, record);
-  state.records = trimRecords(updated, MAX_RECORDS);
-  quickWeight = weightResult.weight;
+  if (!commitRecords(updated)) return;
+  if (!existing && record.dt > (previous.at(-1)?.dt ?? "")) checkRainbow(weightResult.weight, previous);
   imagePreviewUrl = "";
   detectedWeights = [];
   activeEntryMode = "manual";
@@ -26403,35 +26809,38 @@ function saveRecordWithWeight(weight, source) {
     bodyFat: "",
     note: ""
   };
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
   if (navigator.vibrate) navigator.vibrate(50);
   showUndoSnackbar(`${t("entry.saved")} \xB7 ${record.wt.toFixed(1)}kg`);
 }
 function showUndoSnackbar(message) {
+  clearTimeout(statusClearTimer);
+  clearTimeout(undoTimer);
   statusMessage = message;
   statusKind = "ok";
-  if (undoTimer) clearTimeout(undoTimer);
   render();
   undoTimer = setTimeout(() => {
     lastUndoState = null;
     undoTimer = null;
-    if (activeTab === "records") document.getElementById("recordUndo")?.remove();
-    else render();
-  }, 5e3);
+    if (statusMessage === message) {
+      statusMessage = "";
+      document.getElementById("feedback")?.remove();
+    } else {
+      document.querySelector("#feedback .undo-btn")?.remove();
+    }
+  }, 8e3);
 }
 function undoLastSave() {
   if (!lastUndoState) return;
-  state.records = lastUndoState.records;
-  quickWeight = lastUndoState.quickWeight;
-  lastUndoState = null;
-  if (undoTimer) {
-    clearTimeout(undoTimer);
-    undoTimer = null;
+  const { records, profile, quickWeight: oldWeight } = lastUndoState;
+  if (!persist({ records, profile }, profile ? ["records", "profile"] : ["records"])) {
+    setStatus(t("status.storageError"), "error");
+    return;
   }
-  persist();
+  state.records = records;
+  if (profile) state.profile = profile;
+  quickWeight = oldWeight;
+  lastUndoState = null;
+  clearTimeout(undoTimer);
   setStatus(t("undo.done"));
 }
 async function preprocessImageForOCR(source) {
@@ -26653,13 +27062,14 @@ async function toggleNativeVoiceInput() {
     setStatus(t("status.voiceError"), "error");
   }
 }
-function exportExcel() {
-  if (!state.records.length) {
+async function exportExcel() {
+  const records = matchingRecords();
+  if (!records.length) {
     setStatus(t("records.empty"), "error");
     return;
   }
   try {
-    const rows = state.records.map((r) => ({
+    const rows = records.map((r) => ({
       [t("export.header.date")]: r.dt,
       [t("export.header.weight")]: r.wt,
       [t("export.header.bmi")]: r.bmi ?? "",
@@ -26670,64 +27080,128 @@ function exportExcel() {
     const ws = utils.json_to_sheet(rows);
     const wb = utils.book_new();
     utils.book_append_sheet(wb, ws, t("chart.records"));
-    writeFileSync(wb, `weight-rainbow-${todayLocal()}.xlsx`);
+    await downloadFile(
+      writeSync(wb, { type: "array", bookType: "xlsx" }),
+      `weight-rainbow-${todayLocal()}.xlsx`,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
     setStatus(t("export.excelDone"));
-  } catch {
+  } catch (error) {
+    if (error.name === "AbortError") return;
     setStatus(t("export.error"), "error");
   }
 }
-function exportCSV() {
-  if (!state.records.length) {
+async function exportCSV() {
+  const records = matchingRecords();
+  if (!records.length) {
     setStatus(t("records.empty"), "error");
     return;
   }
   try {
     const headers = [t("export.header.date"), t("export.header.weight"), t("export.header.bmi"), t("export.header.bodyFat"), t("export.header.source"), t("export.header.note")];
     const header = headers.map(csvEscape).join(",");
-    const lines = state.records.map(
+    const lines = records.map(
       (r) => [r.dt, r.wt, r.bmi ?? "", r.bf ?? "", r.source ?? "manual", r.note ?? ""].map(csvEscape).join(",")
     );
     const csv = "\uFEFF" + [header, ...lines].join("\r\n");
-    downloadFile(csv, `weight-rainbow-${todayLocal()}.csv`, "text/csv;charset=utf-8");
+    await downloadFile(csv, `weight-rainbow-${todayLocal()}.csv`, "text/csv;charset=utf-8");
     setStatus(t("export.csvDone"));
-  } catch {
+  } catch (error) {
+    if (error.name === "AbortError") return;
     setStatus(t("export.error"), "error");
   }
 }
-function handleCSVImport(e) {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    const text = ev.target.result;
-    const { records, errors } = parseCSVImport(text);
-    if (!records.length) {
-      setStatus(t("import.csv.empty"), "error");
-      e.target.value = "";
-      return;
-    }
-    if (!confirm(t("import.csv.confirm").replace("{count}", records.length))) {
-      e.target.value = "";
-      return;
-    }
-    let merged = [...state.records];
-    for (const rec of records) {
-      merged = upsertRecord(merged, rec);
-    }
-    merged = trimRecords(merged);
-    state.records = merged;
-    persist();
-    let msg = t("import.csv.success").replace("{count}", records.length);
-    if (errors.length) {
-      msg += " " + t("import.csv.errors").replace("{count}", errors.length);
-    }
-    setStatus(msg);
-    e.target.value = "";
-    render();
+function openSheet(title, fields, action, onSubmit) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "record-sheet";
+  dialog.setAttribute("aria-labelledby", "sheetTitle");
+  dialog.innerHTML = `<form>
+    <h2 id="sheetTitle">${escapeAttr(title)}</h2>
+    ${fields}
+    <p role="alert" class="sheet-error"></p>
+    <button type="submit" class="btn save-btn-main">${action}</button>
+    <button type="button" class="btn secondary" data-cancel>${t("camera.cancel")}</button>
+  </form>`;
+  document.body.append(dialog);
+  const form = dialog.querySelector("form");
+  form.oninput = () => {
+    dialog.querySelector(".sheet-error").textContent = "";
   };
-  reader.readAsText(file);
+  const close = () => dialog.remove();
+  dialog.querySelector("[data-cancel]").onclick = close;
+  dialog.addEventListener("close", close);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const error = onSubmit(new FormData(form));
+    if (error) dialog.querySelector(".sheet-error").textContent = error;
+    else close();
+  };
+  if (dialog.showModal) dialog.showModal();
+  else dialog.setAttribute("open", "");
 }
-function exportText() {
+function editRecord(date) {
+  const record = state.records.find((r) => r.dt === date);
+  if (!record) return;
+  openSheet(t("records.edit") + " \xB7 " + date, `
+    <label>${t("entry.weight")}<input name="wt" inputmode="decimal" required value="${record.wt}"></label>
+    <label>${t("bodyFat.label")}<input name="bf" inputmode="decimal" value="${escapeAttr(record.bf ?? "")}"></label>
+    <label>${t("entry.note")}<textarea name="note" maxlength="100" rows="3">${escapeAttr(record.note)}</textarea></label>
+  `, t("records.update"), (fields) => {
+    const weight = validateWeight(fields.get("wt"));
+    const fat = validateBodyFat(fields.get("bf"));
+    if (!weight.valid || !fat.valid) return t(weight.error || fat.error);
+    const updated = buildRecord({
+      date,
+      profile: state.profile,
+      weight: weight.weight,
+      source: record.source || "manual",
+      bodyFat: fat.bodyFat,
+      note: fields.get("note"),
+      imageName: record.imageName || ""
+    });
+    if (record.wt === updated.wt) updated.bmi = record.bmi;
+    updated.createdAt = record.createdAt;
+    if (!commitRecords(upsertRecord(state.records, updated))) return t("status.storageError");
+    showUndoSnackbar(t("records.updated"));
+  });
+}
+function previewImport(rows, errors = [], profile) {
+  const plan = planImport(state.records, rows, todayLocal(), errors.length);
+  if (!plan.added && !plan.duplicates) return setStatus(t("import.empty"), "error");
+  const summary = t("import.preview").replace("{new}", plan.added).replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
+  openSheet(t("import.button"), `
+    <p>${summary}</p>
+    ${plan.skipped ? `<p class="helper">${t("import.skipped")}</p>` : ""}
+    ${plan.duplicates ? `<label class="replace-option"><input type="checkbox" name="replace">${t("import.replace")}</label>` : ""}
+  `, t("import.button"), (fields) => {
+    const replace = fields.has("replace");
+    const count = plan.added + (replace ? plan.duplicates : 0);
+    if (!count) return t("import.empty");
+    const validated = profile && !state.profile.name && !state.profile.heightCm && !state.profile.age && state.profile.gender === "unspecified" ? validateProfile(profile) : null;
+    const restored = validated?.valid ? {
+      ...validated.profile,
+      heightCm: validated.profile.heightCm ?? "",
+      age: validated.profile.age ?? ""
+    } : null;
+    if (!commitRecords(plan.merge(replace), restored)) return t("status.storageError");
+    recordDateFrom = recordDateTo = recordSearchQuery = "";
+    showUndoSnackbar(t("import.csv.success").replace("{count}", count));
+  });
+}
+async function readImport(event, csv) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const data = csv ? parseCSVImport(text) : JSON.parse(text);
+    if (!Array.isArray(data?.records)) return setStatus(t("import.invalid"), "error");
+    previewImport(data.records, csv ? data.errors : [], csv ? void 0 : data.profile);
+  } catch {
+    setStatus(t("import.invalid"), "error");
+  }
+}
+async function exportText() {
   if (!state.records.length) {
     setStatus(t("records.empty"), "error");
     return;
@@ -26753,13 +27227,20 @@ function exportText() {
     const text = `${t("app.title")} - ${todayLocal()}
 ${"=".repeat(48)}
 ${lines.join("\n")}${summaryLines.join("\n")}`;
-    downloadFile(text, `weight-rainbow-${todayLocal()}.txt`, "text/plain");
+    await downloadFile(text, `weight-rainbow-${todayLocal()}.txt`, "text/plain");
     setStatus(t("export.textDone"));
   } catch {
     setStatus(t("export.error"), "error");
   }
 }
-function downloadFile(content, filename, mimeType) {
+async function downloadFile(content, filename, mimeType) {
+  if (isNativePlatform && navigator.share) {
+    const file = new File([content], filename, { type: mimeType.split(";")[0] });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+  }
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -26829,65 +27310,31 @@ function spawnConfetti() {
     container.innerHTML = "";
   }, 4e3);
 }
-function exportData() {
+async function exportData() {
   const payload = {
     exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
     profile: state.profile,
     settings: state.settings,
     records: state.records
   };
-  downloadFile(
-    JSON.stringify(payload, null, 2),
-    `weight-rainbow-${todayLocal()}.json`,
-    "application/json"
-  );
-  setStatus(t("status.exported"));
-}
-function handleImportData(event) {
-  const [file] = event.target.files || [];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const data = JSON.parse(reader.result);
-      if (!Array.isArray(data.records)) {
-        setStatus(t("import.invalid"), "error");
-        return;
-      }
-      const validImportRecords = data.records.filter((r) => r.dt && Number.isFinite(r.wt));
-      if (!validImportRecords.length) {
-        setStatus(t("import.csv.empty"), "error");
-        return;
-      }
-      if (!window.confirm(t("import.confirm").replace("{count}", validImportRecords.length))) return;
-      const beforeCount = state.records.length;
-      for (const record of validImportRecords) {
-        state.records = upsertRecord(state.records, record);
-      }
-      state.records = trimRecords(state.records, MAX_RECORDS);
-      const newCount = state.records.length - beforeCount;
-      if (data.profile && !state.profile.name) {
-        state.profile = { ...state.profile, ...data.profile };
-      }
-      if (!persist()) {
-        setStatus(t("status.storageError"), "error");
-        return;
-      }
-      quickWeight = state.records.length ? state.records[state.records.length - 1].wt : 65;
-      const msg = t("import.success") + ` (${validImportRecords.length} ${t("chart.records")}${newCount > 0 ? `, +${newCount} ${t("import.new")}` : ""})`;
-      setStatus(msg);
-    } catch {
-      setStatus(t("import.invalid"), "error");
-    }
-  };
-  reader.readAsText(file);
-  event.target.value = "";
+  try {
+    await downloadFile(JSON.stringify(payload, null, 2), `weight-rainbow-${todayLocal()}.json`, "application/json");
+    setStatus(t("status.exported"));
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(t("export.error"), "error");
+  }
 }
 function resetData() {
   const msg = state.records.length ? `${t("confirm.reset")}
 
 (${state.records.length} ${t("chart.records")})` : t("confirm.reset");
   if (!window.confirm(msg)) return;
+  if (!persist({ records: [], profile: createDefaultProfile() }, ["records", "profile"])) {
+    setStatus(t("status.storageError"), "error");
+    return;
+  }
+  clearTimeout(undoTimer);
+  lastUndoState = null;
   state = {
     ...loadState(),
     profile: createDefaultProfile(),
@@ -26914,20 +27361,9 @@ function resetData() {
   recordSearchQuery = "";
   recordDateFrom = "";
   recordDateTo = "";
-  try {
-    window.localStorage.removeItem(STORAGE_KEYS.records);
-    window.localStorage.removeItem(STORAGE_KEYS.profile);
-  } catch {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
   setStatus(t("status.reset"));
 }
-function drawChart() {
+function drawChart(chartRecords = chartWindow(state.records, chartPeriod, todayLocal())) {
   const canvas = document.getElementById("chart");
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
@@ -26942,14 +27378,6 @@ function drawChart() {
   if (width < 1 || height < 1) return;
   const cs = getComputedStyle(document.body);
   const isMidnight = state.settings.theme === "midnight";
-  let chartRecords = state.records;
-  if (chartPeriod !== "all") {
-    const days2 = parseInt(chartPeriod, 10);
-    const d = /* @__PURE__ */ new Date();
-    d.setDate(d.getDate() - days2);
-    const cutoff = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    chartRecords = state.records.filter((r) => r.dt >= cutoff);
-  }
   if (!chartRecords.length) {
     context.fillStyle = cs.getPropertyValue("--muted").trim() || "#7c7f9b";
     context.textAlign = "center";
@@ -27076,7 +27504,7 @@ function drawChart() {
     context.stroke();
     context.restore();
   }
-  const goalWeight = Number(state.settings.goalWeight);
+  const goalWeight = validateWeight(state.settings.goalWeight).weight;
   if (Number.isFinite(goalWeight) && goalWeight >= min && goalWeight <= max) {
     const goalY = toY(goalWeight);
     context.save();
@@ -27229,59 +27657,50 @@ function escapeAttr(value) {
 }
 function saveGoal() {
   const raw = document.getElementById("goalWeight")?.value || "";
-  if (!raw.trim()) {
-    state.settings.goalWeight = null;
-  } else {
-    const val = parseFloat(normalizeNumericInput(raw));
-    if (!Number.isFinite(val) || val < 20 || val > 300) {
-      setStatus(t("weight.range"), "error");
+  const goalWeight = raw.trim() ? validateWeight(raw).weight : null;
+  if (goalWeight === void 0) return setStatus(t("weight.range"), "error");
+  const settings = { ...state.settings, goalWeight };
+  if (!persist({ settings }, ["settings"])) return setStatus(t("status.storageError"), "error");
+  state.settings = settings;
+  goalDraft = goalWeight ?? "";
+  setStatus(t("goal.saved"));
+}
+async function saveReminder() {
+  if (savingReminder) return;
+  savingReminder = true;
+  const button = app.querySelector('[data-action="save-reminder"]');
+  if (button) button.disabled = true;
+  const enabled = reminderDraft.reminderEnabled;
+  const time = reminderDraft.reminderTime || "21:00";
+  const apply = (on, at) => configureReminder(LocalNotifications, on, at, t("app.title"), t("reminder.body"));
+  try {
+    if (isNativePlatform) {
+      await apply(enabled, time);
+    } else if (enabled) {
+      if (!("Notification" in window)) throw new Error("unsupported");
+      const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+      if (permission !== "granted") throw new Error("denied");
+    }
+    const settings = { ...state.settings, reminderEnabled: enabled, reminderTime: time };
+    if (!persist({ settings }, ["settings"])) {
+      if (isNativePlatform) await apply(state.settings.reminderEnabled, state.settings.reminderTime);
+      setStatus(t("status.storageError"), "error");
       return;
     }
-    state.settings.goalWeight = val;
+    state.settings = settings;
+    reminderDraft = { ...settings };
+    initReminder();
+    setStatus(t("reminder.saved"));
+  } catch (error) {
+    reminderDraft = { ...state.settings };
+    setStatus(t(error.message === "denied" && !isNativePlatform ? "reminder.denied" : "reminder.failed"), "error");
+  } finally {
+    savingReminder = false;
+    if (button) button.disabled = false;
   }
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-  setStatus(t("goal.saved"));
-  render();
-}
-function saveReminder() {
-  const enabled = state.settings.reminderEnabled;
-  const time = state.settings.reminderTime || "21:00";
-  state.settings.reminderTime = time;
-  if (enabled && "Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission().then((perm) => {
-      if (perm === "denied") {
-        state.settings.reminderEnabled = false;
-        setStatus(t("reminder.denied"), "error");
-        persist();
-        render();
-        return;
-      }
-      persist();
-      initReminder();
-      setStatus(t("reminder.saved"));
-      render();
-    });
-    return;
-  }
-  if (enabled && "Notification" in window && Notification.permission === "denied") {
-    state.settings.reminderEnabled = false;
-    setStatus(t("reminder.denied"), "error");
-    persist();
-    render();
-    return;
-  }
-  if (!persist()) {
-    setStatus(t("status.storageError"), "error");
-    return;
-  }
-  initReminder();
-  setStatus(t("reminder.saved"));
-  render();
 }
 function initReminder() {
+  if (isNativePlatform) return;
   if (reminderTimer) {
     clearInterval(reminderTimer);
     reminderTimer = null;
@@ -27444,25 +27863,7 @@ async function googleRestore() {
       setStatus(t("google.noData"), "error");
       return;
     }
-    const validBackupRecords = bd.records.filter((r) => r.dt && Number.isFinite(r.wt));
-    if (!window.confirm(t("google.restoreConfirm") + ` (${validBackupRecords.length} ${t("chart.records")})`)) return;
-    const beforeCount = state.records.length;
-    let m = [...state.records];
-    for (const r of validBackupRecords) {
-      m = upsertRecord(m, { ...r, bmi: r.bmi ?? null, bf: r.bf ?? null, note: r.note ?? "", source: r.source || "manual", imageName: "" });
-    }
-    state.records = trimRecords(m, MAX_RECORDS);
-    const newCount = state.records.length - beforeCount;
-    if (bd.settings?.goalWeight != null) state.settings.goalWeight = bd.settings.goalWeight;
-    if (bd.profile && !state.profile.name && !state.profile.heightCm) {
-      state.profile = { ...createDefaultProfile(), ...bd.profile };
-    }
-    if (!persist()) {
-      setStatus(t("status.storageError"), "error");
-      return;
-    }
-    setStatus(t("google.restoreDone") + ` (${validBackupRecords.length} ${t("chart.records")}${newCount > 0 ? `, +${newCount} ${t("import.new")}` : ""})`);
-    render();
+    previewImport(bd.records, [], bd.profile);
   } catch (e) {
     setStatus(e.message === "not_configured" ? t("google.notConfigured") : t("google.error"), "error");
   } finally {

@@ -49,7 +49,7 @@ function countConsecutiveDateSet(dateSet, startDate) {
   return streak;
 }
 
-function isValidISODate(dateStr) {
+export function isValidISODate(dateStr) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
   const parsed = new Date(`${dateStr}T00:00:00`);
   return Number.isFinite(parsed.getTime()) && localDateStr(parsed) === dateStr;
@@ -385,9 +385,9 @@ export function calcGoalPrediction(records, goalWeight) {
   return { achieved: false, days, predictedDate };
 }
 
-export function calcPeriodSummary(records, days) {
-  const cutoff = daysAgoStr(days);
-  const filtered = records.filter((r) => r.dt >= cutoff);
+export function calcPeriodSummary(records, days, today = localDateStr()) {
+  const { from, to } = recentRange(today, days);
+  const filtered = filterRecordsByDateRange(records, from, to);
   if (!filtered.length) return null;
   const weights = filtered.map((r) => r.wt);
   const avg = Math.round((weights.reduce((s, w) => s + w, 0) / weights.length) * 10) / 10;
