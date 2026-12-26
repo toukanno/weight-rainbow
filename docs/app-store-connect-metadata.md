@@ -38,13 +38,13 @@ weight,bmi,health,tracker,wellness,local,privacy,scale
 - User content handling: Photo and voice are used only for input assistance and are not uploaded
 
 ## URLs
-- Support URL: https://toukanno.github.io/weight-rainbow/support.html
-- Privacy Policy URL: https://toukanno.github.io/weight-rainbow/privacy-policy.html
+- Support URL: https://toukanno.github.io/weight-rainbow/docs/support.html
+- Privacy Policy URL: https://toukanno.github.io/weight-rainbow/docs/privacy-policy.html
 - Marketing URL: (optional, omit if you do not have a product site yet)
 
 ## URL notes
-- Both pages are hosted via GitHub Pages from the `docs/` directory
-- To enable GitHub Pages: go to repo Settings > Pages > Source: Deploy from a branch > Branch: main, folder: /docs
+- Both pages live in the `docs/` directory and are served by GitHub Pages from the repository root (main branch, folder: /), so the canonical URLs include `/docs/`
+- Root-level `privacy-policy.html` / `support.html` are redirect stubs to the canonical `/docs/` URLs, kept so previously registered URLs keep working once Pages redeploys
 - Support URL explains how users contact you and where release notes or help live
 - Privacy Policy URL is public, stable, and explicitly states that data is stored locally on device
 
@@ -60,7 +60,7 @@ weight,bmi,health,tracker,wellness,local,privacy,scale
   - No ad SDK, ATT prompt, or tracking is included in this build
 
 ## Remaining fill-ins before submission
-- Enable GitHub Pages on the repository (Settings > Pages > main branch, /docs folder)
+- GitHub Pages is enabled from the repository root (Settings > Pages > main branch, / folder); do not switch it to /docs or the canonical URLs above will break
 - Confirm the Support URL and Privacy Policy URL are accessible
 - Confirm whether you want to provide a Marketing URL
 - Confirm the final app name shown in App Store Connect matches the localized display name strategy
