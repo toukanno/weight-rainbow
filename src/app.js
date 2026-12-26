@@ -2168,8 +2168,14 @@ function bindEvents() {
   document.getElementById("csvImportInput")?.addEventListener("change", event => readImport(event, true));
   app.querySelector('[data-action="save-goal"]')?.addEventListener("click", saveGoal);
   app.querySelector('[data-action="save-reminder"]')?.addEventListener("click", saveReminder);
-  app.querySelector('[data-action="google-backup"]')?.addEventListener("click", googleBackup);
-  app.querySelector('[data-action="google-restore"]')?.addEventListener("click", googleRestore);
+  if (isNativePlatform) {
+    // Google Drive backup is not configured on iOS (no client ID / GSI script),
+    // so never show its buttons there (App Store Guideline 2.1 dead-feature risk).
+    app.querySelectorAll('[data-action="google-backup"], [data-action="google-restore"]').forEach((b) => b.remove());
+  } else {
+    app.querySelector('[data-action="google-backup"]')?.addEventListener("click", googleBackup);
+    app.querySelector('[data-action="google-restore"]')?.addEventListener("click", googleRestore);
+  }
   app.querySelector('[data-action="undo"]')?.addEventListener("click", undoLastSave);
   app.querySelector('[data-action="zoom-photo"]')?.addEventListener("click", handlePhotoZoom);
   app.querySelector('[data-action="cal-prev"]')?.addEventListener("click", () => {
@@ -3484,7 +3490,7 @@ function initReminder() {
 }
 
 // --- Google Drive Integration ---
-const GOOGLE_CLIENT_ID = window.__GOOGLE_CLIENT_ID__ || "";
+const GOOGLE_CLIENT_ID = isNativePlatform ? "" : window.__GOOGLE_CLIENT_ID__ || "";
 const BACKUP_FILENAME = "weight-rainbow-backup.json";
 let gTokenClient = null;
 let gToken = null;
