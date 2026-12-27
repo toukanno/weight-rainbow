@@ -2895,6 +2895,11 @@ function refreshWeight() {
 }
 
 function saveRecordFromPicker() {
+  // An unusable transcript only invalidates the voice entry; quick save has its own weight.
+  if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
+    setStatus(lang("kg単位で再入力するか、手入力に切り替えてください。","Retry in kilograms or switch to manual entry."), "error");
+    return;
+  }
   const result = validateWeight(state.form.weight || `${state.form.pickerInt}.${state.form.pickerDec}`);
   if (!result.valid) return setStatus(t(result.error),"error");
   saveRecordWithWeight(result.weight, weightSource);
@@ -2908,10 +2913,6 @@ function quickSaveRecord() {
 
 function saveRecordWithWeight(weight, source) {
   if(activeEntryMode==="photo"&&detectedWeights.length>1&&source!=="photo")return setStatus(lang("候補を選ぶか手入力に切り替えてください。","Select a candidate or return to manual."),"error");
-  if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
-    setStatus(lang("kg単位で再入力するか、手入力に切り替えてください。","Retry in kilograms or switch to manual entry."), "error");
-    return;
-  }
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
