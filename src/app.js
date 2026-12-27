@@ -90,6 +90,8 @@ import {
   calcWeightSparkline,
   calcDataCompleteness,
   calcPersonalBest,
+  calcWeeklyReport,
+  buildSampleRecords,
 } from "./logic.js";
 import { createTranslator } from "./i18n.js";
 import { NativeSpeechRecognition } from "./native-speech.js";
@@ -128,6 +130,7 @@ let recognition = null;
 let nativeSpeechListenersReady = false;
 let voiceActive = false;
 let voiceTranscript = "";
+let voiceCandidate = null;
 let imagePreviewUrl = "";
 let detectedWeights = [];
 let activeEntryMode = "manual";
@@ -153,6 +156,8 @@ let showAdvancedAnalytics = false;
 let recordSearchQuery = "";
 let recordDateFrom = "";
 let recordDateTo = "";
+let sampleMode = false;
+let sampleBackup = null;
 
 
 // Initialize quick weight from last record
@@ -241,6 +246,7 @@ function safeParse(key, fallback) {
 }
 
 function persist(next = state, keys = ["records", "profile", "settings"]) {
+  if (sampleMode) return false; // sample data must never reach storage
   try {
     const changes = Object.fromEntries(keys.map(key => [STORAGE_KEYS[key], next[key]]));
     return storeChanges(window.localStorage, changes);
@@ -287,9 +293,55 @@ function showFirstLaunchModal() {
         window.localStorage.setItem(STORAGE_KEYS.firstLaunchDone, "1");
       } catch { /* ignore */ }
       persist();
-      render();
+      showWelcomeScreen();
     });
   });
+}
+
+function showWelcomeScreen() {
+  app.innerHTML = `
+    <div class="lang-modal-overlay"><div class="lang-modal" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+      <div style="font-size:2.4rem;margin-bottom:8px;" aria-hidden="true">🌈</div>
+      <h2 id="welcomeTitle">${t("welcome.title")}</h2>
+      <p>${t("welcome.body")}</p>
+      <div class="lang-modal-buttons">
+        <button type="button" data-welcome="sample">${t("welcome.sample")}</button>
+        <button type="button" data-welcome="start">${t("welcome.start")}</button>
+      </div>
+    </div></div>`;
+  app.querySelectorAll("[data-welcome]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.welcome === "sample") enterSampleMode();
+      else { activeTab = "input"; render(); }
+    });
+  });
+}
+
+function enterSampleMode() {
+  if (sampleMode) return;
+  sampleBackup = JSON.parse(JSON.stringify({ records: state.records, profile: state.profile, settings: state.settings, form: state.form, quickWeight, activeTab }));
+  sampleMode = true;
+  state.records = buildSampleRecords(todayLocal());
+  state.profile = { ...state.profile, heightCm: 170 };
+  state.settings = { ...state.settings, goalWeight: 68 };
+  quickWeight = state.records.at(-1).wt;
+  activeTab = "graph";
+  render();
+}
+
+function exitSampleMode() {
+  if (!sampleMode || !sampleBackup) return;
+  const backup = sampleBackup;
+  sampleMode = false;
+  sampleBackup = null;
+  state.records = backup.records;
+  state.profile = backup.profile;
+  state.settings = backup.settings;
+  state.form = backup.form;
+  quickWeight = backup.quickWeight;
+  activeTab = backup.activeTab || "input";
+  t = createTranslator(state.settings.language);
+  render();
 }
 
 let statusClearTimer = null;
@@ -406,6 +458,7 @@ function render() {
 
   app.innerHTML = `
     <main class="app-shell tab-layout">
+      ${sampleMode ? `<div class="sample-banner" role="status"><span>🌈 ${t("sample.banner")}</span><button type="button" class="btn secondary" data-action="exit-sample">${t("sample.exit")}</button></div>` : ""}
       <!-- Tab Content -->
       ${activeTab === "input" ? `
       <div class="tab-page tab-input">
@@ -420,6 +473,7 @@ function render() {
             ${daysSinceLast !== null && daysSinceLast >= 1 ? `<span class="freshness-sm">${daysSinceLast === 1 ? t("freshness.yesterday") : t("freshness.days").replace("{days}", daysSinceLast)}</span>` : ""}
           </div>
           ${motivation ? `<p class="motivation-sm">${motivation}</p>` : ""}
+          ${!state.records.length ? `<button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button>` : ""}
         </div>
 
         <!-- Entry section -->
@@ -443,6 +497,7 @@ function render() {
                 </select>
                 <span class="picker-unit">${t("picker.kg")}</span>
               </div>
+              ${!state.records.length ? `<p class="helper">${t("picker.example")}</p>` : ""}
             </div>
             <div class="input-grid">
               <div class="field">
@@ -472,13 +527,21 @@ function render() {
             <div class="voice-box ${activeEntryMode === "voice" ? "" : "hidden"}">
               <h3>${t("entry.voice")}</h3>
               <p>${supportsSpeech ? t("entry.voiceHint") : t("entry.voiceUnsupported")}</p>
+              <p class="helper">${t("voice.example")}</p>
               <div class="row" style="margin-top: 12px;">
-                <button type="button" class="btn secondary" data-action="toggle-voice" ${supportsSpeech ? "" : "disabled"}>
+                <button type="button" class="btn secondary" data-action="toggle-voice" aria-pressed="${voiceActive}" ${supportsSpeech ? "" : "disabled"}>
                   ${voiceActive ? t("entry.voiceStop") : t("entry.voiceStart")}
                 </button>
-                ${voiceActive ? `<span class="voice-active-indicator">${t("status.listening")}</span>` : ""}
+                ${voiceActive ? `<span class="voice-active-indicator" role="status" aria-live="polite">${t("status.listening")}</span>` : ""}
               </div>
-              <div class="voice-transcript">${voiceTranscript || t("entry.lastVoice")}</div>
+              <div class="voice-transcript" role="status" aria-live="polite">${voiceTranscript || t("entry.lastVoice")}</div>
+              ${voiceCandidate !== null ? `<div class="voice-confirm" role="group" aria-label="${t("voice.confirmTitle")}">
+                <strong>${t("voice.confirmTitle")}</strong>
+                <div>${t("voice.heard")}: 「${escapeAttr(voiceTranscript)}」 → <span class="voice-candidate">${voiceCandidate.toFixed(1)}kg</span></div>
+                <div class="row" style="margin-top:8px;">
+                  <button type="button" class="btn save-btn-main" data-action="voice-confirm">${t("voice.confirm")}</button>
+                  <button type="button" class="btn secondary" data-action="voice-fix">${t("voice.fix")}</button>
+                </div></div>` : (voiceTranscript && !voiceActive ? `<p class="helper">${t("voice.noCandidate")}</p>` : "")}
             </div>
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
@@ -548,6 +611,8 @@ function render() {
 
       ${activeTab === "graph" ? `
       <div class="tab-page tab-graph">
+        ${renderWeeklyReport()}
+        ${!state.records.length ? `<section class="panel"><button type="button" class="btn save-btn-main" data-action="goto-input">${t("empty.cta")}</button> <button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button></section>` : ""}
         <section class="panel">
           <div class="section-header">
             <div>
@@ -664,6 +729,7 @@ function render() {
             </div>
           </div>
           ${renderCalendar()}
+          ${!state.records.length ? `<button type="button" class="btn save-btn-main" data-action="goto-input">${t("empty.cta")}</button>` : ""}
         </section>
         ${renderMonthlyStats()}
       </div>
@@ -916,6 +982,37 @@ function render() {
       <button onclick="location.reload()" style="margin-top:16px;padding:8px 24px;border-radius:8px;border:none;background:#ff5f6d;color:#fff;font-size:1rem;">${t("error.reload")}</button>
     </div>`;
   }
+}
+
+
+const RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
+function renderWeeklyReport() {
+  const report = calcWeeklyReport(state.records);
+  if (!report) {
+    return `<section class="panel weekly-report"><div class="section-header"><div>
+      <h2>🌈 ${t("weekly.title")}</h2><p>${t("weekly.subtitle")}</p></div></div>
+      <p class="helper">${t("weekly.empty")}</p></section>`;
+  }
+  const signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+  const ribbon = report.days.map((d, i) => {
+    const dow = t("day." + new Date(d.dt + "T00:00:00").getDay());
+    if (d.wt === null) return `<div class="ribbon-day missing"><span class="ribbon-dow">${dow}</span><span class="ribbon-bar" style="background:transparent;border:1px dashed var(--border,#ccc)"></span><span class="ribbon-val">—</span><span class="ribbon-dev">${t("weekly.missing")}</span></div>`;
+    const h = 14 + Math.min(34, Math.abs(d.deviation) * 22);
+    return `<div class="ribbon-day"><span class="ribbon-dow">${dow}</span><span class="ribbon-bar" style="background:${RIBBON_COLORS[i]};height:${h}px"></span><span class="ribbon-val">${d.wt.toFixed(1)}kg</span><span class="ribbon-dev">${t("weekly.deviation")} ${signed(d.deviation)}kg</span></div>`;
+  }).join("");
+  const insights = [
+    report.weekdayInsight ? t("weekly.weekday").replace("{day}", t("day." + report.weekdayInsight.dow)).replace("{dev}", signed(report.weekdayInsight.deviation)) : "",
+    report.tagInsight ? t("weekly.tag").replace("{tag}", report.tagInsight.tag).replace("{change}", signed(report.tagInsight.avgChange)) : "",
+    report.streak >= 2 ? t("weekly.streak").replace("{days}", report.streak) : "",
+  ].filter(Boolean);
+  return `<section class="panel weekly-report" aria-label="${t("weekly.title")}">
+    <div class="section-header"><div><h2>🌈 ${t("weekly.title")}</h2><p>${t("weekly.subtitle")}（${report.startDate} – ${report.endDate}）</p></div></div>
+    <div class="weekly-headline"><div><div class="label">${t("weekly.avg")}</div><div class="weekly-avg">${report.avg !== null ? report.avg.toFixed(1) + "kg" : "--"}</div></div>
+    <div><div class="label">${t("weekly.prevDiff")}</div><div class="weekly-diff">${report.diff !== null ? signed(report.diff) + "kg" : t("weekly.noPrev")}</div></div></div>
+    <div class="ribbon-row">${ribbon}</div>
+    ${report.remainingDays > 0 ? `<p class="helper">${t("weekly.progress").replace("{days}", report.remainingDays).replace("{count}", report.count)}</p>` : ""}
+    ${insights.length ? `<ul class="weekly-insights">${insights.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+  </section>`;
 }
 
 function renderMetric(label, value) {
@@ -2018,7 +2115,7 @@ function updateRecordList() {
   const average = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
   app.querySelector("#recordSummary").textContent = average === null ? count : count + " · " + t("chart.avg") + " " + formatWeight(average);
   if (!filtered.length) {
-    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}</div>`;
+    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")}${state.records.length ? "" : ` <button type="button" class="btn secondary" data-action="goto-input">${t("empty.cta")}</button>`}</div>`; list.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => { activeTab = "input"; render(); });
     return;
   }
   const displayed = showAllRecords || hasFilter ? reversed : reversed.slice(0, 5);
@@ -2095,6 +2192,9 @@ function bindEvents() {
     });
   });
 
+  app.querySelector('[data-action="enter-sample"]')?.addEventListener("click", enterSampleMode);
+  app.querySelector('[data-action="exit-sample"]')?.addEventListener("click", exitSampleMode);
+  app.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => { activeTab = "input"; render(); });
   app.querySelector('[data-action="save-profile"]')?.addEventListener("click", saveProfile);
   app.querySelector('[data-action="save-settings"]')?.addEventListener("click", saveSettings);
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecordFromPicker);
@@ -2102,6 +2202,23 @@ function bindEvents() {
   app.querySelector('[data-action="reset-data"]')?.addEventListener("click", resetData);
   app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", pickNativePhoto);
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
+  app.querySelector('[data-action="voice-confirm"]')?.addEventListener("click", () => {
+    if (voiceCandidate === null) return;
+    const weight = voiceCandidate;
+    voiceCandidate = null;
+    saveRecordWithWeight(weight, "voice");
+  });
+  app.querySelector('[data-action="voice-fix"]')?.addEventListener("click", () => {
+    if (voiceCandidate !== null) {
+      const tenths = Math.round(voiceCandidate * 10);
+      state.form.pickerInt = Math.floor(tenths / 10);
+      state.form.pickerDec = tenths % 10;
+      state.form.weight = (tenths / 10).toFixed(1);
+    }
+    voiceCandidate = null;
+    activeEntryMode = "manual";
+    render();
+  });
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
   app.querySelector("#importInput")?.addEventListener("change", event => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
@@ -2423,6 +2540,7 @@ function quickSaveRecord() {
 
 
 function saveRecordWithWeight(weight, source) {
+  if (sampleMode) { setStatus(t("sample.readonly"), "error"); return; }
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -2695,11 +2813,7 @@ async function toggleVoiceInput() {
       .join(" ");
 
     const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
-    if (weight) {
-      state.form.weight = weight.toFixed(1);
-      state.form.pickerInt = Math.floor(weight);
-      state.form.pickerDec = Math.round((weight - Math.floor(weight)) * 10);
-    }
+    voiceCandidate = weight ?? null; // confirm card first; never apply/save directly
     render();
   };
 
@@ -2745,11 +2859,7 @@ async function toggleNativeVoiceInput() {
       await NativeSpeechRecognition.addListener("partialResults", ({ matches }) => {
         voiceTranscript = matches?.join(" ") || "";
         const weight = parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
-        if (weight) {
-          state.form.weight = weight.toFixed(1);
-          state.form.pickerInt = Math.floor(weight);
-          state.form.pickerDec = Math.round((weight - Math.floor(weight)) * 10);
-        }
+        voiceCandidate = weight ?? null;
         render();
       });
       await NativeSpeechRecognition.addListener("listeningState", ({ status }) => {
@@ -2777,6 +2887,7 @@ async function toggleNativeVoiceInput() {
 }
 
 async function exportExcel() {
+  if (sampleMode) { setStatus(t("sample.readonly"), "error"); return; }
   const records = matchingRecords();
   if (!records.length) {
     setStatus(t("records.empty"), "error");
@@ -2806,6 +2917,7 @@ async function exportExcel() {
 
 
 async function exportCSV() {
+  if (sampleMode) { setStatus(t("sample.readonly"), "error"); return; }
   const records = matchingRecords();
   if (!records.length) {
     setStatus(t("records.empty"), "error");
@@ -3020,6 +3132,7 @@ function spawnConfetti() {
 }
 
 async function exportData() {
+  if (sampleMode) { setStatus(t("sample.readonly"), "error"); return; }
   const payload = {
     exportedAt: new Date().toISOString(),
     profile: state.profile,
@@ -3035,6 +3148,7 @@ async function exportData() {
 }
 
 function resetData() {
+  if (sampleMode) { setStatus(t("sample.readonly"), "error"); return; }
   const msg = state.records.length
     ? `${t("confirm.reset")}\n\n(${state.records.length} ${t("chart.records")})`
     : t("confirm.reset");
