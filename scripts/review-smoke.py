@@ -125,6 +125,34 @@ with sync_playwright() as browser:
       check(!document.querySelector("#insight-0")&&!document.querySelector("[data-report]"),"log only");
       tab("settings");act("[data-pref=logOnly]");
     }""")
+    voice=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
+    voice.on("pageerror",lambda e: errors.append(str(e)))
+    voice.on("dialog",lambda d:d.accept())
+    voice.add_init_script("""
+      window.SpeechRecognition=class {
+        get processLocally(){return true} set processLocally(value){}
+        start(){this.onstart();this.onresult({results:[[{transcript:'75 pounds'}]]});this.onend()}
+        stop(){} abort(){}
+      };
+    """)
+    voice.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
+    voice.evaluate("""day=>{
+      for (const [key,val] of Object.entries({firstLaunchDone:1,records:[{dt:day,wt:66,source:"manual"}],settings:{language:"ja"}}))
+        localStorage.setItem("weightRainbow."+key,JSON.stringify(val));
+    }""",dates[-2])
+    voice.reload()
+    voice.wait_for_selector("#entryNote")
+    voice.evaluate("""()=>{
+      const act=selector=>document.querySelector(selector).click();
+      const saved=()=>JSON.parse(localStorage.getItem('weightRainbow.records'));
+      const check=(ok,label)=>{if(!ok)throw Error(label)};
+      act('[data-mode=voice]');act('[data-action=toggle-voice]');
+      check(document.querySelector('.voice-transcript').textContent==='75 pounds','transcript');
+      act('[data-action=save-record]');
+      check(saved().length===1,'unusable transcript must block the voice save');
+      act('[data-quick-adj="+0.1"]');act('[data-action=quick-save]');
+      check(saved().length===2 && saved()[1].wt===66.1 && saved()[1].source==='quick','quick save after failed voice input');
+    }""")
     assert not errors,errors
-    print("Draft, graphs, card preferences, selection, edits, undo and range import passed")
+    print("Draft, graphs, card preferences, selection, edits, undo, range import and voice fallback passed")
     chromium.close()

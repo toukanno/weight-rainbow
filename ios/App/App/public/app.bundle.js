@@ -7669,6 +7669,10 @@ function refreshWeight() {
     ${Math.abs(diff) >= 2 ? `<span class="entry-preview-warn">${t("entry.preview.large")}</span>` : ""}</div>`;
 }
 function saveRecordFromPicker() {
+  if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
+    setStatus(lang("kg\u5358\u4F4D\u3067\u518D\u5165\u529B\u3059\u308B\u304B\u3001\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Retry in kilograms or switch to manual entry."), "error");
+    return;
+  }
   const result = validateWeight(state.form.weight || `${state.form.pickerInt}.${state.form.pickerDec}`);
   if (!result.valid) return setStatus(t(result.error), "error");
   saveRecordWithWeight(result.weight, weightSource);
@@ -7678,10 +7682,6 @@ function quickSaveRecord() {
 }
 function saveRecordWithWeight(weight, source) {
   if (activeEntryMode === "photo" && detectedWeights.length > 1 && source !== "photo") return setStatus(lang("\u5019\u88DC\u3092\u9078\u3076\u304B\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Select a candidate or return to manual."), "error");
-  if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
-    setStatus(lang("kg\u5358\u4F4D\u3067\u518D\u5165\u529B\u3059\u308B\u304B\u3001\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Retry in kilograms or switch to manual entry."), "error");
-    return;
-  }
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
