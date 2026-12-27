@@ -4029,7 +4029,22 @@
           border-radius: 24px;
         }
       }
-    </style>
+    
+      .weekly-report .weekly-headline{display:flex;gap:24px;flex-wrap:wrap;margin:8px 0 14px}
+      .weekly-report .weekly-avg{font-size:2rem;font-weight:800;line-height:1.1}
+      .weekly-report .weekly-diff{font-size:1.15rem;font-weight:700;padding-top:8px}
+      .ribbon-row{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;margin:10px 0}
+      .ribbon-day{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;min-width:0}
+      .ribbon-dow{font-size:.72rem;opacity:.75}
+      .ribbon-bar{display:block;width:100%;max-width:44px;min-height:14px;border-radius:8px 8px 3px 3px}
+      .ribbon-val{font-size:.78rem;font-weight:700}
+      .ribbon-dev{font-size:.66rem;opacity:.75;overflow-wrap:anywhere}
+      .weekly-insights{margin:8px 0 0;padding-left:1.2em}
+      @media (max-width:520px){.ribbon-dev{display:none}.weekly-report .weekly-avg{font-size:1.6rem}}
+      .sample-banner{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 14px;margin:10px;border:2px dashed var(--accent,#ff5f6d);border-radius:14px;font-weight:700}
+      .voice-confirm{margin-top:12px;padding:12px;border:2px solid var(--accent,#ff5f6d);border-radius:14px}
+      .voice-candidate{font-size:1.3rem;font-weight:800}
+</style>
   </head>
   <body data-theme="prism">
     <div id="app"><div style="display:flex;align-items:center;justify-content:center;min-height:60vh;font-family:system-ui;color:#5b6187;"><div style="text-align:center;"><div style="font-size:2.4rem;margin-bottom:12px;">🌈</div><div style="font-size:1.1rem;font-weight:700;">読み込み中…</div></div></div></div>
