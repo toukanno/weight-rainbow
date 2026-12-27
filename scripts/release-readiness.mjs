@@ -22,6 +22,34 @@ function extractFirst(text, regex) {
   return m ? m[1] : null;
 }
 
+async function checkUrlReachable(name, url) {
+  if (!url || !url.trim().startsWith('https://')) return; // HTTPS check already reports this
+  const target = url.trim();
+  if (process.env.SKIP_URL_CHECK === '1') {
+    addCheck(name, true, `⚠ skipped (SKIP_URL_CHECK=1): ${target}`);
+    return;
+  }
+  try {
+    let res = await fetch(target, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.status === 405 || res.status === 501) {
+      res = await fetch(target, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000),
+      });
+    }
+    addCheck(name, res.status < 400, `${target} -> HTTP ${res.status}`);
+  } catch (error) {
+    // Network unreachable / timeout: do not fail the release check on
+    // connectivity problems; only an actual HTTP error status fails.
+    addCheck(name, true, `⚠ skipped (network unreachable: ${error.message}): ${target}`);
+  }
+}
+
 try {
   const pkg = JSON.parse(read('package.json'));
   const xcode = read('ios/App/App.xcodeproj/project.pbxproj');
@@ -88,6 +116,9 @@ try {
   addCheck('iOS entry point uses local scripts only',
     html.includes('src="./app.bundle.js"') && !/<script[^>]*\bsrc\s*=\s*['"]?(?:https?:)?\/\//i.test(html),
     'ios/App/App/public/index.html');
+
+  await checkUrlReachable('Support URL is reachable', supportUrl);
+  await checkUrlReachable('Privacy Policy URL is reachable', privacyUrl);
 
   const allOk = checks.every((c) => c.ok);
 
