@@ -1,0 +1,30 @@
+name: iOS inset check
+# Unsigned simulator build. Uses no secrets and uploads nothing.
+on:
+  push:
+    branches: [ci/ios-inset-check]
+permissions:
+  contents: read
+concurrency:
+  group: ios-inset-check
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - run: |
+          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); echo "$x"
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run native:sync
+      - run: |
+          cp ci/driver.js ios/App/App/public/driver.js
+          sed -i '' 's#</body>#<script src="driver.js"></script></body>#' ios/App/App/public/index.html
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGNING_ALLOWED=NO build
+      - run: bash ci/run.sh "$(ls -d "$RUNNER_TEMP"/sim/Build/Products/Debug-iphonesimulator/*.app)"
+        timeout-minutes: 14
