@@ -119,3 +119,11 @@ it("preserves arithmetic noise in old records but rejects genuine excess precisi
   expect(plan.skipped).toBe(1);
   expect(plan.merge(false)[0].wt).toBe(rows[0].wt);
 });
+it("validates imported BMI against the height on each record date",()=>{
+  const rows=[{...row(1),wt:65,bmi:20.1},{...row(2),wt:65,bmi:22.5}];
+  const heightOn=date=>date<row(2).dt?180:170;
+  const plan=planImport([],rows,row(3).dt,0,heightOn);
+  expect(plan.bmiWarnings).toEqual([]);
+  expect(plan.merge(false).map(r=>r.bmi)).toEqual([20.1,22.5]);
+  expect(planImport([],rows,row(3).dt,0,170).bmiWarnings).toEqual([row(1).dt]);
+});

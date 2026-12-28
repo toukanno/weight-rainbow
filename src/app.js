@@ -3449,7 +3449,12 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
   const restored = validated?.valid ? {...validated.profile, heightCm: validated.profile.heightCm ?? "", age: validated.profile.age ?? ""} : null;
   const original = state.records;
   const session = importSession;
-  const plan = planImport(state.records, rows, todayLocal(), errors.length, restored?.heightCm || state.profile.heightCm);
+  // Check BMI against the height on each date, using the backup's own history when it has one.
+  const heights = (Array.isArray(settings?.heights) ? settings.heights : restored ? [] : state.settings.heights || [])
+    .filter(item => typeof item?.dt === "string" && Number(item.cm) > 0)
+    .sort((a, b) => a.dt.localeCompare(b.dt));
+  const plan = planImport(state.records, rows, todayLocal(), errors.length,
+    date => heightFor(date, heights, restored?.heightCm || state.profile.heightCm));
   const options = {};
   if (settings && typeof settings === "object") {
     if (settings.goalWeight === null || validateWeight(settings.goalWeight).valid) options.goalWeight = validateWeight(settings.goalWeight).weight ?? null;
@@ -4144,8 +4149,9 @@ function drawChart(chartRecords = graphRows()) {
   };
   canvas.onblur = hide;
   const showTooltipForEvent = e => {
-    const cx = (e.touches ? e.touches[0].clientX : e.clientX) - canvas.getBoundingClientRect().left;
-    const cy = e.clientY - canvas.getBoundingClientRect().top;
+    const point = e.touches?.[0] || e, box = canvas.getBoundingClientRect();
+    const cx = point.clientX - box.left;
+    const cy = point.clientY - box.top;
     let left = 0, right = timestamps.length - 1;
     while (left < right) {
       const mid = (left + right) >> 1;

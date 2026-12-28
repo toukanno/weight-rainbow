@@ -37,6 +37,7 @@ function readExtras(row) {
 }
 
 // The last valid row wins within one file. Replacing local records is opt-in.
+// heightCm is a number, or a function returning the height on a record date.
 export function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map(r => [r.dt, r]));
   const incoming = new Map();
@@ -58,7 +59,7 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
       continue;
     }
     if (incoming.has(row.dt)) skipped++;
-    const expected = calculateBMI(row.wt, heightCm);
+    const expected = calculateBMI(row.wt, typeof heightCm === "function" ? heightCm(row.dt) : heightCm);
     const bmi = validBMI(row.wt, row.bmi);
     const mismatch = row.bmi != null && (!bmi || (expected && Math.abs(expected - bmi) > 0.11));
     if (mismatch) bmiWarnings.push(row.dt);

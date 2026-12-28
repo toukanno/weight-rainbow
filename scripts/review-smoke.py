@@ -1,4 +1,4 @@
-import datetime as dt, os
+import datetime as dt, json, os
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as browser:
@@ -153,6 +153,35 @@ with sync_playwright() as browser:
       act('[data-quick-adj="+0.1"]');act('[data-action=quick-save]');
       check(saved().length===2 && saved()[1].wt===66.1 && saved()[1].source==='quick','quick save after failed voice input');
     }""")
+    voice.evaluate("""()=>{
+      document.querySelector('[data-tab=graph]').click();
+      const canvas=document.querySelector('#chart'),box=canvas.getBoundingClientRect();
+      const tip=document.querySelector('#chartTooltip');
+      const drag=(x,y)=>{
+        const touch=new Touch({identifier:1,target:canvas,clientX:x,clientY:y});
+        canvas.dispatchEvent(new TouchEvent('touchmove',{touches:[touch],changedTouches:[touch],bubbles:true}));
+      };
+      let shown=false;
+      for(let x=box.left;x<=box.right&&!shown;x+=8)for(let y=box.top;y<=box.bottom&&!shown;y+=8){
+        drag(x,y);shown=tip.style.display==='block';
+      }
+      if(!shown||!tip.textContent.includes('66'))throw Error('chart touch drag');
+    }""")
+    today=dates[-1]
+    backup=dict(records=[dict(dt=dates[0],wt=65,bmi=20.1),dict(dt=today,wt=65,bmi=22.5)],
+        profile=dict(name="",heightCm=170,age="",gender="unspecified"),
+        settings=dict(heights=[dict(dt="2000-01-01",cm="180"),dict(dt=today,cm="170")]))
+    voice.evaluate("document.querySelector('[data-tab=settings]').click()")
+    voice.set_input_files("#importInput",dict(name="backup.json",mimeType="application/json",buffer=json.dumps(backup).encode()))
+    voice.wait_for_selector("dialog #backupBefore")
+    voice.evaluate("""day=>{
+      document.querySelector('dialog [name=replace]').checked=true;
+      document.querySelector('dialog [type=submit]').click();
+      const saved=JSON.parse(localStorage.getItem('weightRainbow.records'));
+      const bmi=saved.find(r=>r.dt===day)?.bmi;
+      if(bmi!==20.1)throw Error('dated height BMI: '+bmi);
+      if(saved.at(-1).bmi!==22.5)throw Error('current height BMI: '+saved.at(-1).bmi);
+    }""",dates[0])
     assert not errors,errors
-    print("Draft, graphs, card preferences, selection, edits, undo, range import and voice fallback passed")
+    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch and dated BMI restore passed")
     chromium.close()
