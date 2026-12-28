@@ -1,27 +1,11 @@
 import UIKit
 import Capacitor
-import WebKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
-    var window: UIWindow?
-
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Enable pinch-to-zoom on the WKWebView after a short delay to ensure it's loaded
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            self.enablePinchToZoom()
-        }
         return true
-    }
-
-    private func enablePinchToZoom() {
-        guard let rootVC = window?.rootViewController else { return }
-        if let bridgeVC = rootVC as? CAPBridgeViewController {
-            bridgeVC.webView?.scrollView.minimumZoomScale = 0.5
-            bridgeVC.webView?.scrollView.maximumZoomScale = 3.0
-            bridgeVC.webView?.scrollView.bouncesZoom = true
-        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
@@ -46,17 +30,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
     }
 
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        // Called when the app was launched with a url. Feel free to add additional processing here,
-        // but if you want the App API to support tracking app url opens, make sure to keep this call
-        return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: "Default Configuration",
+                                          sessionRole: connectingSceneSession.role)
+        config.delegateClass = SceneDelegate.self
+        return config
     }
-
-    func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-        // Called when the app was launched with an activity, including Universal Links.
-        // Feel free to add additional processing here, but if you want the App API to support
-        // tracking app url opens, make sure to keep this call
-        return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
-    }
-
 }
