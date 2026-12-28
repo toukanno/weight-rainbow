@@ -10,7 +10,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { ref: main, runner: xcode-27, label: before-xcode27 }
           - { ref: claude/uiscene-migration, runner: xcode-27, label: after-xcode27 }
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}

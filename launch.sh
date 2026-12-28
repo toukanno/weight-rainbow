@@ -9,7 +9,7 @@ data = json.load(sys.stdin)
 rs = [r for r in data["runtimes"] if r["isAvailable"] and r["identifier"].split(".")[-1].startswith("iOS-")]
 r = max(rs, key=lambda r: [int(x) for x in r["version"].split(".")])
 ph = [d for d in r["supportedDeviceTypes"] if d["name"].startswith("iPhone")]
-print(sorted(ph, key=lambda d: d["name"])[-1]["identifier"], r["identifier"])')
+print(next(d for d in ph if "SE" in d["name"])["identifier"], r["identifier"])')
 echo "device $device / $runtime"
 udid=$(xcrun simctl create Launch-Check "$device" "$runtime")
 xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b >/dev/null
