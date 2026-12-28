@@ -134,6 +134,9 @@ with sync_playwright() as browser:
         start(){this.onstart();this.onresult({results:[[{transcript:'75 pounds'}]]});this.onend()}
         stop(){} abort(){}
       };
+      window.TextDetector=class {
+        async detect(){return [{rawValue:'66.4 kg'},{rawValue:'71.2 kg'}]}
+      };
     """)
     voice.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
     voice.evaluate("""day=>{
@@ -182,6 +185,21 @@ with sync_playwright() as browser:
       if(bmi!==20.1)throw Error('dated height BMI: '+bmi);
       if(saved.at(-1).bmi!==22.5)throw Error('current height BMI: '+saved.at(-1).bmi);
     }""",dates[0])
+    voice.evaluate("""()=>{
+      document.querySelector('[data-tab=input]').click();
+      document.querySelector('[data-mode=photo]').click();
+    }""")
+    voice.set_input_files("#photoInput","ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png")
+    voice.wait_for_selector("[data-pick-weight]")
+    voice.evaluate("""()=>{
+      const act=selector=>document.querySelector(selector).click();
+      const text=()=>localStorage.getItem('weightRainbow.records');
+      const before=text();
+      act('[data-action=save-record]');
+      if(text()!==before)throw Error('ambiguous photo must block the photo save');
+      act('[data-quick-adj="-0.1"]');act('[data-action=quick-save]');
+      if(text()===before||JSON.parse(text()).at(-1).source!=='quick')throw Error('quick save with ambiguous photo');
+    }""")
     assert not errors,errors
-    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch and dated BMI restore passed")
+    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore and photo fallback passed")
     chromium.close()

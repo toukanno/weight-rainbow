@@ -1074,7 +1074,7 @@ function calcGoalPrediction(records, goalWeight) {
   const latestWeight = records[records.length - 1].wt;
   if (calcGoalProgress(records, goalWeight).remaining <= 0) return { achieved: true, days: 0 };
   const cutoff = daysAgoStr(13);
-  const recent = records.filter((r) => r.dt >= cutoff);
+  const recent = records.filter((r) => !r.synthetic && r.dt >= cutoff);
   if (recent.length < 2) return { achieved: false, insufficient: true };
   const firstRecent = recent[0].wt;
   const lastRecent = recent[recent.length - 1].wt;
@@ -2250,7 +2250,7 @@ function calcGoalCountdown(records, goalWeight) {
   const totalToLose = first - goalWeight;
   const lost = first - latest;
   const pct2 = totalToLose !== 0 ? Math.max(0, Math.min(100, Math.round(lost / totalToLose * 100))) : 0;
-  const recent = sorted.slice(-14);
+  const recent = sorted.filter((r) => !r.synthetic).slice(-14);
   let etaDays = null;
   if (recent.length >= 3) {
     const daySpan = Math.max(1, Math.round((/* @__PURE__ */ new Date(recent[recent.length - 1].dt + "T00:00:00") - /* @__PURE__ */ new Date(recent[0].dt + "T00:00:00")) / 864e5));
@@ -7669,6 +7669,7 @@ function refreshWeight() {
     ${Math.abs(diff) >= 2 ? `<span class="entry-preview-warn">${t("entry.preview.large")}</span>` : ""}</div>`;
 }
 function saveRecordFromPicker() {
+  if (activeEntryMode === "photo" && detectedWeights.length > 1 && weightSource !== "photo") return setStatus(lang("\u5019\u88DC\u3092\u9078\u3076\u304B\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Select a candidate or return to manual."), "error");
   if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
     setStatus(lang("kg\u5358\u4F4D\u3067\u518D\u5165\u529B\u3059\u308B\u304B\u3001\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Retry in kilograms or switch to manual entry."), "error");
     return;
@@ -7681,7 +7682,6 @@ function quickSaveRecord() {
   saveRecordWithWeight(quickWeight, "quick");
 }
 function saveRecordWithWeight(weight, source) {
-  if (activeEntryMode === "photo" && detectedWeights.length > 1 && source !== "photo") return setStatus(lang("\u5019\u88DC\u3092\u9078\u3076\u304B\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Select a candidate or return to manual."), "error");
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -10381,7 +10381,7 @@ function goalRows() {
   if (!rows.length) return rows;
   const base = s.goalMode === "maintain" ? s.goalWeight : s.goalBase;
   if (!base) return rows;
-  return [{ ...rows[0], wt: base }, ...rows];
+  return [{ ...rows[0], wt: base, synthetic: true }, ...rows];
 }
 function goalControls() {
   const s = state.settings;

@@ -381,7 +381,7 @@ export function calcGoalPrediction(records, goalWeight) {
 
   // Use last 14 days of data to calculate average daily change
   const cutoff = daysAgoStr(13);
-  const recent = records.filter((r) => r.dt >= cutoff);
+  const recent = records.filter((r) => !r.synthetic && r.dt >= cutoff);
   if (recent.length < 2) return { achieved: false, insufficient: true };
 
   const firstRecent = recent[0].wt;
@@ -2050,7 +2050,7 @@ export function calcGoalCountdown(records, goalWeight) {
   const pct = totalToLose !== 0 ? Math.max(0, Math.min(100, Math.round((lost / totalToLose) * 100))) : 0;
 
   // Estimate days remaining using last 14 records trend
-  const recent = sorted.slice(-14);
+  const recent = sorted.filter((r) => !r.synthetic).slice(-14);
   let etaDays = null;
   if (recent.length >= 3) {
     const daySpan = Math.max(1, Math.round((new Date(recent[recent.length - 1].dt + "T00:00:00") - new Date(recent[0].dt + "T00:00:00")) / 86400000));

@@ -127,3 +127,17 @@ it("validates imported BMI against the height on each record date",()=>{
   expect(plan.merge(false).map(r=>r.bmi)).toEqual([20.1,22.5]);
   expect(planImport([],rows,row(3).dt,0,170).bmiWarnings).toEqual([row(1).dt]);
 });
+it("uses a goal baseline for progress but not as an observation in forecasts",()=>{
+  vi.useFakeTimers().setSystemTime(new Date(2026,0,3,12));
+  try {
+  const base={...row(3),wt:70,synthetic:true};
+  const one=[base,{...row(3),wt:65}];
+  expect(logic.calcGoalProgress(one,60).percent).toBe(50);
+  expect(logic.calcGoalPrediction(one,60)).toEqual({achieved:false,insufficient:true});
+  const rows=[row(1),row(2),row(3)].map((r,i)=>({...r,wt:65-i/10}));
+  const based=[{...rows[0],wt:70,synthetic:true},...rows];
+  expect(logic.calcGoalPrediction(based,60).days).toBe(48);
+  expect(logic.calcGoalCountdown(based,60).etaDays).toBe(48);
+  expect(logic.calcGoalCountdown(based,60).pct).toBe(52);
+  } finally { vi.useRealTimers(); }
+});

@@ -2895,7 +2895,8 @@ function refreshWeight() {
 }
 
 function saveRecordFromPicker() {
-  // An unusable transcript only invalidates the voice entry; quick save has its own weight.
+  // Unresolved photo or voice input only blocks this entry; quick save has its own weight.
+  if(activeEntryMode==="photo"&&detectedWeights.length>1&&weightSource!=="photo")return setStatus(lang("候補を選ぶか手入力に切り替えてください。","Select a candidate or return to manual."),"error");
   if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
     setStatus(lang("kg単位で再入力するか、手入力に切り替えてください。","Retry in kilograms or switch to manual entry."), "error");
     return;
@@ -2912,7 +2913,6 @@ function quickSaveRecord() {
 
 
 function saveRecordWithWeight(weight, source) {
-  if(activeEntryMode==="photo"&&detectedWeights.length>1&&source!=="photo")return setStatus(lang("候補を選ぶか手入力に切り替えてください。","Select a candidate or return to manual."),"error");
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -5777,7 +5777,8 @@ function goalRows() {
   if (!rows.length) return rows;
   const base = s.goalMode === "maintain" ? s.goalWeight : s.goalBase;
   if (!base) return rows;
-  return [{ ...rows[0], wt: base }, ...rows];
+  // The baseline drives progress only. Forecasts skip rows marked as synthetic.
+  return [{ ...rows[0], wt: base, synthetic: true }, ...rows];
 }
 function goalControls() {
   const s = state.settings;
