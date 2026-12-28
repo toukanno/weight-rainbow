@@ -48,6 +48,15 @@ describe("calcWeeklyReport", () => {
     expect(r.prevAvg).toBeNull();
   });
 
+  it("gives a summary from a single record without a comparison", () => {
+    // The input-tab summary card relies on this: one record is enough to
+    // show the 7-day average, with no previous-week diff yet.
+    const r = calcWeeklyReport([rec("2026-12-26", 70)]);
+    expect(r.avg).toBe(70);
+    expect(r.diff).toBeNull();
+    expect(r.count).toBe(1);
+  });
+
   it("ignores invalid rows and does not mutate input order", () => {
     const records = [rec("2026-12-26", 70), { dt: "bad", wt: 1 }, rec("2026-12-25", 71)];
     const r = calcWeeklyReport(records);
