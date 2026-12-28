@@ -1,0 +1,47 @@
+name: Temporary Xcode 27 launch check
+on:
+  push:
+    branches: [claude/tmp-xcode27-check]
+permissions:
+  contents: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ref: main, runner: xcode-27, label: before-xcode27 }
+          - { ref: claude/uiscene-migration, runner: xcode-27, label: after-xcode27 }
+          - { ref: claude/uiscene-migration, runner: macos-26, label: after-xcode26 }
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: tools, persist-credentials: false }
+      - uses: actions/checkout@v7
+        with: { path: app, ref: "${{ matrix.ref }}", persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Prepare
+        working-directory: app
+        run: |
+          npm ci
+          npm run prepare:web
+          npx cap sync ios
+          git status --short; git diff -- ios/App/CapApp-SPM ios/App/App.xcodeproj
+          f=ios/App/App/SceneDelegate.swift
+          if [ -f $f ]; then
+            python3 - $f <<"P"
+          import sys
+          p=sys.argv[1]; s=open(p).read()
+          s=s.replace("bouncesZoom = true\n","bouncesZoom = true\n        NSLog(\"SCENECHECK zoom %f %@\", bridgeVC.webView?.scrollView.maximumZoomScale ?? -1, String(describing: type(of: bridgeVC)))\n",1)
+          open(p,"w").write(s)
+          P
+          fi
+      - name: Build and launch
+        working-directory: app
+        run: bash ../tools/launch.sh "${{ matrix.label }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.label }}", path: "${{ runner.temp }}/out" }
