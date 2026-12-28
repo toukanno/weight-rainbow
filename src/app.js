@@ -475,6 +475,7 @@ function render() {
           ${motivation ? `<p class="motivation-sm">${motivation}</p>` : ""}
           ${!state.records.length ? `<button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button>` : ""}
         </div>
+        ${renderWeeklySummaryCard()}
 
         <!-- Entry section -->
         <section class="panel">
@@ -986,6 +987,24 @@ function render() {
 
 
 const RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
+
+// Compact weekly-report summary on the default input tab, so the app's
+// signature view is visible before switching tabs. No records -> render
+// nothing and let the existing empty-state sample CTA stand alone.
+function renderWeeklySummaryCard() {
+  const report = calcWeeklyReport(state.records);
+  if (!report || report.avg === null) return "";
+  const diff = report.diff === null
+    ? t("weekly.noPrev")
+    : `${report.diff > 0 ? "+" : ""}${report.diff.toFixed(1)}kg`;
+  return `<button type="button" class="weekly-mini" data-action="goto-weekly">
+    <span class="weekly-mini-title">🌈 ${t("weekly.title")}（${report.startDate} – ${report.endDate}）</span>
+    <span>${t("weekly.avg")} <strong>${report.avg.toFixed(1)}kg</strong></span>
+    <span>${t("weekly.prevDiff")} <strong>${diff}</strong></span>
+    <span class="weekly-mini-open">${t("weekly.open")} ›</span>
+  </button>`;
+}
+
 function renderWeeklyReport() {
   const report = calcWeeklyReport(state.records);
   if (!report) {
@@ -2195,6 +2214,7 @@ function bindEvents() {
   app.querySelector('[data-action="enter-sample"]')?.addEventListener("click", enterSampleMode);
   app.querySelector('[data-action="exit-sample"]')?.addEventListener("click", exitSampleMode);
   app.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => { activeTab = "input"; render(); });
+  app.querySelector('[data-action="goto-weekly"]')?.addEventListener("click", () => { activeTab = "graph"; render(); window.scrollTo(0, 0); });
   app.querySelector('[data-action="save-profile"]')?.addEventListener("click", saveProfile);
   app.querySelector('[data-action="save-settings"]')?.addEventListener("click", saveSettings);
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecordFromPicker);

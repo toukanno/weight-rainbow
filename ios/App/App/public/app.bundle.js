@@ -3575,6 +3575,7 @@ var translations = {
     "weekly.weekday": "{day}\u306F\u5E73\u5747\u3088\u308A{dev}kg\u306E\u50BE\u5411\u304C\u3042\u308A\u307E\u3059",
     "weekly.tag": "#{tag}\u306E\u7FCC\u65E5\u306F\u5E73\u5747{change}kg\u306E\u5909\u5316\u304C\u898B\u3089\u308C\u307E\u3059\uFF08\u95A2\u9023\u306E\u76EE\u5B89\u3067\u3001\u539F\u56E0\u3092\u793A\u3059\u3082\u306E\u3067\u306F\u3042\u308A\u307E\u305B\u3093\uFF09",
     "weekly.empty": "\u8A18\u9332\u3092\u59CB\u3081\u308B\u3068\u3001\u3053\u3053\u306B\u9031\u6B21\u30EC\u30DD\u30FC\u30C8\u304C\u80B2\u3061\u307E\u3059",
+    "weekly.open": "\u9031\u6B21\u30EC\u30DD\u30FC\u30C8\u3092\u898B\u308B",
     "welcome.title": "\u58F0\u3067\u8A18\u9332\u3001\u8272\u3067\u898B\u308B\u9031\u6B21\u30EC\u30DD\u30FC\u30C8",
     "welcome.body": "\u6BCE\u65E5\u306E\u4F53\u91CD\u306E\u4E0A\u4E0B\u306B\u4E00\u559C\u4E00\u6182\u3057\u306A\u3044\u305F\u3081\u306E\u8A18\u9332\u30A2\u30D7\u30EA\u3067\u3059\u3002\u4F53\u91CD\u8A08\u306E\u524D\u3067\u58F0\u306B\u51FA\u3057\u3066\u8A18\u9332\u3057\u30017\u65E5\u5E73\u5747\u3068\u8272\u306E\u30EA\u30DC\u30F3\u3067\u4ECA\u9031\u306E\u50BE\u5411\u3092\u8AAD\u307F\u307E\u3059\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u306A\u3057\u30FB\u5E83\u544A\u306A\u3057\u3001\u30C7\u30FC\u30BF\u306F\u3053\u306E\u7AEF\u672B\u5185\u3060\u3051\u306B\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002",
     "welcome.sample": "\u30B5\u30F3\u30D7\u30EB\u3067\u898B\u308B",
@@ -4255,6 +4256,7 @@ var translations = {
     "weekly.weekday": "{day} tends to sit {dev}kg from your overall average",
     "weekly.tag": "Days after #{tag} average {change}kg change (an association, not a cause)",
     "weekly.empty": "Start recording and your weekly report will grow here",
+    "weekly.open": "See weekly report",
     "welcome.title": "Voice log, weekly rainbow view",
     "welcome.body": "Stop reacting to daily ups and downs. Say your weight on the scale, then read your week as a color ribbon around your 7-day average. No account, no ads \u2014 data stays on this device.",
     "welcome.sample": "View sample",
@@ -25108,6 +25110,7 @@ function render() {
           ${motivation ? `<p class="motivation-sm">${motivation}</p>` : ""}
           ${!state.records.length ? `<button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button>` : ""}
         </div>
+        ${renderWeeklySummaryCard()}
 
         <!-- Entry section -->
         <section class="panel">
@@ -25603,6 +25606,17 @@ function render() {
   }
 }
 var RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
+function renderWeeklySummaryCard() {
+  const report = calcWeeklyReport(state.records);
+  if (!report || report.avg === null) return "";
+  const diff = report.diff === null ? t("weekly.noPrev") : `${report.diff > 0 ? "+" : ""}${report.diff.toFixed(1)}kg`;
+  return `<button type="button" class="weekly-mini" data-action="goto-weekly">
+    <span class="weekly-mini-title">\u{1F308} ${t("weekly.title")}\uFF08${report.startDate} \u2013 ${report.endDate}\uFF09</span>
+    <span>${t("weekly.avg")} <strong>${report.avg.toFixed(1)}kg</strong></span>
+    <span>${t("weekly.prevDiff")} <strong>${diff}</strong></span>
+    <span class="weekly-mini-open">${t("weekly.open")} \u203A</span>
+  </button>`;
+}
 function renderWeeklyReport() {
   const report = calcWeeklyReport(state.records);
   if (!report) {
@@ -26698,6 +26712,11 @@ function bindEvents() {
   app.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => {
     activeTab = "input";
     render();
+  });
+  app.querySelector('[data-action="goto-weekly"]')?.addEventListener("click", () => {
+    activeTab = "graph";
+    render();
+    window.scrollTo(0, 0);
   });
   app.querySelector('[data-action="save-profile"]')?.addEventListener("click", saveProfile);
   app.querySelector('[data-action="save-settings"]')?.addEventListener("click", saveSettings);
