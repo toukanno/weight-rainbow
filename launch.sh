@@ -22,7 +22,7 @@ bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist
 /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest' "$app/Info.plist"
 running() { xcrun simctl spawn "$udid" launchctl list | grep -F "UIKitApplication:$bundle"; }
 xcrun simctl install "$udid" "$app"
-xcrun simctl launch "$udid" "$bundle"; sleep 20
+xcrun simctl launch --terminate-running-process --stdout="$out/$label.out" --stderr="$out/$label.err" "$udid" "$bundle"; sleep 20
 if running; then a=yes; else a=no; fi
 xcrun simctl io "$udid" screenshot "$out/$label-1-launch.png"
 xcrun simctl launch "$udid" com.apple.Preferences; sleep 5
@@ -31,6 +31,9 @@ if running; then b=yes; else b=no; fi
 xcrun simctl io "$udid" screenshot "$out/$label-2-return.png"
 xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate 'process == "App"' > "$out/$label.log" 2>&1
 grep -E 'SCENECHECK|⚡️|UIScene|scene life|Terminating|fault' "$out/$label.log" | head -60
+echo "--- app output"; cat "$out/$label.out" "$out/$label.err" | grep -vE 'com.apple' | cut -c1-300 | head -60
+for n in 1-launch 2-return; do sips -Z 480 -s format jpeg -s formatOptions 40 "$out/$label-$n.png" --out "$out/$n.jpg" >/dev/null; echo "SHOT $n $(base64 -i "$out/$n.jpg" | tr -d '\n')"; done
+ls ~/Library/Logs/DiagnosticReports | tail -5; cat ~/Library/Logs/DiagnosticReports/App-*.ips 2>/dev/null | grep -iE '"termination"|"asi"|scene' | cut -c1-400 | head
 echo "RESULT $label running_after_launch=$a running_after_return=$b"
 echo "RESULT $label running_after_launch=$a running_after_return=$b" >> "$GITHUB_STEP_SUMMARY"
 [ "$a$b" = yesyes ]

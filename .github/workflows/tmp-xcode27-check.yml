@@ -12,7 +12,6 @@ jobs:
         include:
           - { ref: main, runner: xcode-27, label: before-xcode27 }
           - { ref: claude/uiscene-migration, runner: xcode-27, label: after-xcode27 }
-          - { ref: claude/uiscene-migration, runner: macos-26, label: after-xcode26 }
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
