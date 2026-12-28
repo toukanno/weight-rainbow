@@ -3,7 +3,7 @@ import { reportTables,periodComparison,stableRanges } from "./reports.js";
 import { restAdjusted, shift, daysBetween, monday, avg, tagsOf, groups, aggregate, refine, bulkChange, revision, splitHistory } from "./review.js";
 import { upcoming, usesSlots, configureReminder, verifyReminders } from "./reminder.js";
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { inspectBackup, backupPayload, indexHistory, historyPage, selectHistory, inspectHistory, planImport, storeChanges } from "./history.js";
+import { inspectBackup, backupPayload, indexHistory, historyPage, selectHistory, inspectHistory, planImport, restorableSettings, mergeSettings, storeChanges } from "./history.js";
 import { Capacitor } from "@capacitor/core";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import {
@@ -3462,6 +3462,11 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
     if (["ja","en"].includes(settings.language)) options.language = settings.language;
     if (["compact","detailed"].includes(settings.chartStyle)) options.chartStyle = settings.chartStyle;
   }
+  const extras = restorableSettings(settings, todayLocal());
+  const extraLabels = {
+    goal:lang("目標（開始日・基準体重・履歴・中間目標を含む）","Goal, including baseline, history and milestones"),
+    weekNotes:lang("週メモ","Week notes"),heights:lang("日付別の身長","Height by date"),events7:lang("出来事の縦線","Event markers"),
+  };
   const labels = {goalWeight:t("goal.title"), theme:t("settings.theme"), language:t("settings.language"), chartStyle:t("settings.chartStyle")};
   const choice = (key, label) => `<label class="replace-option"><input type="checkbox" name="${key}">${escapeAttr(label)}</label>`;
   const warning = [...errors.slice(0,5).map(error => error.split(' "')[0]),
@@ -3469,7 +3474,7 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
   const profileFields = restored ? Object.keys(restored).filter(key => profile[key] != null && profile[key] !== "") : [];
   const profileLabels = {name:t("profile.name"),heightCm:t("profile.height"),age:t("profile.age"),gender:t("profile.gender")};
   const repeated = [...plan.variants].filter(([,list])=>list.length>1);
-  if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length)
+  if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length && !Object.keys(extras).length)
     return setStatus(t("import.empty") + " " + warning, "error");
   const summary = t("import.preview").replace("{new}", plan.added)
     .replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
@@ -3501,13 +3506,16 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
     ${profileFields.length ? `<details><summary>${lang("個別に復元（上の一括選択を外す）","Restore individual fields (leave full restore off)")}</summary>
       ${profileFields.map(key=>choice("field-"+key,profileLabels[key]+" → "+restored[key])).join("")}</details>` : ""}
     ${Object.keys(options).map(key => choice(key, labels[key] + " → " + (options[key] ?? "—"))).join("")}
+    ${Object.keys(extras).map(key => choice("extra-"+key, extraLabels[key] + (key === "goal" ? "" : " · " + (Array.isArray(extras[key]) ? extras[key] : Object.keys(extras[key])).length + lang("件","")))).join("")}
     ${settings ? `<p class="helper">${lang("通知設定は変更しません。","Notification settings stay unchanged.")}</p>` : ""}
   `, t("import.button"), fields => {
     if (session !== importSession || original !== state.records) return lang("履歴が変わりました。再度読み込んでください。","History changed. Please import again.");
     const replace = fields.has("replace");
     const count = plan.added + (replace ? plan.duplicates : 0);
     const selected = Object.entries(options).filter(([key]) => fields.has(key));
-    const next = selected.length ? {...state.settings, ...Object.fromEntries(selected)} : null;
+    const restoredExtras = Object.fromEntries(Object.entries(extras).filter(([key]) => fields.has("extra-"+key)));
+    const next = selected.length || Object.keys(restoredExtras).length ? {...state.settings, ...Object.fromEntries(selected),
+      ...(restoredExtras.goal && "goalWeight" in options ? {goalWeight:options.goalWeight} : {}), ...mergeSettings(state.settings, restoredExtras)} : null;
     const parts = profileFields.filter(key=>fields.has("field-"+key));
     const chosen = fields.has("profile") ? restored : parts.length ? {...state.profile,...Object.fromEntries(parts.map(k=>[k,restored[k]]))} : null;
     const selections = new Map(repeated.map(([date])=>[date, Number(fields.get(date))]));

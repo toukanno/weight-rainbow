@@ -219,3 +219,50 @@ export function inspectBackup(data) {
   const span = recordSpan(data.records);
   return Object.keys(span).every(key=>data[key] === span[key]) ? "ok" : "mismatch";
 }
+
+// User-written settings in a full backup. Each value is checked before it is offered for restore.
+export function restorableSettings(settings, today) {
+  const result = {};
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return result;
+  const day = value => typeof value === "string" && isValidISODate(value) && value <= today;
+  const weight = value => Number.isFinite(value) && validateWeight(value).valid;
+  const text = (value, max) => typeof value === "string" && value.trim() ? Array.from(value.trim()).slice(0, max).join("") : "";
+  const list = key => (Array.isArray(settings[key]) ? settings[key] : []).filter(item => item && typeof item === "object");
+  const notes = settings.weekNotes;
+  if (notes && typeof notes === "object" && !Array.isArray(notes)) {
+    const valid = Object.entries(notes).filter(([dt, note]) => day(dt) && text(note, 400)).map(([dt, note]) => [dt, text(note, 400)]);
+    if (valid.length) result.weekNotes = Object.fromEntries(valid);
+  }
+  const heights = list("heights").filter(item => day(item.dt) && Number(item.cm) >= 80 && Number(item.cm) <= 250)
+    .map(item => ({dt: item.dt, cm: String(Number(item.cm))}));
+  if (heights.length) result.heights = heights;
+  const events7 = list("events7").filter(item => day(item.dt) && text(item.name, 24)).map(item => ({dt: item.dt, name: text(item.name, 24)}));
+  if (events7.length) result.events7 = events7;
+  const goal = {
+    goalStart: day(settings.goalStart) ? settings.goalStart : "",
+    goalMode: ["loss", "maintain", "gain"].includes(settings.goalMode) ? settings.goalMode : "",
+    goalBase: weight(settings.goalBase) ? settings.goalBase : null,
+    pausedGoal: weight(settings.pausedGoal) ? settings.pausedGoal : null,
+    goalHistory: list("goalHistory").filter(item => day(item.start) && day(item.end) && weight(item.target))
+      .map(({start, end, target, reached}) => ({start, end, target, ...(day(reached) ? {reached} : {})})),
+    goalSteps: list("goalSteps").filter(item => text(item.name, 24) && [item.wt, item.start, item.target].every(weight))
+      .map(item => ({name: text(item.name, 24), wt: item.wt, start: item.start, target: item.target, date: day(item.date) ? item.date : ""})),
+  };
+  if (Object.values(goal).some(value => Array.isArray(value) ? value.length : value)) result.goal = goal;
+  return result;
+}
+
+// Local entries stay; the backup wins where both have the same date.
+export function mergeSettings(current, chosen) {
+  const next = {};
+  const unique = items => [...new Map(items.map(item => [JSON.stringify(item), item])).values()];
+  if (chosen.weekNotes) next.weekNotes = {...current.weekNotes, ...chosen.weekNotes};
+  if (chosen.heights) next.heights = [...new Map([...(current.heights || []), ...chosen.heights].map(item => [item.dt, item])).values()]
+    .sort((a, b) => a.dt.localeCompare(b.dt));
+  if (chosen.events7) next.events7 = unique([...(current.events7 || []), ...chosen.events7]);
+  if (chosen.goal) Object.assign(next, chosen.goal, {
+    goalHistory: unique([...chosen.goal.goalHistory, ...(current.goalHistory || [])]),
+    goalSteps: unique([...(current.goalSteps || []), ...chosen.goal.goalSteps]),
+  });
+  return next;
+}

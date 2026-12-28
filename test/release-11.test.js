@@ -1,6 +1,6 @@
 import {expect, it, vi} from "vitest";
 import * as logic from "../src/logic.js";
-import {inspectHistory, planImport} from "../src/history.js";
+import {backupPayload, inspectHistory, mergeSettings, planImport, restorableSettings} from "../src/history.js";
 import {configureReminder} from "../src/reminder.js";
 
 const row = (day, wt = 60) => ({dt:"2026-01-" + String(day).padStart(2,"0"), wt});
@@ -140,4 +140,21 @@ it("uses a goal baseline for progress but not as an observation in forecasts",()
   expect(logic.calcGoalCountdown(based,60).etaDays).toBe(48);
   expect(logic.calcGoalCountdown(based,60).pct).toBe(52);
   } finally { vi.useRealTimers(); }
+});
+it("round-trips user-written settings through a full backup",()=>{
+  const settings={goalWeight:60,goalStart:row(1).dt,goalMode:"loss",goalBase:70,pausedGoal:null,
+    goalHistory:[{start:row(1).dt,end:row(2).dt,target:62,reached:row(2).dt}],
+    goalSteps:[{name:"half",wt:65,start:70,target:60,date:row(1).dt}],
+    weekNotes:{[row(1).dt]:"note"},heights:[{dt:row(1).dt,cm:"180"}],events7:[{dt:row(2).dt,name:"trip"}]};
+  const payload=JSON.parse(JSON.stringify(backupPayload({records:[row(1)],profile:{},settings},"all")));
+  const {goalWeight,...rest}=settings;
+  expect(mergeSettings({},restorableSettings(payload.settings,row(3).dt))).toEqual(rest);
+});
+it("rejects malformed settings and keeps local entries on restore",()=>{
+  expect(restorableSettings(null,row(3).dt)).toEqual({});
+  expect(restorableSettings({weekNotes:{bad:"x",[row(9).dt]:"future",[row(1).dt]:4},heights:[null,{dt:row(1).dt,cm:9}],
+    events7:"x",goalBase:"70",goalMode:"other",goalHistory:[{start:"<b>",end:row(1).dt,target:60}]},row(3).dt)).toEqual({});
+  const merged=mergeSettings({weekNotes:{[row(1).dt]:"local"},heights:[{dt:row(1).dt,cm:"170"}]},
+    {weekNotes:{[row(2).dt]:"backup"},heights:[{dt:row(1).dt,cm:"171"}]});
+  expect(merged).toEqual({weekNotes:{[row(1).dt]:"local",[row(2).dt]:"backup"},heights:[{dt:row(1).dt,cm:"171"}]});
 });

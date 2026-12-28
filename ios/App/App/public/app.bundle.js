@@ -3354,6 +3354,45 @@ function inspectBackup(data) {
   const span = recordSpan(data.records);
   return Object.keys(span).every((key) => data[key] === span[key]) ? "ok" : "mismatch";
 }
+function restorableSettings(settings, today) {
+  const result = {};
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return result;
+  const day = (value) => typeof value === "string" && isValidISODate(value) && value <= today;
+  const weight = (value) => Number.isFinite(value) && validateWeight(value).valid;
+  const text = (value, max) => typeof value === "string" && value.trim() ? Array.from(value.trim()).slice(0, max).join("") : "";
+  const list = (key) => (Array.isArray(settings[key]) ? settings[key] : []).filter((item) => item && typeof item === "object");
+  const notes = settings.weekNotes;
+  if (notes && typeof notes === "object" && !Array.isArray(notes)) {
+    const valid = Object.entries(notes).filter(([dt, note]) => day(dt) && text(note, 400)).map(([dt, note]) => [dt, text(note, 400)]);
+    if (valid.length) result.weekNotes = Object.fromEntries(valid);
+  }
+  const heights = list("heights").filter((item) => day(item.dt) && Number(item.cm) >= 80 && Number(item.cm) <= 250).map((item) => ({ dt: item.dt, cm: String(Number(item.cm)) }));
+  if (heights.length) result.heights = heights;
+  const events7 = list("events7").filter((item) => day(item.dt) && text(item.name, 24)).map((item) => ({ dt: item.dt, name: text(item.name, 24) }));
+  if (events7.length) result.events7 = events7;
+  const goal = {
+    goalStart: day(settings.goalStart) ? settings.goalStart : "",
+    goalMode: ["loss", "maintain", "gain"].includes(settings.goalMode) ? settings.goalMode : "",
+    goalBase: weight(settings.goalBase) ? settings.goalBase : null,
+    pausedGoal: weight(settings.pausedGoal) ? settings.pausedGoal : null,
+    goalHistory: list("goalHistory").filter((item) => day(item.start) && day(item.end) && weight(item.target)).map(({ start, end, target, reached }) => ({ start, end, target, ...day(reached) ? { reached } : {} })),
+    goalSteps: list("goalSteps").filter((item) => text(item.name, 24) && [item.wt, item.start, item.target].every(weight)).map((item) => ({ name: text(item.name, 24), wt: item.wt, start: item.start, target: item.target, date: day(item.date) ? item.date : "" }))
+  };
+  if (Object.values(goal).some((value) => Array.isArray(value) ? value.length : value)) result.goal = goal;
+  return result;
+}
+function mergeSettings(current, chosen) {
+  const next = {};
+  const unique = (items) => [...new Map(items.map((item) => [JSON.stringify(item), item])).values()];
+  if (chosen.weekNotes) next.weekNotes = { ...current.weekNotes, ...chosen.weekNotes };
+  if (chosen.heights) next.heights = [...new Map([...current.heights || [], ...chosen.heights].map((item) => [item.dt, item])).values()].sort((a, b) => a.dt.localeCompare(b.dt));
+  if (chosen.events7) next.events7 = unique([...current.events7 || [], ...chosen.events7]);
+  if (chosen.goal) Object.assign(next, chosen.goal, {
+    goalHistory: unique([...chosen.goal.goalHistory, ...current.goalHistory || []]),
+    goalSteps: unique([...current.goalSteps || [], ...chosen.goal.goalSteps])
+  });
+  return next;
+}
 
 // src/app.js
 init_dist();
@@ -8243,6 +8282,13 @@ function previewImport(rows, errors = [], profile, settings, format = "JSON", al
     if (["ja", "en"].includes(settings.language)) options.language = settings.language;
     if (["compact", "detailed"].includes(settings.chartStyle)) options.chartStyle = settings.chartStyle;
   }
+  const extras = restorableSettings(settings, todayLocal());
+  const extraLabels = {
+    goal: lang("\u76EE\u6A19\uFF08\u958B\u59CB\u65E5\u30FB\u57FA\u6E96\u4F53\u91CD\u30FB\u5C65\u6B74\u30FB\u4E2D\u9593\u76EE\u6A19\u3092\u542B\u3080\uFF09", "Goal, including baseline, history and milestones"),
+    weekNotes: lang("\u9031\u30E1\u30E2", "Week notes"),
+    heights: lang("\u65E5\u4ED8\u5225\u306E\u8EAB\u9577", "Height by date"),
+    events7: lang("\u51FA\u6765\u4E8B\u306E\u7E26\u7DDA", "Event markers")
+  };
   const labels = { goalWeight: t("goal.title"), theme: t("settings.theme"), language: t("settings.language"), chartStyle: t("settings.chartStyle") };
   const choice = (key, label) => `<label class="replace-option"><input type="checkbox" name="${key}">${escapeAttr(label)}</label>`;
   const warning = [
@@ -8252,7 +8298,7 @@ function previewImport(rows, errors = [], profile, settings, format = "JSON", al
   const profileFields = restored ? Object.keys(restored).filter((key) => profile[key] != null && profile[key] !== "") : [];
   const profileLabels = { name: t("profile.name"), heightCm: t("profile.height"), age: t("profile.age"), gender: t("profile.gender") };
   const repeated = [...plan.variants].filter(([, list]) => list.length > 1);
-  if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length)
+  if (!plan.added && !plan.duplicates && !restored && !Object.keys(options).length && !Object.keys(extras).length)
     return setStatus(t("import.empty") + " " + warning, "error");
   const summary = t("import.preview").replace("{new}", plan.added).replace("{same}", plan.duplicates).replace("{skip}", plan.skipped);
   const local = new Map(state.records.map((r) => [r.dt, r]));
@@ -8283,13 +8329,20 @@ function previewImport(rows, errors = [], profile, settings, format = "JSON", al
     ${profileFields.length ? `<details><summary>${lang("\u500B\u5225\u306B\u5FA9\u5143\uFF08\u4E0A\u306E\u4E00\u62EC\u9078\u629E\u3092\u5916\u3059\uFF09", "Restore individual fields (leave full restore off)")}</summary>
       ${profileFields.map((key) => choice("field-" + key, profileLabels[key] + " \u2192 " + restored[key])).join("")}</details>` : ""}
     ${Object.keys(options).map((key) => choice(key, labels[key] + " \u2192 " + (options[key] ?? "\u2014"))).join("")}
+    ${Object.keys(extras).map((key) => choice("extra-" + key, extraLabels[key] + (key === "goal" ? "" : " \xB7 " + (Array.isArray(extras[key]) ? extras[key] : Object.keys(extras[key])).length + lang("\u4EF6", "")))).join("")}
     ${settings ? `<p class="helper">${lang("\u901A\u77E5\u8A2D\u5B9A\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002", "Notification settings stay unchanged.")}</p>` : ""}
   `, t("import.button"), (fields) => {
     if (session !== importSession || original !== state.records) return lang("\u5C65\u6B74\u304C\u5909\u308F\u308A\u307E\u3057\u305F\u3002\u518D\u5EA6\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002", "History changed. Please import again.");
     const replace = fields.has("replace");
     const count = plan.added + (replace ? plan.duplicates : 0);
     const selected = Object.entries(options).filter(([key]) => fields.has(key));
-    const next = selected.length ? { ...state.settings, ...Object.fromEntries(selected) } : null;
+    const restoredExtras = Object.fromEntries(Object.entries(extras).filter(([key]) => fields.has("extra-" + key)));
+    const next = selected.length || Object.keys(restoredExtras).length ? {
+      ...state.settings,
+      ...Object.fromEntries(selected),
+      ...restoredExtras.goal && "goalWeight" in options ? { goalWeight: options.goalWeight } : {},
+      ...mergeSettings(state.settings, restoredExtras)
+    } : null;
     const parts = profileFields.filter((key) => fields.has("field-" + key));
     const chosen = fields.has("profile") ? restored : parts.length ? { ...state.profile, ...Object.fromEntries(parts.map((k) => [k, restored[k]])) } : null;
     const selections = new Map(repeated.map(([date]) => [date, Number(fields.get(date))]));

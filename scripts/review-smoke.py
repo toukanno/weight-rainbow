@@ -173,16 +173,21 @@ with sync_playwright() as browser:
     today=dates[-1]
     backup=dict(records=[dict(dt=dates[0],wt=65,bmi=20.1),dict(dt=today,wt=65,bmi=22.5)],
         profile=dict(name="",heightCm=170,age="",gender="unspecified"),
-        settings=dict(heights=[dict(dt="2000-01-01",cm="180"),dict(dt=today,cm="170")]))
+        settings=dict(heights=[dict(dt="2000-01-01",cm="180"),dict(dt=today,cm="170")],
+            goalWeight=60,goalBase=70,goalStart=dates[0],goalMode="loss",weekNotes={dates[0]:"week note"},events7=[dict(dt=dates[1],name="trip")]))
     voice.evaluate("document.querySelector('[data-tab=settings]').click()")
     voice.set_input_files("#importInput",dict(name="backup.json",mimeType="application/json",buffer=json.dumps(backup).encode()))
     voice.wait_for_selector("dialog #backupBefore")
     voice.evaluate("""day=>{
       document.querySelector('dialog [name=replace]').checked=true;
+      for(const key of ['goal','weekNotes','heights','events7'])document.querySelector('dialog [name=extra-'+key+']').checked=true;
       document.querySelector('dialog [type=submit]').click();
       const saved=JSON.parse(localStorage.getItem('weightRainbow.records'));
       const bmi=saved.find(r=>r.dt===day)?.bmi;
       if(bmi!==20.1)throw Error('dated height BMI: '+bmi);
+      const s=JSON.parse(localStorage.getItem('weightRainbow.settings'));
+      if(s.goalWeight!==60||s.goalBase!==70||s.goalStart!==day||s.weekNotes[day]!=='week note'||s.heights.length!==2||s.events7[0].name!=='trip')
+        throw Error('restored settings: '+JSON.stringify(s));
       if(saved.at(-1).bmi!==22.5)throw Error('current height BMI: '+saved.at(-1).bmi);
     }""",dates[0])
     voice.evaluate("""()=>{
