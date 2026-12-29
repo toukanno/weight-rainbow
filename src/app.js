@@ -44,6 +44,7 @@ import {
   detectMilestone,
   csvEscape,
   parseCSVImport,
+  wellFormed,
   calcBodyFatStats,
   calcDaysSinceLastRecord,
   calcTrendForecast,
@@ -5843,7 +5844,7 @@ function exportTable(records) {
   const rows = ordered.map((r) =>
     fields.map((k) => {
       if (k === "date" && japanese) return r.dt.replace("-", "年").replace("-", "月") + "日";
-      return r[keys[k]] ?? (k === "source" ? "manual" : "");
+      return wellFormed(r[keys[k]] ?? (k === "source" ? "manual" : ""));
     })
   );
   return { rows, headers, fields };

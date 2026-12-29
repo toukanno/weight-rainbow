@@ -565,6 +565,12 @@ export function limitNote(text) {
   return String(text ?? "").slice(0, 100).replace(/[\uD800-\uDBFF]$/, "");
 }
 
+// 1.0 could store half an emoji at the 100-character limit. A lone surrogate
+// makes the whole workbook unreadable, so drop it when writing files.
+export function wellFormed(value) {
+  return typeof value === "string" ? value.replace(/\p{Surrogate}/gu, "") : value;
+}
+
 export function toggleNoteTag(note, tag) {
   const tagStr = `#${tag}`;
   const current = String(note || "").trim();

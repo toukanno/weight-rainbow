@@ -1175,6 +1175,9 @@ var NOTE_TAGS = ["exercise", "diet", "cheatday", "sick", "travel", "stress", "sl
 function limitNote(text) {
   return String(text ?? "").slice(0, 100).replace(/[\uD800-\uDBFF]$/, "");
 }
+function wellFormed(value) {
+  return typeof value === "string" ? value.replace(new RegExp("\\p{Surrogate}", "gu"), "") : value;
+}
 function toggleNoteTag(note, tag) {
   const tagStr = `#${tag}`;
   const current = String(note || "").trim();
@@ -10651,7 +10654,7 @@ function exportTable(records) {
   const rows = ordered.map(
     (r) => fields.map((k) => {
       if (k === "date" && japanese) return r.dt.replace("-", "\u5E74").replace("-", "\u6708") + "\u65E5";
-      return r[keys[k]] ?? (k === "source" ? "manual" : "");
+      return wellFormed(r[keys[k]] ?? (k === "source" ? "manual" : ""));
     })
   );
   return { rows, headers, fields };
