@@ -25,7 +25,28 @@ describe("iOS scene life cycle", () => {
     expect(scene).not.toContain("rootViewController =");
     expect(scene).toContain("maximumZoomScale = 3.0");
     // UIKit no longer sets a window on the app delegate, so code there would do nothing.
-    expect(read("ios/App/App/AppDelegate.swift")).not.toMatch(/\bwindow\b/);
+    expect(read("ios/App/App/AppDelegate.swift")).not.toMatch(/\bvar window\b/);
+  });
+
+  // With scenes UIKit silently stops calling these on the app delegate: the build still passes,
+  // but the screen lock, the privacy cover and the widget's link would stop working.
+  it("drives the lock, the cover and the widget link from the scene", () => {
+    const app = read("ios/App/App/AppDelegate.swift");
+    const scene = read("ios/App/App/SceneDelegate.swift");
+    expect(app).not.toMatch(/func application(WillResignActive|DidEnterBackground|WillEnterForeground|DidBecomeActive)\b/);
+    expect(app).not.toMatch(/open url: URL|continue userActivity/);
+    for (const [callback, target] of [
+      ["sceneWillResignActive(_ scene: UIScene)", "sceneWillResignActive()"],
+      ["sceneDidEnterBackground(_ scene: UIScene)", "sceneEnteredBackground()"],
+      ["sceneDidBecomeActive(_ scene: UIScene)", "sceneBecameActive()"],
+    ]) {
+      expect(scene).toContain(`func ${callback} { app?.${target} }`);
+      expect(app).toContain(`func ${target}`);
+    }
+    expect(scene).toContain("app?.sceneDidConnect(window)");
+    // Cold start and an app that is already running get the link in different places.
+    expect(scene).toContain("connectionOptions.urlContexts.contains");
+    expect(scene.match(/app\?\.requestEntry\(\)/g)).toHaveLength(2);
   });
 
   it("links the same Capacitor version as npm installs", () => {

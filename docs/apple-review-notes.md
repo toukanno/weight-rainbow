@@ -3,12 +3,12 @@
 ## App positioning
 - The app is a local-first weight tracker for wellness use.
 - BMI and trend charts are reference information only and are not presented as medical diagnosis or treatment advice.
-- Personal information handled by the UI is limited to name, height, weight, age, and gender.
+- Local data includes nickname, height, age, gender, weight, measurement date, creation time, optional body fat percentage, BMI, notes and tags, entry method, photo filename, goal, language, theme, chart style and reminder preferences. Users can export data to a destination they select. Backups do not include the photo or audio.
 
 ## Permission copy candidates
 - Photo library / camera: "体重計の写真を読み込み、体重入力を補助するために使用します。画像は端末外へ送信されません。"
 - Microphone: "音声で体重を入力するためにマイクを使用します。音声データは端末外へ送信されません。"
-- Speech recognition if native wrapper is added: "音声から体重の数値を読み取るために音声認識を使用します。認識結果は端末内の入力補助にのみ使います。"
+- On-device speech recognition: "音声から体重の数値を読み取るために音声認識を使用します。認識結果は端末内の入力補助にのみ使います。"
 
 ## Current native implementation status
 - Capacitor iOS wrapper is present in `ios/App`.
@@ -18,7 +18,8 @@
 - Voice input on iOS uses a local Capacitor plugin implementation under `ios/App/App/Plugins/SpeechRecognition`.
 
 ## Review-sensitive areas
-- Privacy: current implementation stores data in `localStorage` only and has no external API calls.
+- Privacy: the iOS app stores records in localStorage. In airplane mode, enter a weight, save, then reopen Records. No app account or server is needed. Recognition requires an available on-device language model. The browser edition can use a browser-managed remote speech service.
+- A user can explicitly share a file or graph via the system sheet, open a support link, or select a cloud photo or backup. These actions can use the network through the selected service.
 - Ads: current repository contains only an ad placeholder UI. No ad SDK or tracking is included yet.
 - Tracking: ATT is not required in the current build. Re-evaluate before integrating any ad network SDK.
 - Medical claims: keep the disclaimer visible near BMI and avoid language that implies diagnosis, treatment, or clinical accuracy.

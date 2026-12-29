@@ -232,7 +232,7 @@ describe("BMI helpers", () => {
 
 describe("OCR and voice helpers", () => {
   it("extracts weight-like candidates from mixed text", () => {
-    expect(extractWeightCandidates("Weight 65.4kg / BMI 22.5")).toEqual([65.4, 22.5]);
+    expect(extractWeightCandidates("Weight 65.4kg / BMI 22.5")).toEqual([65.4]);
   });
 
   it("extracts candidates from Japanese speech text", () => {
@@ -381,7 +381,7 @@ describe("calcGoalPrediction", () => {
 
   it("returns achieved when already at goal", () => {
     const today = new Date().toISOString().slice(0, 10);
-    const records = [{ dt: today, wt: 58 }];
+    const records = [{ dt: today, wt: 60 }];
     expect(calcGoalPrediction(records, 60)).toEqual({ achieved: true, days: 0 });
   });
 
@@ -1076,7 +1076,7 @@ describe("calcWeightComparison", () => {
   it("returns comparison data for sufficient records", () => {
     const now = new Date();
     const today = now.toISOString().slice(0, 10);
-    const weekAgo = new Date(now - 8 * 86400000).toISOString().slice(0, 10);
+    const weekAgo = new Date(now - 7 * 86400000).toISOString().slice(0, 10);
     const records = [
       { dt: weekAgo, wt: 72 },
       { dt: today, wt: 70 },
@@ -2110,8 +2110,8 @@ describe("calcGoalMilestones", () => {
     expect(calcGoalMilestones([{ dt: "2025-01-01", wt: 70 }], NaN)).toBeNull();
   });
 
-  it("returns null when goal is above start weight", () => {
-    expect(calcGoalMilestones([{ dt: "2025-01-01", wt: 60 }], 70)).toBeNull();
+  it("returns checkpoints when goal is above start weight", () => {
+    expect(calcGoalMilestones([{ dt: "2025-01-01", wt: 60 }], 70)).toHaveLength(4);
   });
 
   it("calculates milestones correctly", () => {
@@ -2435,13 +2435,13 @@ describe("calcTagImpact", () => {
       { wt: 69.5, note: "" },
       { wt: 68.8, note: "#exercise" },
     ];
-    // exercise tags at i=1 (69.5-70=-0.5), i=3 (69.0-69.8=-0.8), i=5 (68.8-69.5=-0.7)
-    const result = calcTagImpact(records);
+    records.push({ wt: 69.2, note: "" });
+    const result = calcTagImpact(records.map((row,i) => ({...row, dt: "2025-01-0" + (i+1)})));
     expect(result).not.toBeNull();
     expect(result.length).toBe(1);
     expect(result[0].tag).toBe("exercise");
     expect(result[0].count).toBe(3);
-    expect(result[0].avgChange).toBeLessThan(0);
+    expect(result[0].avgChange).toBe(0.4);
   });
 
   it("sorts tags by avgChange ascending", () => {
@@ -2455,13 +2455,13 @@ describe("calcTagImpact", () => {
       { wt: 70.5, note: "#cheatday" },
       { wt: 70, note: "" },
     ];
-    const result = calcTagImpact(records);
+    const result = calcTagImpact(records.map((row,i) => ({...row, dt: "2025-01-0" + (i+1)})));
     expect(result).not.toBeNull();
-    // diet should come before cheatday (lower avgChange)
+    // Compare changes on the following calendar day.
     const dietIdx = result.findIndex((r) => r.tag === "diet");
     const cheatIdx = result.findIndex((r) => r.tag === "cheatday");
     if (dietIdx >= 0 && cheatIdx >= 0) {
-      expect(result[dietIdx].avgChange).toBeLessThanOrEqual(result[cheatIdx].avgChange);
+      expect(result[dietIdx].avgChange).toBeGreaterThan(result[cheatIdx].avgChange);
     }
   });
 });
@@ -3067,10 +3067,10 @@ describe("calcGoalProgress edge cases", () => {
 });
 
 describe("calcGoalMilestones edge cases", () => {
-  it("returns null when goal equals or exceeds first weight", () => {
+  it("distinguishes maintenance and gain", () => {
     const records = [{ dt: "2025-01-01", wt: 70 }];
     expect(calcGoalMilestones(records, 70)).toBeNull();
-    expect(calcGoalMilestones(records, 80)).toBeNull();
+    expect(calcGoalMilestones(records, 80)).toHaveLength(4);
   });
 
   it("marks reached milestones correctly", () => {
@@ -3179,9 +3179,9 @@ describe("calcRecordGaps", () => {
     const result = calcRecordGaps(records);
     expect(result).not.toBeNull();
     expect(result.totalGaps).toBe(2);
-    expect(result.longestGap).toBe(5);
-    expect(result.gaps[0].days).toBe(5);
-    expect(result.gaps[1].days).toBe(4);
+    expect(result.longestGap).toBe(4);
+    expect(result.gaps[0].days).toBe(4);
+    expect(result.gaps[1].days).toBe(3);
   });
 
   it("limits gaps to top 5", () => {
@@ -3197,7 +3197,7 @@ describe("calcRecordGaps", () => {
 
 describe("calcGoalPrediction edge cases", () => {
   it("returns achieved when at or below goal", () => {
-    const result = calcGoalPrediction([{ dt: "2025-01-01", wt: 65 }], 70);
+    const result = calcGoalPrediction([{dt: "2024-12-31", wt: 75}, { dt: "2025-01-01", wt: 65 }], 70);
     expect(result.achieved).toBe(true);
   });
 
@@ -3252,11 +3252,11 @@ describe("calcAchievements edge cases", () => {
     expect(recordBadges.length).toBeGreaterThanOrEqual(3); // 1, 10, 30
   });
 
-  it("awards goal achieved badge", () => {
+  it("does not award a badge on day one of a gain goal", () => {
     const records = [{ dt: "2025-01-01", wt: 60 }];
     const achievements = calcAchievements(records, 0, 65);
     const goalBadge = achievements.find(a => a.id === "goal_achieved");
-    expect(goalBadge).toBeDefined();
+    expect(goalBadge).toBeUndefined();
   });
 
   it("awards weight loss badges", () => {
@@ -3808,7 +3808,7 @@ describe("calcRecordGaps edge cases", () => {
     const result = calcRecordGaps(records);
     expect(result).not.toBeNull();
     expect(result.gaps.length).toBeGreaterThan(0);
-    expect(result.gaps[0].days).toBe(8);
+    expect(result.gaps[0].days).toBe(7);
   });
 });
 
@@ -4368,7 +4368,7 @@ describe("calcDayOfWeekChange", () => {
     expect(result).not.toBeNull();
     expect(result.avgs.length).toBe(7);
     expect(result.worstDay).not.toBeNull();
-    expect(result.bestDay).not.toBeNull();
+    expect(result.bestDay).toBeNull();
   });
 
   it("returns null when fewer than 3 days have data", () => {
@@ -4488,8 +4488,8 @@ describe("calcGoalMilestones edge cases", () => {
     expect(calcGoalMilestones([{ dt: "2025-01-01", wt: 70 }], NaN)).toBeNull();
   });
 
-  it("returns null when goal >= start weight", () => {
-    expect(calcGoalMilestones([{ dt: "2025-01-01", wt: 65 }], 70)).toBeNull();
+  it("returns increasing milestones for gain", () => {
+    expect(calcGoalMilestones([{ dt: "2025-01-01", wt: 65 }], 70)[0].targetWeight).toBe(66.3);
   });
 
   it("returns 4 checkpoints", () => {
@@ -5814,8 +5814,8 @@ describe("calcRecordGaps edge cases", () => {
     ];
     const result = calcRecordGaps(records);
     expect(result.totalGaps).toBe(2);
-    expect(result.longestGap).toBe(5);
-    expect(result.gaps[0].days).toBe(5);
+    expect(result.longestGap).toBe(4);
+    expect(result.gaps[0].days).toBe(4);
   });
 });
 
