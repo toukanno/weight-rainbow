@@ -71,6 +71,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        // iOS 26 and earlier also offer a scene for an external display (AirPlay, cable). It has no
+        // window of ours, and with SceneDelegate it would take over the lock's window.
+        guard connectingSceneSession.role == .windowApplication else {
+            return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        }
         let config = UISceneConfiguration(name: "Default Configuration",
                                           sessionRole: connectingSceneSession.role)
         config.delegateClass = SceneDelegate.self

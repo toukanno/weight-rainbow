@@ -43,7 +43,16 @@ describe("iOS scene life cycle", () => {
       expect(scene).toContain(`func ${callback} { app?.${target} }`);
       expect(app).toContain(`func ${target}`);
     }
+    for (const name of ["sceneDidConnect", "sceneWillResignActive", "sceneEnteredBackground", "sceneBecameActive"]) {
+      expect(app.split(`func ${name}(`)[1].split("\n    }\n")[0]).toContain("coverScreen()");
+    }
     expect(scene).toContain("app?.sceneDidConnect(window)");
+    // A scene for an external display must not replace the window that the lock covers.
+    expect(app).toMatch(/guard connectingSceneSession\.role == \.windowApplication else/);
+    // Every other link still goes to Capacitor.
+    for (const call of ["willConnectTo: session, options: connectionOptions", "openURLContexts: others", "continue: userActivity"]) {
+      expect(scene).toContain(`SceneDelegateProxy.shared.scene(scene, ${call})`);
+    }
     // Cold start and an app that is already running get the link in different places.
     expect(scene).toContain("connectionOptions.urlContexts.contains");
     expect(scene.match(/app\?\.requestEntry\(\)/g)).toHaveLength(2);
