@@ -55,6 +55,7 @@ jobs:
           trap 'kill "$server"' EXIT
           python3 scripts/smoke.py
           python3 scripts/review-smoke.py
+          python3 scripts/sample-smoke.py
 
   swift-dependencies:
     if: github.event_name == 'pull_request'

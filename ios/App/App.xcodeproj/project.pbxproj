@@ -68,6 +68,7 @@
 		84A7162B2DB1D10000112233 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 84A7162C2DB1D10000112233 /* PrivacyInfo.xcprivacy */; };
 		84A716302DB1D10000112233 /* SpeechRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A716332DB1D10000112233 /* SpeechRecognition.swift */; };
 		84A716312DB1D10000112233 /* SpeechRecognitionPlugin.m in Sources */ = {isa = PBXBuildFile; fileRef = 84A716342DB1D10000112233 /* SpeechRecognitionPlugin.m */; };
+		84A716372DB1D10000112233 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A716362DB1D10000112233 /* MainViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -85,6 +86,7 @@
 		84A7162F2DB1D10000112233 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		84A716332DB1D10000112233 /* SpeechRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechRecognition.swift; sourceTree = "<group>"; };
 		84A716342DB1D10000112233 /* SpeechRecognitionPlugin.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SpeechRecognitionPlugin.m; sourceTree = "<group>"; };
+		84A716362DB1D10000112233 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -124,6 +126,7 @@
 			children = (
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
+				84A716362DB1D10000112233 /* MainViewController.swift */,
 				84A716322DB1D10000112233 /* Plugins */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -244,6 +247,7 @@
 				84A716312DB1D10000112233 /* SpeechRecognitionPlugin.m in Sources */,
 				84A716302DB1D10000112233 /* SpeechRecognition.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
+				84A716372DB1D10000112233 /* MainViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

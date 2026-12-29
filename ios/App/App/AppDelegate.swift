@@ -6,15 +6,6 @@ import LocalAuthentication
 import Capacitor
 import WebKit
 
-// Local plugins are not included in Capacitor's generated package list.
-final class RainbowBridgeViewController: CAPBridgeViewController {
-    override func capacitorDidLoad() {
-        super.capacitorDidLoad()
-        bridge?.registerPluginInstance(SpeechRecognition())
-        bridge?.registerPluginInstance(RainbowDevice())
-    }
-}
-
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 

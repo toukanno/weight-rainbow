@@ -87,6 +87,8 @@ import {
   calcWeightSparkline,
   calcDataCompleteness,
   calcPersonalBest,
+  calcWeeklyReport,
+  buildSampleRecords,
 } from "./logic.js";
 import { createTranslator } from "./i18n.js";
 import { NativeSpeechRecognition, RainbowDevice } from "./native-speech.js";
@@ -139,6 +141,7 @@ let reminderNotified = "";
 let rangeTimer;
 let weightSource = "manual";
 let voiceTranscript = "",voiceChoices=[],voiceClock=null,lastSpoken=0,voiceStart=0;
+let voiceCandidate = null;
 let imagePreviewUrl = "";
 let detectedWeights = [];
 let activeEntryMode = "manual";
@@ -166,6 +169,8 @@ let recordSearchQuery = "";
 let extraFilters = {sources:[]};
 let recordDateFrom = "";
 let recordDateTo = "";
+let sampleMode = false;
+let sampleBackup = null;
 
 
 // Initialize quick weight from last record
@@ -206,6 +211,7 @@ removeExpired();
 initReminder();
 if(isNativePlatform) LocalNotifications.addListener("localNotificationActionPerformed",e=>{
   if(e.notification?.id>=90401&&e.notification.id<=90449){
+    if(sampleMode)exitSampleMode();
     activeTab="input";state.form.date=todayLocal();explicitDate=false;render();window.scrollTo(0,0);
   }
 });
@@ -295,6 +301,7 @@ function safeParse(key, fallback) {
 }
 
 function persist(next = state, keys = ["settings"], recovery = false) {
+  if (sampleMode) return false; // Sample data must never reach storage.
   if ((blocked && !recovery) || conflict) return false;
   try {
     for (const [key, raw] of snapshot) {
@@ -429,13 +436,84 @@ function showFirstLaunchModal() {
         return;
       }
       applyRestored(null, settings);
-      render();if(isNativePlatform)void consumeEntry();
+      showWelcomeScreen();
     });
   });
 }
 
+function showWelcomeScreen() {
+  app.innerHTML = `
+    <div class="lang-modal-overlay"><div class="lang-modal" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+      <div style="font-size:2.4rem;margin-bottom:8px;" aria-hidden="true">🌈</div>
+      <h2 id="welcomeTitle">${t("welcome.title")}</h2>
+      <p>${t("welcome.body")}</p>
+      <div class="lang-modal-buttons">
+        <button type="button" data-welcome="sample">${t("welcome.sample")}</button>
+        <button type="button" data-welcome="start">${t("welcome.start")}</button>
+      </div>
+    </div></div>`;
+  app.querySelectorAll("[data-welcome]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.welcome === "sample") enterSampleMode();
+      else {
+        activeTab = "input";
+        render();
+        if (isNativePlatform) void consumeEntry();
+      }
+    });
+  });
+}
+
+function enterSampleMode() {
+  if (sampleMode) return;
+  stopCapture();
+  sampleBackup = {records: state.records, profile: state.profile, settings: state.settings, form: {...state.form}, quickWeight, activeTab};
+  sampleMode = true;
+  state.records = buildSampleRecords(todayLocal());
+  applyRestored({...state.profile, heightCm: 170},
+    {...state.settings, goalWeight: 68, goalStart: "", goalMode: "", goalBase: null, goalSteps: [], heights: []});
+  quickWeight = state.records.at(-1).wt;
+  Object.assign(state.form, pickerValue(quickWeight));
+  resetViews();
+  activeTab = "graph";
+  render();
+}
+
+function exitSampleMode() {
+  if (!sampleMode || !sampleBackup) return;
+  stopCapture();
+  const backup = sampleBackup;
+  sampleMode = false;
+  sampleBackup = null;
+  state.records = backup.records;
+  applyRestored(backup.profile, backup.settings);
+  state.form = backup.form;
+  quickWeight = backup.quickWeight;
+  activeEntryMode = weightSource = "manual";
+  resetViews();
+  activeTab = backup.activeTab || "input";
+  statusMessage = "";
+  render();
+}
+
+// Filters and selections from one data set must not carry over to the other.
+function resetViews() {
+  recordDateFrom = recordDateTo = recordSearchQuery = "";
+  extraFilters = {sources: []};
+  pageIndex = 0;
+  chosenDays.clear();
+  customRange = graphFilter = compareStart = null;
+  lastSavedDay = grouping = heatDate = weekFocus = "";
+}
+
+function sampleReadonly() {
+  if (sampleMode) setStatus(t("sample.readonly"), "error");
+  return sampleMode;
+}
+
 let statusClearTimer = null;
 function setStatus(message, kind = "ok") {
+  if (sampleMode && message === t("status.storageError")) message = t("sample.readonly");
   statusMessage = message;
   statusKind = kind;
   clearTimeout(statusClearTimer);
@@ -596,6 +674,7 @@ function render() {
     ${state.settings.hideNumbers?`<div class="cover7">${cmd("uncover","タップして表示","Tap to show")}</div>`:""}
     <main class="app-shell tab-layout" ${state.settings.hideNumbers||state.settings.simpleHome&&!simpleRevealed&&activeTab==="input"?"inert aria-hidden=true":""}>
       ${activeTab === "input" ? "" : `<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">${t("tab." + activeTab)}</h1>`}
+      ${sampleMode ? `<div class="sample-banner" role="status"><span>🌈 ${t("sample.banner")}</span><button type="button" class="btn secondary" data-action="exit-sample">${t("sample.exit")}</button></div>` : ""}
       <!-- Tab Content -->
       ${activeTab === "input" ? `
       <div class="tab-page tab-input">
@@ -616,7 +695,9 @@ function render() {
           </div>
           ${daysSinceLast>=7?`<p>${lang("今日からまた記録できます。","Ready whenever you want to resume.")}</p>`:""}
           ${motivation ? `<p class="motivation-sm">${motivation}</p>` : ""}
+          ${!state.records.length ? `<button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button>` : ""}
         </div>
+        ${renderWeeklySummaryCard()}
 
         <!-- Entry section -->
         <section class="panel">
@@ -643,6 +724,7 @@ function render() {
                 <span class="picker-unit">${t("picker.kg")}</span>
               </div>
               <small id="weightHint" aria-live="polite"></small>
+              ${!state.records.length ? `<p class="helper">${t("picker.example")}</p>` : ""}
             </div>
             <div class="input-grid">
               <div class="field">
@@ -678,17 +760,25 @@ function render() {
             <div class="voice-box ${activeEntryMode === "voice" ? "" : "hidden"}">
               <h2>${t("entry.voice")}</h2>
               <p>${supportsSpeech ? isNativePlatform ? t("entry.voiceHint") : lang("音声の処理先はブラウザによって異なり、外部サービスに送信されることがあります。","Your browser may send audio to an external speech service.") : t("entry.voiceUnsupported")}</p>
+              <p class="helper">${t("voice.example")}</p>
               <div class="row" style="margin-top: 12px;">
-                <button type="button" class="btn secondary" data-action="toggle-voice" ${supportsSpeech ? "" : "disabled"}>
+                <button type="button" class="btn secondary" data-action="toggle-voice" aria-pressed="${voiceActive}" ${supportsSpeech ? "" : "disabled"}>
                   ${voiceActive ? t("entry.voiceStop") : t("entry.voiceStart")}
                 </button>
-                ${voiceActive ? `<span class="voice-active-indicator">${t("status.listening")}</span>` : ""}
+                ${voiceActive ? `<span class="voice-active-indicator" role="status" aria-live="polite">${t("status.listening")}</span>` : ""}
               </div>
               <label class="toggle7"><input type="checkbox" id="decimalSpeech" ${state.settings.decimalSpeech?"checked":""}>${lang("小数部だけを話す（1〜2桁）","Speak only 1–2 fractional digits")} · ${Math.floor(+state.form.weight||state.form.pickerInt)} kg</label>
               ${voiceActive?`<output id="voiceTime"></output>`:""}
-              ${voiceChoices.map(w=>`<button class="chip" type="button" data-voice-wt="${w}">${w} kg · ${lang("確定","Use")}</button>`).join("")}
+              ${voiceChoices.filter(w=>w!==voiceCandidate).map(w=>`<button class="chip" type="button" data-voice-wt="${w}">${w} kg · ${lang("確定","Use")}</button>`).join("")}
               ${cmd("manual","手入力に戻る","Back to manual")}
-              <div class="voice-transcript">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
+              <div class="voice-transcript" role="status" aria-live="polite">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
+              ${voiceTranscript && voiceCandidate !== null ? `<div class="voice-confirm" role="group" aria-label="${t("voice.confirmTitle")}">
+                <strong>${t("voice.confirmTitle")}</strong>
+                <div>${t("voice.heard")}: 「${escapeAttr(voiceTranscript)}」 → <span class="voice-candidate">${voiceCandidate}kg</span></div>
+                <div class="row" style="margin-top:8px;">
+                  <button type="button" class="btn save-btn-main" data-action="voice-confirm">${t("voice.confirm")}</button>
+                  <button type="button" class="btn secondary" data-action="voice-fix">${t("voice.fix")}</button>
+                </div></div>` : (voiceTranscript && !voiceActive && !voiceChoices.length ? `<p class="helper">${t("voice.noCandidate")}</p>` : "")}
             </div>
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
@@ -772,6 +862,8 @@ function render() {
 
       ${activeTab === "graph" ? `
       <div class="tab-page tab-graph">
+        ${state.settings.logOnly?"":renderWeeklyReport()}
+        ${!state.records.length ? `<section class="panel"><button type="button" class="btn save-btn-main" data-action="goto-input">${t("empty.cta")}</button> <button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button></section>` : ""}
         ${chartPanel(plotted)}
         ${insights("top")}
         ${insights("menu")}
@@ -825,6 +917,7 @@ function render() {
             </div>
           </div>
           ${cmd("week7view","週・月を切替","Switch week / month")}${weekFocus?weeklyCalendar():calendarTools()+renderCalendar()}
+          ${!state.records.length ? `<button type="button" class="btn save-btn-main" data-action="goto-input">${t("empty.cta")}</button>` : ""}
         </section>
         ${renderMonthlyStats()}
       </div>
@@ -1145,6 +1238,59 @@ function render() {
       <button onclick="location.reload()" style="margin-top:16px;padding:8px 24px;border-radius:8px;border:none;background:#ff5f6d;color:#fff;font-size:1rem;">${t("error.reload")}</button>
     </div>`;
   }
+}
+
+
+const RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
+
+function signedUnit(value) {
+  return (value > 0 ? "+" : "") + formatWeight(value);
+}
+
+// Compact weekly-report summary on the default input tab, so the app's
+// signature view is visible before switching tabs. No records -> render
+// nothing and let the existing empty-state sample CTA stand alone.
+function renderWeeklySummaryCard() {
+  const report = calcWeeklyReport(state.records);
+  if (!report || report.avg === null || state.settings.logOnly) return "";
+  const diff = report.diff === null
+    ? t("weekly.noPrev")
+    : signedUnit(report.diff);
+  return `<button type="button" class="weekly-mini" data-action="goto-weekly">
+    <span class="weekly-mini-title">🌈 ${t("weekly.title")}（${report.startDate} – ${report.endDate}）</span>
+    <span>${t("weekly.avg")} <strong>${formatWeight(report.avg)}</strong></span>
+    <span>${t("weekly.prevDiff")} <strong>${diff}</strong></span>
+    <span class="weekly-mini-open">${t("weekly.open")} ›</span>
+  </button>`;
+}
+
+function renderWeeklyReport() {
+  const report = calcWeeklyReport(state.records);
+  if (!report) {
+    return `<section class="panel weekly-report"><div class="section-header"><div>
+      <h2>🌈 ${t("weekly.title")}</h2><p>${t("weekly.subtitle")}</p></div></div>
+      <p class="helper">${t("weekly.empty")}</p></section>`;
+  }
+  const signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+  const ribbon = report.days.map((d, i) => {
+    const dow = t("day." + new Date(d.dt + "T00:00:00").getDay());
+    if (d.wt === null) return `<div class="ribbon-day missing"><span class="ribbon-dow">${dow}</span><span class="ribbon-bar" style="background:transparent;border:1px dashed var(--border,#ccc)"></span><span class="ribbon-val">—</span><span class="ribbon-dev">${t("weekly.missing")}</span></div>`;
+    const h = 14 + Math.min(34, Math.abs(d.deviation) * 22);
+    return `<div class="ribbon-day"><span class="ribbon-dow">${dow}</span><span class="ribbon-bar" style="background:${RIBBON_COLORS[i]};height:${h}px"></span><span class="ribbon-val">${formatWeight(d.wt)}</span><span class="ribbon-dev">${t("weekly.deviation")} ${signedUnit(d.deviation)}</span></div>`;
+  }).join("");
+  const insights = [
+    report.weekdayInsight ? t("weekly.weekday").replace("{day}", t("day." + report.weekdayInsight.dow)).replace("{dev}", signed(report.weekdayInsight.deviation)) : "",
+    report.tagInsight ? t("weekly.tag").replace("{tag}", () => escapeAttr(report.tagInsight.tag.replace(/^#/, ""))).replace("{change}", signed(report.tagInsight.avgChange)) : "",
+    report.streak >= 2 ? t("weekly.streak").replace("{days}", report.streak) : "",
+  ].filter(Boolean);
+  return `<section class="panel weekly-report" aria-label="${t("weekly.title")}">
+    <div class="section-header"><div><h2>🌈 ${t("weekly.title")}</h2><p>${t("weekly.subtitle")}（${report.startDate} – ${report.endDate}）</p></div></div>
+    <div class="weekly-headline"><div><div class="label">${t("weekly.avg")}</div><div class="weekly-avg">${report.avg !== null ? formatWeight(report.avg) : "--"}</div></div>
+    <div><div class="label">${t("weekly.prevDiff")}</div><div class="weekly-diff">${report.diff !== null ? signedUnit(report.diff) : t("weekly.noPrev")}</div></div></div>
+    <div class="ribbon-row">${ribbon}</div>
+    ${report.remainingDays > 0 ? `<p class="helper">${t("weekly.progress").replace("{days}", report.remainingDays).replace("{count}", report.count)}</p>` : ""}
+    ${insights.length ? `<ul class="weekly-insights">${insights.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+  </section>`;
 }
 
 function renderMonthlyStats() {
@@ -2320,7 +2466,8 @@ function updateRecordList() {
   app.querySelector("#matchPlot").innerHTML=filtered.length>1&&hasFilter?miniLine(filtered,"wt",lang("検索結果","Matches")+" kg"):"";
   if(filtered.length>1 && hasFilter) app.querySelector("#recordSummary").textContent+=" · "+filtered[0].dt+" → "+filtered.at(-1).dt+" "+signedWeight(filtered.at(-1).wt-filtered[0].wt);
   if (!filtered.length) {
-    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")} ${hasFilter?lang("期間を広げるか条件を解除してください。","Widen the dates or clear filters."):""}</div>`;
+    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")} ${hasFilter?lang("期間を広げるか条件を解除してください。","Widen the dates or clear filters."):""}${state.records.length ? "" : ` <button type="button" class="btn secondary" data-action="goto-input">${t("empty.cta")}</button>`}</div>`;
+    list.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => { activeTab = "input"; render(); });
     return;
   }
   const size = showAllRecords || hasFilter ? 50 : 5;
@@ -2501,6 +2648,10 @@ function bindEvents() {
     });
   });
 
+  app.querySelector('[data-action="enter-sample"]')?.addEventListener("click", enterSampleMode);
+  app.querySelector('[data-action="exit-sample"]')?.addEventListener("click", exitSampleMode);
+  app.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => { activeTab = "input"; render(); });
+  app.querySelector('[data-action="goto-weekly"]')?.addEventListener("click", () => { activeTab = "graph"; render(); window.scrollTo(0, 0); });
   app.querySelector('[data-action="save-profile"]')?.addEventListener("click", saveProfile);
   app.querySelector('[data-action="save-settings"]')?.addEventListener("click", saveSettings);
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecordFromPicker);
@@ -2509,6 +2660,19 @@ function bindEvents() {
   app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Photos));
   app.querySelector('[data-action="take-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Camera));
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
+  app.querySelector('[data-action="voice-confirm"]')?.addEventListener("click", () => {
+    if (voiceCandidate !== null) saveRecordWithWeight(voiceCandidate, "voice");
+  });
+  app.querySelector('[data-action="voice-fix"]')?.addEventListener("click", () => {
+    const weight = voiceCandidate;
+    stopVoice();
+    activeEntryMode = "manual";
+    voiceTranscript = "";
+    voiceChoices = [];
+    voiceCandidate = null;
+    useWeight(weight);
+    weightSource = "voice";
+  });
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
   app.querySelector("#importInput")?.addEventListener("change", event => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
@@ -2897,6 +3061,8 @@ function refreshWeight() {
 function saveRecordFromPicker() {
   // Unresolved photo or voice input only blocks this entry; quick save has its own weight.
   if(activeEntryMode==="photo"&&detectedWeights.length>1&&weightSource!=="photo")return setStatus(lang("候補を選ぶか手入力に切り替えてください。","Select a candidate or return to manual."),"error");
+  if (activeEntryMode === "voice" && voiceTranscript && voiceCandidate !== null)
+    return setStatus(lang("聞き取った値を確認してください。","Confirm the recognized weight first."), "error");
   if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
     setStatus(lang("kg単位で再入力するか、手入力に切り替えてください。","Retry in kilograms or switch to manual entry."), "error");
     return;
@@ -2913,6 +3079,7 @@ function quickSaveRecord() {
 
 
 function saveRecordWithWeight(weight, source) {
+  if (sampleReadonly()) return;
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -3004,6 +3171,7 @@ function showUndoSnackbar(message) {
 }
 
 function undoLastSave() {
+  if (sampleReadonly()) return;
   if (!lastUndoState) return;
   clearTimeout(undoTimer);
   const {records, profile, settings:prior,transfer:oldTransfer, applied, quickWeight: oldWeight} = lastUndoState;
@@ -3086,6 +3254,7 @@ function stopVoice() {
 }
 
 function stopCapture() {
+  voiceCandidate=null;
   voiceChoices=[];
   stopVoice();
   clearPhoto();
@@ -3204,11 +3373,8 @@ async function toggleVoiceInput() {
       .map((result) => result[0]?.transcript || "")
       .join(" ");
 
-    const weight = state.settings.decimalSpeech?null:parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
-    if (weight) {
-      weightSource = "voice";
-      Object.assign(state.form, pickerValue(weight));
-    }
+    // Confirm card first; never apply or save recognized speech directly.
+    voiceCandidate = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null) ?? null;
     render();
   };
 
@@ -3245,11 +3411,8 @@ async function toggleNativeVoiceInput() {
       if (token !== voiceSession) return;
       updateChoices(matches||[]);
       voiceTranscript = matches?.find(text => parseVoiceWeight(text, state.records.at(-1)?.wt)) || matches?.[0] || "";
-      const weight = state.settings.decimalSpeech?null:parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
-      if (weight) {
-        weightSource = "voice";
-        Object.assign(state.form, pickerValue(weight));
-      }
+      // Confirm card first; never apply or save recognized speech directly.
+      voiceCandidate = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null) ?? null;
       render();
     });
     await NativeSpeechRecognition.addListener("listeningState", ({status}) => {
@@ -3274,6 +3437,7 @@ async function toggleNativeVoiceInput() {
 }
 
 async function exportExcel() {
+  if (sampleReadonly()) return;
   const records = matchingRecords();
   if (!records.length) {
     setStatus(t("records.empty"), "error");
@@ -3308,6 +3472,7 @@ async function exportExcel() {
 
 
 async function exportCSV() {
+  if (sampleReadonly()) return;
   const records = matchingRecords();
   if (!records.length) {
     setStatus(t("records.empty"), "error");
@@ -3355,7 +3520,7 @@ function openSheet(title, fields, action, onSubmit) {
     event.preventDefault();
     const error = onSubmit(new FormData(form));
     if (error) {
-      dialog.querySelector(".sheet-error").textContent = error;
+      dialog.querySelector(".sheet-error").textContent = sampleMode && error === t("status.storageError") ? t("sample.readonly") : error;
       const field = form.elements.wt && (!validateWeight(form.elements.wt.value).valid ? form.elements.wt
         : !validateBodyFat(form.elements.bf.value).valid ? form.elements.bf : null);
       if (field) {
@@ -3532,6 +3697,7 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
 }
 
 async function readImport(event, csv) {
+  if (sampleReadonly()) { event.target.value = ""; return; }
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
@@ -3608,6 +3774,7 @@ async function exportText() {
 }
 
 async function downloadFile(content, filename, mimeType) {
+  if (sampleReadonly()) throw new DOMException("sample", "AbortError");
   filename = filename.replace(/(\.[^.]+)$/, "-" + Date.now() + "$1");
   if ((isNativePlatform||mimeType==="image/png") && navigator.share) {
     const file = new File([content], filename, {type: mimeType.split(";")[0]});
@@ -3709,6 +3876,7 @@ function spawnConfetti() {
 }
 
 async function exportData(password) {
+  if (sampleReadonly()) return;
   const payload = backupPayload(state,app.querySelector("#backupMode").value);
   const protect=typeof password==="string";
   try {
@@ -3723,6 +3891,7 @@ async function exportData(password) {
 }
 
 async function resetData(all = false) {
+  if (sampleReadonly()) return;
   const msg = state.records.length
     ? `${t("confirm.reset")}\n\n(${recordCount(state.records.length)})`
     : t("confirm.reset");
@@ -4209,6 +4378,7 @@ function saveGoal() {
 }
 
 function queueReminder(enabled, time, skipRecorded, background = false, prefs=state.settings) {
+  if (sampleMode) return Promise.resolve(); // Reminders depend on real entries only.
   const run = async () => {
     const ids = await configureReminder(LocalNotifications, enabled, time, prefs.neutralReminder?lang("お知らせ","Reminder"):t("app.title"), prefs.neutralReminder?lang("今日の記録を確認しましょう","Check today's entry"):t("reminder.body"), {
     snoozeAt:prefs.snoozeAt,snoozeDay:prefs.snoozeDay,retryTime:prefs.retryTime,fixedOffset:prefs.fixedOffset,soundOn:prefs.soundOn,
@@ -4223,7 +4393,7 @@ function queueReminder(enabled, time, skipRecorded, background = false, prefs=st
 
 async function checkReminderPermission() {
   const settings = state.settings;
-  if (!settings.reminderEnabled || savingReminder || blocked || conflict) return;
+  if (sampleMode || !settings.reminderEnabled || savingReminder || blocked || conflict) return;
   try {
     const granted = isNativePlatform
       ? (await LocalNotifications.checkPermissions()).display === "granted"
@@ -4260,6 +4430,7 @@ async function restoreReminder() {
 }
 
 async function saveReminder() {
+  if (sampleReadonly()) return;
   if (savingReminder) return;
   if (reminderDraft.reminderEnabled && !reminderDraft.reminderTime)
     return setStatus(lang("通知時刻を入力してください。","Choose a reminder time."), "error");
@@ -5588,6 +5759,7 @@ function bindInsights() {
     app.querySelectorAll("[data-share-item]").forEach((el) => (el.onchange = update));
     app.querySelector('[data-do="shareText"]')?.addEventListener("click", async () => {
       try {
+        if (sampleReadonly()) return;
         await navigator.share({ text: preview.textContent });
       } catch (e) {
         if (e.name !== "AbortError") setStatus(t("share.error"), "error");
@@ -5905,6 +6077,7 @@ async function consumeEntry() {
   try {
     const request = await RainbowDevice.consumeEntry();
     if (!request.open) return;
+    if (sampleMode) exitSampleMode();
     if (request.weight && !validateWeight(request.weight).valid) return;
     const existing = state.records.find((r) => r.dt === todayLocal());
     if (
@@ -5951,6 +6124,7 @@ function bindHealth() {
       const date = day.value,
         write = button.dataset.do === "healthWrite",
         entry = state.records.find((r) => r.dt === date);
+      if (sampleReadonly()) return;
       if (!isValidISODate(date) || date > todayLocal()) return setStatus(t("entry.invalidDate"), "error");
       if (write && (!entry || blocked || conflict)) return setStatus(t("records.noMatch"), "error");
       if (
@@ -6047,6 +6221,7 @@ function bindDevice() {
         lock.value = String(x.enabled ? x.delay : -1);
         lock.disabled = false;
         lock.onchange = async () => {
+          if (sampleReadonly()) return;
           lock.disabled = true;
           try {
             const delay = +lock.value;

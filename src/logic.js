@@ -5456,3 +5456,73 @@ export function calcPersonalBest(records) {
 
   return { allTimeLow, allTimeHigh, currentWt, isNewLow, isNewHigh, distFromLow, distFromHigh, lowDt, highDt };
 }
+
+/**
+ * Rainbow Weekly Report: calendar-day 7-day average ending at the latest
+ * record, previous 7 calendar days, and per-day deviation ribbon data.
+ * Missing days stay null (never interpolated). No medical/causal claims.
+ */
+export function calcWeeklyReport(records) {
+  const valid = (Array.isArray(records) ? records : [])
+    .filter((r) => r && isValidISODate(r.dt) && Number.isFinite(r.wt))
+    .slice()
+    .sort((a, b) => a.dt.localeCompare(b.dt));
+  if (!valid.length) return null;
+  const byDate = new Map(valid.map((r) => [r.dt, r]));
+  const end = new Date(`${valid[valid.length - 1].dt}T00:00:00`);
+  const shift = (base, days) => { const d = new Date(base); d.setDate(d.getDate() + days); return localDateStr(d); };
+  const windowDays = (offset) => Array.from({ length: 7 }, (_, i) => {
+    const dt = shift(end, offset + i);
+    const rec = byDate.get(dt);
+    return { dt, wt: rec ? rec.wt : null, note: rec?.note || "" };
+  });
+  const current = windowDays(-6);
+  const previous = windowDays(-13);
+  const avgOf = (days) => {
+    const ws = days.filter((d) => d.wt !== null).map((d) => d.wt);
+    return ws.length ? Math.round((ws.reduce((a, b) => a + b, 0) / ws.length) * 10) / 10 : null;
+  };
+  const avg = avgOf(current);
+  const prevAvg = avgOf(previous);
+  const days = current.map((d) => ({
+    ...d,
+    deviation: d.wt !== null && avg !== null ? Math.round((d.wt - avg) * 10) / 10 : null,
+  }));
+  const count = days.filter((d) => d.wt !== null).length;
+  const prevCount = previous.filter((d) => d.wt !== null).length;
+  // streak ending at latest record date
+  let streak = 0;
+  for (let i = 0; ; i--) { if (byDate.has(shift(end, i))) streak++; else break; }
+  const dow = calcDayOfWeekAvg(valid);
+  let weekdayInsight = null;
+  if (dow) {
+    let best = -1, bestDev = 0;
+    dow.avgs.forEach((a, i) => { if (a !== null && Math.abs(a - dow.overallAvg) > Math.abs(bestDev)) { bestDev = Math.round((a - dow.overallAvg) * 10) / 10; best = i; } });
+    if (best >= 0 && bestDev !== 0) weekdayInsight = { dow: best, deviation: bestDev };
+  }
+  const tags = calcTagImpact(valid);
+  return {
+    startDate: current[0].dt, endDate: current[6].dt, days, count,
+    avg, prevAvg, prevCount,
+    diff: avg !== null && prevAvg !== null ? Math.round((avg - prevAvg) * 10) / 10 : null,
+    remainingDays: Math.max(0, 7 - count),
+    streak, weekdayInsight,
+    tagInsight: tags?.[0] ? { tag: tags[0].tag, avgChange: tags[0].avgChange, count: tags[0].count } : null,
+  };
+}
+
+/** Deterministic 60-day sample for preview only. Pure: never reads/writes storage. */
+export function buildSampleRecords(today = localDateStr()) {
+  const end = new Date(`${today}T00:00:00`);
+  const records = [];
+  for (let i = 59; i >= 0; i--) {
+    const d = new Date(end); d.setDate(d.getDate() - i);
+    const dow = d.getDay();
+    const base = 72.8 - (59 - i) * 0.055;
+    const wave = [0.4, 0.2, 0, -0.1, -0.2, -0.1, 0.3][dow] + Math.sin(i * 1.7) * 0.15;
+    const wt = Math.round((base + wave) * 10) / 10;
+    const note = dow === 2 || dow === 5 ? "#exercise" : dow === 6 ? "#alcohol" : "";
+    records.push({ dt: localDateStr(d), wt, bmi: calculateBMI(wt, 170), bf: null, note, source: "sample", imageName: "", createdAt: "" });
+  }
+  return records;
+}

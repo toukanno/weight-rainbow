@@ -2624,6 +2624,83 @@ function calcPersonalBest(records) {
   const distFromHigh = Math.round((allTimeHigh - currentWt) * 10) / 10;
   return { allTimeLow, allTimeHigh, currentWt, isNewLow, isNewHigh, distFromLow, distFromHigh, lowDt, highDt };
 }
+function calcWeeklyReport(records) {
+  const valid = (Array.isArray(records) ? records : []).filter((r) => r && isValidISODate(r.dt) && Number.isFinite(r.wt)).slice().sort((a, b) => a.dt.localeCompare(b.dt));
+  if (!valid.length) return null;
+  const byDate = new Map(valid.map((r) => [r.dt, r]));
+  const end = /* @__PURE__ */ new Date(`${valid[valid.length - 1].dt}T00:00:00`);
+  const shift2 = (base, days2) => {
+    const d = new Date(base);
+    d.setDate(d.getDate() + days2);
+    return localDateStr(d);
+  };
+  const windowDays = (offset) => Array.from({ length: 7 }, (_, i) => {
+    const dt = shift2(end, offset + i);
+    const rec = byDate.get(dt);
+    return { dt, wt: rec ? rec.wt : null, note: rec?.note || "" };
+  });
+  const current = windowDays(-6);
+  const previous = windowDays(-13);
+  const avgOf = (days2) => {
+    const ws = days2.filter((d) => d.wt !== null).map((d) => d.wt);
+    return ws.length ? Math.round(ws.reduce((a, b) => a + b, 0) / ws.length * 10) / 10 : null;
+  };
+  const avg2 = avgOf(current);
+  const prevAvg = avgOf(previous);
+  const days = current.map((d) => ({
+    ...d,
+    deviation: d.wt !== null && avg2 !== null ? Math.round((d.wt - avg2) * 10) / 10 : null
+  }));
+  const count = days.filter((d) => d.wt !== null).length;
+  const prevCount = previous.filter((d) => d.wt !== null).length;
+  let streak = 0;
+  for (let i = 0; ; i--) {
+    if (byDate.has(shift2(end, i))) streak++;
+    else break;
+  }
+  const dow = calcDayOfWeekAvg(valid);
+  let weekdayInsight = null;
+  if (dow) {
+    let best = -1, bestDev = 0;
+    dow.avgs.forEach((a, i) => {
+      if (a !== null && Math.abs(a - dow.overallAvg) > Math.abs(bestDev)) {
+        bestDev = Math.round((a - dow.overallAvg) * 10) / 10;
+        best = i;
+      }
+    });
+    if (best >= 0 && bestDev !== 0) weekdayInsight = { dow: best, deviation: bestDev };
+  }
+  const tags = calcTagImpact(valid);
+  return {
+    startDate: current[0].dt,
+    endDate: current[6].dt,
+    days,
+    count,
+    avg: avg2,
+    prevAvg,
+    prevCount,
+    diff: avg2 !== null && prevAvg !== null ? Math.round((avg2 - prevAvg) * 10) / 10 : null,
+    remainingDays: Math.max(0, 7 - count),
+    streak,
+    weekdayInsight,
+    tagInsight: tags?.[0] ? { tag: tags[0].tag, avgChange: tags[0].avgChange, count: tags[0].count } : null
+  };
+}
+function buildSampleRecords(today = localDateStr()) {
+  const end = /* @__PURE__ */ new Date(`${today}T00:00:00`);
+  const records = [];
+  for (let i = 59; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(d.getDate() - i);
+    const dow = d.getDay();
+    const base = 72.8 - (59 - i) * 0.055;
+    const wave = [0.4, 0.2, 0, -0.1, -0.2, -0.1, 0.3][dow] + Math.sin(i * 1.7) * 0.15;
+    const wt = Math.round((base + wave) * 10) / 10;
+    const note = dow === 2 || dow === 5 ? "#exercise" : dow === 6 ? "#alcohol" : "";
+    records.push({ dt: localDateStr(d), wt, bmi: calculateBMI(wt, 170), bf: null, note, source: "sample", imageName: "", createdAt: "" });
+  }
+  return records;
+}
 
 // src/review.js
 function shift(day, n) {
@@ -4309,7 +4386,37 @@ var translations = {
     "pb.low": "\u6700\u8EFD\u91CF",
     "pb.high": "\u6700\u91CD\u91CF",
     "pb.newlow": "\u81EA\u5DF1\u30D9\u30B9\u30C8\u66F4\u65B0\uFF01",
-    "pb.from": "\u6700\u8EFD\u91CF\u307E\u3067"
+    "pb.from": "\u6700\u8EFD\u91CF\u307E\u3067",
+    "weekly.title": "\u30EC\u30A4\u30F3\u30DC\u30FC\u9031\u6B21\u30EC\u30DD\u30FC\u30C8",
+    "weekly.subtitle": "\u5358\u65E5\u306E\u4E0A\u4E0B\u3067\u306F\u306A\u304F\u3001\u76F4\u8FD17\u65E5\uFF08\u66A6\u65E5\uFF09\u306E\u5E73\u5747\u3067\u4ECA\u9031\u3092\u898B\u307E\u3059",
+    "weekly.avg": "7\u65E5\u5E73\u5747",
+    "weekly.prevDiff": "\u524D\u9031\u5E73\u5747\u3068\u306E\u5DEE",
+    "weekly.noPrev": "\u524D\u9031\u306E\u8A18\u9332\u304C\u305F\u307E\u308B\u3068\u6BD4\u8F03\u3067\u304D\u307E\u3059",
+    "weekly.progress": "\u3042\u3068{days}\u65E5\u5206\u306E\u8A18\u9332\u30677\u65E5\u5206\u304C\u305D\u308D\u3044\u307E\u3059\uFF08\u73FE\u5728{count}/7\u65E5\uFF09",
+    "weekly.missing": "\u8A18\u9332\u306A\u3057",
+    "weekly.deviation": "\u5E73\u5747\u304B\u3089",
+    "weekly.streak": "{days}\u65E5\u9023\u7D9A\u8A18\u9332\u4E2D",
+    "weekly.weekday": "{day}\u306F\u5E73\u5747\u3088\u308A{dev}kg\u306E\u50BE\u5411\u304C\u3042\u308A\u307E\u3059",
+    "weekly.tag": "#{tag}\u306E\u7FCC\u65E5\u306F\u5E73\u5747{change}kg\u306E\u5909\u5316\u304C\u898B\u3089\u308C\u307E\u3059\uFF08\u95A2\u9023\u306E\u76EE\u5B89\u3067\u3001\u539F\u56E0\u3092\u793A\u3059\u3082\u306E\u3067\u306F\u3042\u308A\u307E\u305B\u3093\uFF09",
+    "weekly.empty": "\u8A18\u9332\u3092\u59CB\u3081\u308B\u3068\u3001\u3053\u3053\u306B\u9031\u6B21\u30EC\u30DD\u30FC\u30C8\u304C\u80B2\u3061\u307E\u3059",
+    "weekly.open": "\u9031\u6B21\u30EC\u30DD\u30FC\u30C8\u3092\u898B\u308B",
+    "welcome.title": "\u58F0\u3067\u8A18\u9332\u3001\u8272\u3067\u898B\u308B\u9031\u6B21\u30EC\u30DD\u30FC\u30C8",
+    "welcome.body": "\u6BCE\u65E5\u306E\u4F53\u91CD\u306E\u4E0A\u4E0B\u306B\u4E00\u559C\u4E00\u6182\u3057\u306A\u3044\u305F\u3081\u306E\u8A18\u9332\u30A2\u30D7\u30EA\u3067\u3059\u3002\u4F53\u91CD\u8A08\u306E\u524D\u3067\u58F0\u306B\u51FA\u3057\u3066\u8A18\u9332\u3057\u30017\u65E5\u5E73\u5747\u3068\u8272\u306E\u30EA\u30DC\u30F3\u3067\u4ECA\u9031\u306E\u50BE\u5411\u3092\u8AAD\u307F\u307E\u3059\u3002\u30A2\u30AB\u30A6\u30F3\u30C8\u306A\u3057\u30FB\u5E83\u544A\u306A\u3057\u3001\u30C7\u30FC\u30BF\u306F\u3053\u306E\u7AEF\u672B\u5185\u3060\u3051\u306B\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002",
+    "welcome.sample": "\u30B5\u30F3\u30D7\u30EB\u3067\u898B\u308B",
+    "welcome.start": "\u307E\u305A\u8A18\u9332\u3059\u308B",
+    "entry.source.sample": "\u30B5\u30F3\u30D7\u30EB",
+    "sample.banner": "\u30B5\u30F3\u30D7\u30EB\u8868\u793A\u4E2D\uFF08\u67B6\u7A7A\u306E60\u65E5\u5206\uFF09\u2014 \u3042\u306A\u305F\u306E\u8A18\u9332\u306B\u306F\u4FDD\u5B58\u3055\u308C\u307E\u305B\u3093",
+    "sample.exit": "\u30B5\u30F3\u30D7\u30EB\u3092\u7D42\u4E86",
+    "sample.readonly": "\u30B5\u30F3\u30D7\u30EB\u8868\u793A\u4E2D\u306F\u4FDD\u5B58\u30FB\u66F8\u304D\u51FA\u3057\u3067\u304D\u307E\u305B\u3093\u3002\u7D42\u4E86\u3057\u3066\u304B\u3089\u8A18\u9332\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "empty.cta": "\u4F53\u91CD\u3092\u8A18\u9332\u3059\u308B",
+    "empty.sampleCta": "\u30B5\u30F3\u30D7\u30EB\u3067\u9031\u6B21\u30EC\u30DD\u30FC\u30C8\u3092\u898B\u308B",
+    "picker.example": "\u521D\u671F\u5024\u306F\u8868\u793A\u4F8B\u3067\u3059\u3002\u3042\u306A\u305F\u306E\u4F53\u91CD\u306B\u5408\u308F\u305B\u3066\u304B\u3089\u8A18\u9332\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "voice.example": "\u4F8B\uFF1A\u300C\u306A\u306A\u3058\u3085\u3046\u306B\u3066\u3093\u3054\u300D\u3068\u8A71\u3059\u3068 72.5kg \u3068\u3057\u3066\u8AAD\u307F\u53D6\u308A\u307E\u3059",
+    "voice.confirmTitle": "\u3053\u306E\u5024\u3067\u8A18\u9332\u3057\u307E\u3059\u304B\uFF1F",
+    "voice.heard": "\u805E\u304D\u53D6\u308A\u7D50\u679C",
+    "voice.confirm": "\u3053\u306E\u5024\u3067\u8A18\u9332",
+    "voice.fix": "\u76F4\u3059",
+    "voice.noCandidate": "\u6570\u5024\u3092\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u3082\u3046\u4E00\u5EA6\u3086\u3063\u304F\u308A\u8A71\u3059\u304B\u3001\u624B\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
   },
   en: {
     "records.edit": "Edit",
@@ -4961,7 +5068,37 @@ var translations = {
     "pb.low": "All-time low",
     "pb.high": "All-time high",
     "pb.newlow": "New personal best!",
-    "pb.from": "From lowest"
+    "pb.from": "From lowest",
+    "weekly.title": "Rainbow Weekly Report",
+    "weekly.subtitle": "Your week by its last-7-calendar-day average, not daily ups and downs",
+    "weekly.avg": "7-day average",
+    "weekly.prevDiff": "vs previous week average",
+    "weekly.noPrev": "Record through last week to unlock the comparison",
+    "weekly.progress": "{days} more day(s) to complete 7 days ({count}/7 recorded)",
+    "weekly.missing": "No record",
+    "weekly.deviation": "from average",
+    "weekly.streak": "{days}-day recording streak",
+    "weekly.weekday": "{day} tends to sit {dev}kg from your overall average",
+    "weekly.tag": "Days after #{tag} average {change}kg change (an association, not a cause)",
+    "weekly.empty": "Start recording and your weekly report will grow here",
+    "weekly.open": "See weekly report",
+    "welcome.title": "Voice log, weekly rainbow view",
+    "welcome.body": "Stop reacting to daily ups and downs. Say your weight on the scale, then read your week as a color ribbon around your 7-day average. No account, no ads \u2014 data stays on this device.",
+    "welcome.sample": "View sample",
+    "welcome.start": "Log my weight",
+    "entry.source.sample": "Sample",
+    "sample.banner": "Sample preview (60 fictional days) \u2014 never saved to your records",
+    "sample.exit": "Exit sample",
+    "sample.readonly": "Saving and export are disabled in sample preview. Exit the sample to log.",
+    "empty.cta": "Log your weight",
+    "empty.sampleCta": "See the weekly report with sample data",
+    "picker.example": "The initial value is just an example. Adjust it to your weight before saving.",
+    "voice.example": 'Example: say "seventy two point five" to enter 72.5kg',
+    "voice.confirmTitle": "Record this value?",
+    "voice.heard": "Heard",
+    "voice.confirm": "Record this value",
+    "voice.fix": "Fix it",
+    "voice.noCandidate": "No number was recognized. Try again slowly, or enter it manually."
   }
 };
 function createTranslator(language) {
@@ -5030,6 +5167,7 @@ var voiceChoices = [];
 var voiceClock = null;
 var lastSpoken = 0;
 var voiceStart = 0;
+var voiceCandidate = null;
 var imagePreviewUrl = "";
 var detectedWeights = [];
 var activeEntryMode = "manual";
@@ -5057,6 +5195,8 @@ var recordSearchQuery = "";
 var extraFilters = { sources: [] };
 var recordDateFrom = "";
 var recordDateTo = "";
+var sampleMode = false;
+var sampleBackup = null;
 {
   const lastRecord = state.records[state.records.length - 1];
   if (lastRecord) {
@@ -5098,6 +5238,7 @@ removeExpired();
 initReminder();
 if (isNativePlatform) LocalNotifications.addListener("localNotificationActionPerformed", (e) => {
   if (e.notification?.id >= 90401 && e.notification.id <= 90449) {
+    if (sampleMode) exitSampleMode();
     activeTab = "input";
     state.form.date = todayLocal();
     explicitDate = false;
@@ -5197,6 +5338,7 @@ function safeParse(key, fallback) {
   return fallback;
 }
 function persist(next = state, keys = ["settings"], recovery = false) {
+  if (sampleMode) return false;
   if (blocked && !recovery || conflict) return false;
   try {
     for (const [key, raw] of snapshot) {
@@ -5333,13 +5475,79 @@ function showFirstLaunchModal() {
         return;
       }
       applyRestored(null, settings);
-      render();
-      if (isNativePlatform) void consumeEntry();
+      showWelcomeScreen();
     });
   });
 }
+function showWelcomeScreen() {
+  app.innerHTML = `
+    <div class="lang-modal-overlay"><div class="lang-modal" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+      <div style="font-size:2.4rem;margin-bottom:8px;" aria-hidden="true">\u{1F308}</div>
+      <h2 id="welcomeTitle">${t("welcome.title")}</h2>
+      <p>${t("welcome.body")}</p>
+      <div class="lang-modal-buttons">
+        <button type="button" data-welcome="sample">${t("welcome.sample")}</button>
+        <button type="button" data-welcome="start">${t("welcome.start")}</button>
+      </div>
+    </div></div>`;
+  app.querySelectorAll("[data-welcome]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.welcome === "sample") enterSampleMode();
+      else {
+        activeTab = "input";
+        render();
+        if (isNativePlatform) void consumeEntry();
+      }
+    });
+  });
+}
+function enterSampleMode() {
+  if (sampleMode) return;
+  stopCapture();
+  sampleBackup = { records: state.records, profile: state.profile, settings: state.settings, form: { ...state.form }, quickWeight, activeTab };
+  sampleMode = true;
+  state.records = buildSampleRecords(todayLocal());
+  applyRestored(
+    { ...state.profile, heightCm: 170 },
+    { ...state.settings, goalWeight: 68, goalStart: "", goalMode: "", goalBase: null, goalSteps: [], heights: [] }
+  );
+  quickWeight = state.records.at(-1).wt;
+  Object.assign(state.form, pickerValue(quickWeight));
+  resetViews();
+  activeTab = "graph";
+  render();
+}
+function exitSampleMode() {
+  if (!sampleMode || !sampleBackup) return;
+  stopCapture();
+  const backup = sampleBackup;
+  sampleMode = false;
+  sampleBackup = null;
+  state.records = backup.records;
+  applyRestored(backup.profile, backup.settings);
+  state.form = backup.form;
+  quickWeight = backup.quickWeight;
+  activeEntryMode = weightSource = "manual";
+  resetViews();
+  activeTab = backup.activeTab || "input";
+  statusMessage = "";
+  render();
+}
+function resetViews() {
+  recordDateFrom = recordDateTo = recordSearchQuery = "";
+  extraFilters = { sources: [] };
+  pageIndex = 0;
+  chosenDays.clear();
+  customRange = graphFilter = compareStart = null;
+  lastSavedDay = grouping = heatDate = weekFocus = "";
+}
+function sampleReadonly() {
+  if (sampleMode) setStatus(t("sample.readonly"), "error");
+  return sampleMode;
+}
 var statusClearTimer = null;
 function setStatus(message, kind = "ok") {
+  if (sampleMode && message === t("status.storageError")) message = t("sample.readonly");
   statusMessage = message;
   statusKind = kind;
   clearTimeout(statusClearTimer);
@@ -5491,6 +5699,7 @@ function render() {
     ${state.settings.hideNumbers ? `<div class="cover7">${cmd("uncover", "\u30BF\u30C3\u30D7\u3057\u3066\u8868\u793A", "Tap to show")}</div>` : ""}
     <main class="app-shell tab-layout" ${state.settings.hideNumbers || state.settings.simpleHome && !simpleRevealed && activeTab === "input" ? "inert aria-hidden=true" : ""}>
       ${activeTab === "input" ? "" : `<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">${t("tab." + activeTab)}</h1>`}
+      ${sampleMode ? `<div class="sample-banner" role="status"><span>\u{1F308} ${t("sample.banner")}</span><button type="button" class="btn secondary" data-action="exit-sample">${t("sample.exit")}</button></div>` : ""}
       <!-- Tab Content -->
       ${activeTab === "input" ? `
       <div class="tab-page tab-input">
@@ -5511,7 +5720,9 @@ function render() {
           </div>
           ${daysSinceLast >= 7 ? `<p>${lang("\u4ECA\u65E5\u304B\u3089\u307E\u305F\u8A18\u9332\u3067\u304D\u307E\u3059\u3002", "Ready whenever you want to resume.")}</p>` : ""}
           ${motivation ? `<p class="motivation-sm">${motivation}</p>` : ""}
+          ${!state.records.length ? `<button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button>` : ""}
         </div>
+        ${renderWeeklySummaryCard()}
 
         <!-- Entry section -->
         <section class="panel">
@@ -5538,6 +5749,7 @@ function render() {
                 <span class="picker-unit">${t("picker.kg")}</span>
               </div>
               <small id="weightHint" aria-live="polite"></small>
+              ${!state.records.length ? `<p class="helper">${t("picker.example")}</p>` : ""}
             </div>
             <div class="input-grid">
               <div class="field">
@@ -5573,17 +5785,25 @@ function render() {
             <div class="voice-box ${activeEntryMode === "voice" ? "" : "hidden"}">
               <h2>${t("entry.voice")}</h2>
               <p>${supportsSpeech ? isNativePlatform ? t("entry.voiceHint") : lang("\u97F3\u58F0\u306E\u51E6\u7406\u5148\u306F\u30D6\u30E9\u30A6\u30B6\u306B\u3088\u3063\u3066\u7570\u306A\u308A\u3001\u5916\u90E8\u30B5\u30FC\u30D3\u30B9\u306B\u9001\u4FE1\u3055\u308C\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002", "Your browser may send audio to an external speech service.") : t("entry.voiceUnsupported")}</p>
+              <p class="helper">${t("voice.example")}</p>
               <div class="row" style="margin-top: 12px;">
-                <button type="button" class="btn secondary" data-action="toggle-voice" ${supportsSpeech ? "" : "disabled"}>
+                <button type="button" class="btn secondary" data-action="toggle-voice" aria-pressed="${voiceActive}" ${supportsSpeech ? "" : "disabled"}>
                   ${voiceActive ? t("entry.voiceStop") : t("entry.voiceStart")}
                 </button>
-                ${voiceActive ? `<span class="voice-active-indicator">${t("status.listening")}</span>` : ""}
+                ${voiceActive ? `<span class="voice-active-indicator" role="status" aria-live="polite">${t("status.listening")}</span>` : ""}
               </div>
               <label class="toggle7"><input type="checkbox" id="decimalSpeech" ${state.settings.decimalSpeech ? "checked" : ""}>${lang("\u5C0F\u6570\u90E8\u3060\u3051\u3092\u8A71\u3059\uFF081\u301C2\u6841\uFF09", "Speak only 1\u20132 fractional digits")} \xB7 ${Math.floor(+state.form.weight || state.form.pickerInt)} kg</label>
               ${voiceActive ? `<output id="voiceTime"></output>` : ""}
-              ${voiceChoices.map((w) => `<button class="chip" type="button" data-voice-wt="${w}">${w} kg \xB7 ${lang("\u78BA\u5B9A", "Use")}</button>`).join("")}
+              ${voiceChoices.filter((w) => w !== voiceCandidate).map((w) => `<button class="chip" type="button" data-voice-wt="${w}">${w} kg \xB7 ${lang("\u78BA\u5B9A", "Use")}</button>`).join("")}
               ${cmd("manual", "\u624B\u5165\u529B\u306B\u623B\u308B", "Back to manual")}
-              <div class="voice-transcript">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
+              <div class="voice-transcript" role="status" aria-live="polite">${escapeAttr(voiceTranscript || t("entry.lastVoice"))}</div>
+              ${voiceTranscript && voiceCandidate !== null ? `<div class="voice-confirm" role="group" aria-label="${t("voice.confirmTitle")}">
+                <strong>${t("voice.confirmTitle")}</strong>
+                <div>${t("voice.heard")}: \u300C${escapeAttr(voiceTranscript)}\u300D \u2192 <span class="voice-candidate">${voiceCandidate}kg</span></div>
+                <div class="row" style="margin-top:8px;">
+                  <button type="button" class="btn save-btn-main" data-action="voice-confirm">${t("voice.confirm")}</button>
+                  <button type="button" class="btn secondary" data-action="voice-fix">${t("voice.fix")}</button>
+                </div></div>` : voiceTranscript && !voiceActive && !voiceChoices.length ? `<p class="helper">${t("voice.noCandidate")}</p>` : ""}
             </div>
 
             <div class="photo-box ${activeEntryMode === "photo" ? "" : "hidden"}">
@@ -5665,6 +5885,8 @@ function render() {
 
       ${activeTab === "graph" ? `
       <div class="tab-page tab-graph">
+        ${state.settings.logOnly ? "" : renderWeeklyReport()}
+        ${!state.records.length ? `<section class="panel"><button type="button" class="btn save-btn-main" data-action="goto-input">${t("empty.cta")}</button> <button type="button" class="btn secondary" data-action="enter-sample">${t("empty.sampleCta")}</button></section>` : ""}
         ${chartPanel(plotted)}
         ${insights("top")}
         ${insights("menu")}
@@ -5714,6 +5936,7 @@ function render() {
             </div>
           </div>
           ${cmd("week7view", "\u9031\u30FB\u6708\u3092\u5207\u66FF", "Switch week / month")}${weekFocus ? weeklyCalendar() : calendarTools() + renderCalendar()}
+          ${!state.records.length ? `<button type="button" class="btn save-btn-main" data-action="goto-input">${t("empty.cta")}</button>` : ""}
         </section>
         ${renderMonthlyStats()}
       </div>
@@ -6028,6 +6251,49 @@ function render() {
       <button onclick="location.reload()" style="margin-top:16px;padding:8px 24px;border-radius:8px;border:none;background:#ff5f6d;color:#fff;font-size:1rem;">${t("error.reload")}</button>
     </div>`;
   }
+}
+var RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
+function signedUnit(value) {
+  return (value > 0 ? "+" : "") + formatWeight(value);
+}
+function renderWeeklySummaryCard() {
+  const report = calcWeeklyReport(state.records);
+  if (!report || report.avg === null || state.settings.logOnly) return "";
+  const diff = report.diff === null ? t("weekly.noPrev") : signedUnit(report.diff);
+  return `<button type="button" class="weekly-mini" data-action="goto-weekly">
+    <span class="weekly-mini-title">\u{1F308} ${t("weekly.title")}\uFF08${report.startDate} \u2013 ${report.endDate}\uFF09</span>
+    <span>${t("weekly.avg")} <strong>${formatWeight(report.avg)}</strong></span>
+    <span>${t("weekly.prevDiff")} <strong>${diff}</strong></span>
+    <span class="weekly-mini-open">${t("weekly.open")} \u203A</span>
+  </button>`;
+}
+function renderWeeklyReport() {
+  const report = calcWeeklyReport(state.records);
+  if (!report) {
+    return `<section class="panel weekly-report"><div class="section-header"><div>
+      <h2>\u{1F308} ${t("weekly.title")}</h2><p>${t("weekly.subtitle")}</p></div></div>
+      <p class="helper">${t("weekly.empty")}</p></section>`;
+  }
+  const signed = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+  const ribbon = report.days.map((d, i) => {
+    const dow = t("day." + (/* @__PURE__ */ new Date(d.dt + "T00:00:00")).getDay());
+    if (d.wt === null) return `<div class="ribbon-day missing"><span class="ribbon-dow">${dow}</span><span class="ribbon-bar" style="background:transparent;border:1px dashed var(--border,#ccc)"></span><span class="ribbon-val">\u2014</span><span class="ribbon-dev">${t("weekly.missing")}</span></div>`;
+    const h = 14 + Math.min(34, Math.abs(d.deviation) * 22);
+    return `<div class="ribbon-day"><span class="ribbon-dow">${dow}</span><span class="ribbon-bar" style="background:${RIBBON_COLORS[i]};height:${h}px"></span><span class="ribbon-val">${formatWeight(d.wt)}</span><span class="ribbon-dev">${t("weekly.deviation")} ${signedUnit(d.deviation)}</span></div>`;
+  }).join("");
+  const insights2 = [
+    report.weekdayInsight ? t("weekly.weekday").replace("{day}", t("day." + report.weekdayInsight.dow)).replace("{dev}", signed(report.weekdayInsight.deviation)) : "",
+    report.tagInsight ? t("weekly.tag").replace("{tag}", () => escapeAttr(report.tagInsight.tag.replace(/^#/, ""))).replace("{change}", signed(report.tagInsight.avgChange)) : "",
+    report.streak >= 2 ? t("weekly.streak").replace("{days}", report.streak) : ""
+  ].filter(Boolean);
+  return `<section class="panel weekly-report" aria-label="${t("weekly.title")}">
+    <div class="section-header"><div><h2>\u{1F308} ${t("weekly.title")}</h2><p>${t("weekly.subtitle")}\uFF08${report.startDate} \u2013 ${report.endDate}\uFF09</p></div></div>
+    <div class="weekly-headline"><div><div class="label">${t("weekly.avg")}</div><div class="weekly-avg">${report.avg !== null ? formatWeight(report.avg) : "--"}</div></div>
+    <div><div class="label">${t("weekly.prevDiff")}</div><div class="weekly-diff">${report.diff !== null ? signedUnit(report.diff) : t("weekly.noPrev")}</div></div></div>
+    <div class="ribbon-row">${ribbon}</div>
+    ${report.remainingDays > 0 ? `<p class="helper">${t("weekly.progress").replace("{days}", report.remainingDays).replace("{count}", report.count)}</p>` : ""}
+    ${insights2.length ? `<ul class="weekly-insights">${insights2.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+  </section>`;
 }
 function renderMonthlyStats() {
   const monthlyStats = calcMonthlyStats(state.records);
@@ -7130,7 +7396,11 @@ function updateRecordList() {
   app.querySelector("#matchPlot").innerHTML = filtered.length > 1 && hasFilter ? miniLine(filtered, "wt", lang("\u691C\u7D22\u7D50\u679C", "Matches") + " kg") : "";
   if (filtered.length > 1 && hasFilter) app.querySelector("#recordSummary").textContent += " \xB7 " + filtered[0].dt + " \u2192 " + filtered.at(-1).dt + " " + signedWeight(filtered.at(-1).wt - filtered[0].wt);
   if (!filtered.length) {
-    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")} ${hasFilter ? lang("\u671F\u9593\u3092\u5E83\u3052\u308B\u304B\u6761\u4EF6\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Widen the dates or clear filters.") : ""}</div>`;
+    list.innerHTML = `<div class="empty-state">${t(state.records.length ? "records.noMatch" : "records.empty")} ${hasFilter ? lang("\u671F\u9593\u3092\u5E83\u3052\u308B\u304B\u6761\u4EF6\u3092\u89E3\u9664\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Widen the dates or clear filters.") : ""}${state.records.length ? "" : ` <button type="button" class="btn secondary" data-action="goto-input">${t("empty.cta")}</button>`}</div>`;
+    list.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => {
+      activeTab = "input";
+      render();
+    });
     return;
   }
   const size = showAllRecords || hasFilter ? 50 : 5;
@@ -7321,6 +7591,17 @@ function bindEvents() {
       render();
     });
   });
+  app.querySelector('[data-action="enter-sample"]')?.addEventListener("click", enterSampleMode);
+  app.querySelector('[data-action="exit-sample"]')?.addEventListener("click", exitSampleMode);
+  app.querySelector('[data-action="goto-input"]')?.addEventListener("click", () => {
+    activeTab = "input";
+    render();
+  });
+  app.querySelector('[data-action="goto-weekly"]')?.addEventListener("click", () => {
+    activeTab = "graph";
+    render();
+    window.scrollTo(0, 0);
+  });
   app.querySelector('[data-action="save-profile"]')?.addEventListener("click", saveProfile);
   app.querySelector('[data-action="save-settings"]')?.addEventListener("click", saveSettings);
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecordFromPicker);
@@ -7329,6 +7610,19 @@ function bindEvents() {
   app.querySelector('[data-action="pick-native-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Photos));
   app.querySelector('[data-action="take-photo"]')?.addEventListener("click", () => pickNativePhoto(CameraSource.Camera));
   app.querySelector('[data-action="toggle-voice"]')?.addEventListener("click", toggleVoiceInput);
+  app.querySelector('[data-action="voice-confirm"]')?.addEventListener("click", () => {
+    if (voiceCandidate !== null) saveRecordWithWeight(voiceCandidate, "voice");
+  });
+  app.querySelector('[data-action="voice-fix"]')?.addEventListener("click", () => {
+    const weight = voiceCandidate;
+    stopVoice();
+    activeEntryMode = "manual";
+    voiceTranscript = "";
+    voiceChoices = [];
+    voiceCandidate = null;
+    useWeight(weight);
+    weightSource = "voice";
+  });
   app.querySelector("#photoInput")?.addEventListener("change", handlePhotoSelection);
   app.querySelector("#importInput")?.addEventListener("change", (event) => readImport(event, false));
   app.querySelector('[data-action="quick-save"]')?.addEventListener("click", quickSaveRecord);
@@ -7709,6 +8003,8 @@ function refreshWeight() {
 }
 function saveRecordFromPicker() {
   if (activeEntryMode === "photo" && detectedWeights.length > 1 && weightSource !== "photo") return setStatus(lang("\u5019\u88DC\u3092\u9078\u3076\u304B\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Select a candidate or return to manual."), "error");
+  if (activeEntryMode === "voice" && voiceTranscript && voiceCandidate !== null)
+    return setStatus(lang("\u805E\u304D\u53D6\u3063\u305F\u5024\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Confirm the recognized weight first."), "error");
   if (activeEntryMode === "voice" && voiceTranscript && !parseVoiceWeight(voiceTranscript)) {
     setStatus(lang("kg\u5358\u4F4D\u3067\u518D\u5165\u529B\u3059\u308B\u304B\u3001\u624B\u5165\u529B\u306B\u5207\u308A\u66FF\u3048\u3066\u304F\u3060\u3055\u3044\u3002", "Retry in kilograms or switch to manual entry."), "error");
     return;
@@ -7721,6 +8017,7 @@ function quickSaveRecord() {
   saveRecordWithWeight(quickWeight, "quick");
 }
 function saveRecordWithWeight(weight, source) {
+  if (sampleReadonly()) return;
   if (!isValidISODate(state.form.date) || state.form.date > todayLocal()) {
     setStatus(t("entry.invalidDate"), "error");
     return;
@@ -7805,6 +8102,7 @@ function showUndoSnackbar(message) {
   }, 8e3);
 }
 function undoLastSave() {
+  if (sampleReadonly()) return;
   if (!lastUndoState) return;
   clearTimeout(undoTimer);
   const { records, profile, settings: prior, transfer: oldTransfer, applied, quickWeight: oldWeight } = lastUndoState;
@@ -7894,6 +8192,7 @@ function stopVoice() {
   watchSpeech();
 }
 function stopCapture() {
+  voiceCandidate = null;
   voiceChoices = [];
   stopVoice();
   clearPhoto();
@@ -8001,11 +8300,7 @@ async function toggleVoiceInput() {
     recognition.onresult = (event) => {
       updateChoices(Array.from(event.results).flatMap((group) => Array.from(group, (item) => item.transcript)));
       voiceTranscript = Array.from(event.results).map((result) => result[0]?.transcript || "").join(" ");
-      const weight = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null);
-      if (weight) {
-        weightSource = "voice";
-        Object.assign(state.form, pickerValue(weight));
-      }
+      voiceCandidate = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null) ?? null;
       render();
     };
     recognition.onerror = (event) => {
@@ -8045,11 +8340,7 @@ async function toggleNativeVoiceInput() {
       if (token !== voiceSession) return;
       updateChoices(matches || []);
       voiceTranscript = matches?.find((text) => parseVoiceWeight(text, state.records.at(-1)?.wt)) || matches?.[0] || "";
-      const weight = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt);
-      if (weight) {
-        weightSource = "voice";
-        Object.assign(state.form, pickerValue(weight));
-      }
+      voiceCandidate = state.settings.decimalSpeech ? null : parseVoiceWeight(voiceTranscript, state.records.at(-1)?.wt ?? null) ?? null;
       render();
     });
     await NativeSpeechRecognition.addListener("listeningState", ({ status }) => {
@@ -8076,6 +8367,7 @@ async function toggleNativeVoiceInput() {
   }
 }
 async function exportExcel() {
+  if (sampleReadonly()) return;
   const records = matchingRecords();
   if (!records.length) {
     setStatus(t("records.empty"), "error");
@@ -8110,6 +8402,7 @@ async function exportExcel() {
   }
 }
 async function exportCSV() {
+  if (sampleReadonly()) return;
   const records = matchingRecords();
   if (!records.length) {
     setStatus(t("records.empty"), "error");
@@ -8163,7 +8456,7 @@ function openSheet(title, fields, action, onSubmit) {
     event.preventDefault();
     const error = onSubmit(new FormData(form));
     if (error) {
-      dialog.querySelector(".sheet-error").textContent = error;
+      dialog.querySelector(".sheet-error").textContent = sampleMode && error === t("status.storageError") ? t("sample.readonly") : error;
       const field = form.elements.wt && (!validateWeight(form.elements.wt.value).valid ? form.elements.wt : !validateBodyFat(form.elements.bf.value).valid ? form.elements.bf : null);
       if (field) {
         field.setAttribute("aria-invalid", "true");
@@ -8358,6 +8651,10 @@ function previewImport(rows, errors = [], profile, settings, format = "JSON", al
   bindImportTools(rows, errors, profile, settings, format, allRows, plan);
 }
 async function readImport(event, csv) {
+  if (sampleReadonly()) {
+    event.target.value = "";
+    return;
+  }
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
@@ -8436,6 +8733,7 @@ ${lines.join("\n")}${summaryLines.join("\n")}`;
   }
 }
 async function downloadFile(content, filename, mimeType) {
+  if (sampleReadonly()) throw new DOMException("sample", "AbortError");
   filename = filename.replace(/(\.[^.]+)$/, "-" + Date.now() + "$1");
   if ((isNativePlatform || mimeType === "image/png") && navigator.share) {
     const file = new File([content], filename, { type: mimeType.split(";")[0] });
@@ -8551,6 +8849,7 @@ function spawnConfetti() {
   }, 4e3);
 }
 async function exportData(password) {
+  if (sampleReadonly()) return;
   const payload = backupPayload(state, app.querySelector("#backupMode").value);
   const protect = typeof password === "string";
   try {
@@ -8564,6 +8863,7 @@ async function exportData(password) {
   }
 }
 async function resetData(all = false) {
+  if (sampleReadonly()) return;
   const msg = state.records.length ? `${t("confirm.reset")}
 
 (${recordCount(state.records.length)})` : t("confirm.reset");
@@ -9041,6 +9341,7 @@ function saveGoal() {
   storeGoal();
 }
 function queueReminder(enabled, time, skipRecorded, background = false, prefs = state.settings) {
+  if (sampleMode) return Promise.resolve();
   const run = async () => {
     const ids = await configureReminder(LocalNotifications, enabled, time, prefs.neutralReminder ? lang("\u304A\u77E5\u3089\u305B", "Reminder") : t("app.title"), prefs.neutralReminder ? lang("\u4ECA\u65E5\u306E\u8A18\u9332\u3092\u78BA\u8A8D\u3057\u307E\u3057\u3087\u3046", "Check today's entry") : t("reminder.body"), {
       snoozeAt: prefs.snoozeAt,
@@ -9062,7 +9363,7 @@ function queueReminder(enabled, time, skipRecorded, background = false, prefs = 
 }
 async function checkReminderPermission() {
   const settings = state.settings;
-  if (!settings.reminderEnabled || savingReminder || blocked || conflict) return;
+  if (sampleMode || !settings.reminderEnabled || savingReminder || blocked || conflict) return;
   try {
     const granted = isNativePlatform ? (await LocalNotifications.checkPermissions()).display === "granted" : "Notification" in window && Notification.permission === "granted";
     if (state.settings !== settings || savingReminder) return;
@@ -9099,6 +9400,7 @@ async function restoreReminder() {
   }
 }
 async function saveReminder() {
+  if (sampleReadonly()) return;
   if (savingReminder) return;
   if (reminderDraft.reminderEnabled && !reminderDraft.reminderTime)
     return setStatus(lang("\u901A\u77E5\u6642\u523B\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "Choose a reminder time."), "error");
@@ -10261,6 +10563,7 @@ function bindInsights() {
     app.querySelectorAll("[data-share-item]").forEach((el) => el.onchange = update);
     app.querySelector('[data-do="shareText"]')?.addEventListener("click", async () => {
       try {
+        if (sampleReadonly()) return;
         await navigator.share({ text: preview.textContent });
       } catch (e) {
         if (e.name !== "AbortError") setStatus(t("share.error"), "error");
@@ -10510,6 +10813,7 @@ async function consumeEntry() {
   try {
     const request = await RainbowDevice.consumeEntry();
     if (!request.open) return;
+    if (sampleMode) exitSampleMode();
     if (request.weight && !validateWeight(request.weight).valid) return;
     const existing = state.records.find((r) => r.dt === todayLocal());
     if (request.weight && !confirm(
@@ -10548,6 +10852,7 @@ function bindHealth() {
   for (const button of buttons)
     button.onclick = async () => {
       const date = day.value, write = button.dataset.do === "healthWrite", entry = state.records.find((r) => r.dt === date);
+      if (sampleReadonly()) return;
       if (!isValidISODate(date) || date > todayLocal()) return setStatus(t("entry.invalidDate"), "error");
       if (write && (!entry || blocked || conflict)) return setStatus(t("records.noMatch"), "error");
       if (write && !confirm(
@@ -10629,6 +10934,7 @@ function bindDevice() {
       lock.value = String(x.enabled ? x.delay : -1);
       lock.disabled = false;
       lock.onchange = async () => {
+        if (sampleReadonly()) return;
         lock.disabled = true;
         try {
           const delay = +lock.value;
