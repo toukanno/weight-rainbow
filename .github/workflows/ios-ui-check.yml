@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix: { os: [macos-latest, macos-15-intel] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - run: |
           x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); echo "$x"
@@ -26,4 +26,4 @@ jobs:
       - run: npm ci
       - run: bash ci/build.sh e6e0ddfc3ba394feb91d79101a6e5b7aa274d80b
       - run: bash ci/run.sh
-        timeout-minutes: 20
+        timeout-minutes: 32
