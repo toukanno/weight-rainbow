@@ -414,8 +414,8 @@ function showFirstLaunchModal() {
         <p class="helper">日付と体重を入力して保存し、履歴で確認。記録は端末内に残ります。設定からJSONで退避できます。<br>Enter date and weight, save, then check History. Data stays on this device. Export JSON in Settings.</p>
         <details><summary>機種変更 / Move devices</summary><p>旧端末の設定でJSONを保存し、新端末の設定から読み込み、履歴の件数と期間を確認します。<br>Export JSON in Settings on the old device. Import on the new device, then check history counts and dates.</p></details>
         <div class="lang-modal-buttons">
-          <button type="button" data-lang="ja">🇯🇵 日本語</button>
-          <button type="button" data-lang="en">🇬🇧 English</button>
+          <button type="button" data-lang="ja"><span class="lang-badge" aria-hidden="true">あ</span><span class="lang-flag" aria-hidden="true">🇯🇵 </span>日本語</button>
+          <button type="button" data-lang="en"><span class="lang-badge" aria-hidden="true">A</span><span class="lang-flag" aria-hidden="true">🇬🇧 </span>English</button>
         </div>
       </div>
     </div>
