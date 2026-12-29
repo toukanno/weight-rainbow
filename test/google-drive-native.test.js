@@ -1,24 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 
-const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-describe("Google Drive backup on native (iOS)", () => {
-  it("removes Drive buttons instead of binding them on native", () => {
-    expect(appSource).toContain(
-      "app.querySelectorAll('[data-action=\"google-backup\"], [data-action=\"google-restore\"]').forEach((b) => b.remove())",
-    );
-  });
-
-  it("never reads a Google client ID on native, so auth stays unconfigured", () => {
-    expect(appSource).toContain(
-      'const GOOGLE_CLIENT_ID = isNativePlatform ? "" : window.__GOOGLE_CLIENT_ID__ || "";',
-    );
-  });
-
-  it("keeps the web binding for non-native platforms", () => {
-    expect(appSource).toContain(
-      "app.querySelector('[data-action=\"google-backup\"]')?.addEventListener(\"click\", googleBackup)",
+// 1.1 removed the unconfigured Google Drive backup on every platform.
+// Keep it out of iOS builds (App Store Guideline 2.1 dead-feature risk).
+describe("Google Drive backup stays removed", () => {
+  it.each([
+    "src/app.js",
+    "index.html",
+    "ios/App/App/public/app.bundle.js",
+    "ios/App/App/public/index.html",
+  ])("%s has no Drive buttons, client ID or Google scripts", (path) => {
+    expect(read(path)).not.toMatch(
+      /google-backup|google-restore|__GOOGLE_CLIENT_ID__|accounts\.google\.com|googleapis\.com/,
     );
   });
 });

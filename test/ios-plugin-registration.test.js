@@ -13,11 +13,12 @@ describe("iOS local plugin registration", () => {
     expect(storyboard).not.toContain('customClass="CAPBridgeViewController"');
   });
 
-  it("registers SpeechRecognition in capacitorDidLoad", () => {
+  it("registers the local plugins in capacitorDidLoad", () => {
     const vc = read("ios/App/App/MainViewController.swift");
     expect(vc).toContain("class MainViewController: CAPBridgeViewController");
     expect(vc).toContain("override open func capacitorDidLoad()");
     expect(vc).toContain("registerPluginInstance(SpeechRecognition())");
+    expect(vc).toContain("registerPluginInstance(RainbowDevice())");
   });
 
   it("compiles MainViewController.swift in the App target", () => {
