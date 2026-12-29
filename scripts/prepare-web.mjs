@@ -40,9 +40,10 @@ async function main() {
       statics.map((entry) => cp(resolve(root, entry), resolve(webDir, entry), { recursive: true }))
     );
 
-    // Read original index.html and rewrite the script tag to point at the bundle
+    // GitHub Pages serves the repository root, where the synced bundle is already
+    // checked in. The standalone build must use its own newly generated bundle.
     const html = await readFile(resolve(root, "index.html"), "utf8");
-    const script = '<script type="module" src="./src/app.js"></script>';
+    const script = '<script type="module" src="./ios/App/App/public/app.bundle.js"></script>';
     if (html.split(script).length !== 2) throw Error("Expected exactly one app module in index.html");
     const patched = html.replace(script, '<script type="module" src="./app.bundle.js"></script>');
     await writeFile(resolve(webDir, "index.html"), patched, "utf8");
