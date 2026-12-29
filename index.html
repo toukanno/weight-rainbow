@@ -197,6 +197,7 @@
       html {
         touch-action: manipulation;
         -webkit-touch-callout: none;
+        scroll-padding-top: env(safe-area-inset-top, 0px);
         scroll-padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
       }
 
@@ -212,6 +213,22 @@
           env(safe-area-inset-right, 0)
           env(safe-area-inset-bottom, 0)
           env(safe-area-inset-left, 0);
+      }
+
+      /* The page scrolls behind the iOS status bar. Cover that strip so the clock and battery stay readable. */
+      body::before {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 900;
+        height: env(safe-area-inset-top, 0px);
+        background: var(--bg);
+        background: color-mix(in srgb, var(--bg) 82%, transparent);
+        -webkit-backdrop-filter: blur(16px);
+        backdrop-filter: blur(16px);
+        pointer-events: none;
       }
 
       ::selection {
@@ -4167,6 +4184,7 @@
       .cover7,.expanded7 {position:fixed!important;inset:0!important;z-index:3000!important;background:var(--surface-strong)!important;overflow:auto;margin:0!important;padding:calc(18px + env(safe-area-inset-top)) 16px 50px!important}
       .cover7 {color:white;background:#21213b!important;display:grid;place-items:center;z-index:99999!important}
       .expanded7 #chart {height:55vh}
+      body:has(.expanded7)::before {z-index:3001}
       body.compact .record-item {padding-block:6px;margin-block:3px;gap:4px}
       body.colorSource .record-item {border-inline-start:4px solid #64748b}
       body.colorSource [data-origin=voice] {border-color:#2563eb}
