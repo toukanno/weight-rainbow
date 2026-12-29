@@ -526,6 +526,13 @@
         transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
       }
 
+      /* The native iOS control ignores border-box, so width: 100% plus padding sticks out of the card. */
+      input:is([type="date"], [type="time"], [type="month"]) {
+        -webkit-appearance: none;
+        appearance: none;
+        min-width: 0;
+      }
+
       input::placeholder {
         color: var(--muted);
         opacity: 0.6;
@@ -812,9 +819,12 @@
         cursor: pointer;
         transition: all 0.15s;
       }
-      .note-tag:hover {
-        color: var(--accent);
-        border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+      /* iOS keeps :hover on whatever moves under the last tap, so limit it to devices with a pointer. */
+      @media (hover: hover) {
+        .note-tag:hover {
+          color: var(--accent);
+          border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+        }
       }
       .note-tag.active {
         background: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -2494,8 +2504,10 @@
         transition: background 0.15s;
       }
 
-      .record-delete:hover {
-        background: color-mix(in srgb, var(--error, #dc2626) 16%, transparent);
+      @media (hover: hover) {
+        .record-delete:hover {
+          background: color-mix(in srgb, var(--error, #dc2626) 16%, transparent);
+        }
       }
 
       /* Export Buttons */
@@ -3504,8 +3516,10 @@
         color: #e4e7f0;
       }
 
-      body[data-theme="midnight"] .google-btn:hover {
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+      @media (hover: hover) {
+        body[data-theme="midnight"] .google-btn:hover {
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        }
       }
 
       body[data-theme="midnight"] .record-delete {
