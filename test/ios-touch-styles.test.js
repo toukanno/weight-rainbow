@@ -25,3 +25,10 @@ it("turns off the native date control, which overflows its card on iOS", () => {
   expect(rule).toMatch(/-webkit-appearance:\s*none/);
   expect(rule).toMatch(/min-width:\s*0/);
 });
+
+it("covers the strip behind the iOS status bar while the page scrolls", () => {
+  const rule = css.match(/body::before\s*\{([^}]*)\}/)?.[1];
+  expect(rule).toMatch(/position:\s*fixed/);
+  expect(rule).toMatch(/height:\s*env\(safe-area-inset-top, 0px\)/);
+  expect(rule).toMatch(/pointer-events:\s*none/);
+});
