@@ -5453,8 +5453,8 @@ function showFirstLaunchModal() {
         <p class="helper">\u65E5\u4ED8\u3068\u4F53\u91CD\u3092\u5165\u529B\u3057\u3066\u4FDD\u5B58\u3057\u3001\u5C65\u6B74\u3067\u78BA\u8A8D\u3002\u8A18\u9332\u306F\u7AEF\u672B\u5185\u306B\u6B8B\u308A\u307E\u3059\u3002\u8A2D\u5B9A\u304B\u3089JSON\u3067\u9000\u907F\u3067\u304D\u307E\u3059\u3002<br>Enter date and weight, save, then check History. Data stays on this device. Export JSON in Settings.</p>
         <details><summary>\u6A5F\u7A2E\u5909\u66F4 / Move devices</summary><p>\u65E7\u7AEF\u672B\u306E\u8A2D\u5B9A\u3067JSON\u3092\u4FDD\u5B58\u3057\u3001\u65B0\u7AEF\u672B\u306E\u8A2D\u5B9A\u304B\u3089\u8AAD\u307F\u8FBC\u307F\u3001\u5C65\u6B74\u306E\u4EF6\u6570\u3068\u671F\u9593\u3092\u78BA\u8A8D\u3057\u307E\u3059\u3002<br>Export JSON in Settings on the old device. Import on the new device, then check history counts and dates.</p></details>
         <div class="lang-modal-buttons">
-          <button type="button" data-lang="ja">\u{1F1EF}\u{1F1F5} \u65E5\u672C\u8A9E</button>
-          <button type="button" data-lang="en">\u{1F1EC}\u{1F1E7} English</button>
+          <button type="button" data-lang="ja"><span class="lang-badge" aria-hidden="true">\u3042</span><span class="lang-flag" aria-hidden="true">\u{1F1EF}\u{1F1F5} </span>\u65E5\u672C\u8A9E</button>
+          <button type="button" data-lang="en"><span class="lang-badge" aria-hidden="true">A</span><span class="lang-flag" aria-hidden="true">\u{1F1EC}\u{1F1E7} </span>English</button>
         </div>
       </div>
     </div>
