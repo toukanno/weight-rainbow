@@ -31,10 +31,13 @@ async function main() {
     ),
   );
 
-  // Read original index.html and rewrite the script tag to point at the bundle
+  // GitHub Pages serves the repository root, where the synced bundle is already
+  // checked in. The standalone build must use its own newly generated bundle.
   const html = await readFile(resolve(root, "index.html"), "utf8");
+  const pagesEntry = '<script type="module" src="./ios/App/App/public/app.bundle.js"></script>';
+  if (!html.includes(pagesEntry)) throw new Error("Missing GitHub Pages bundle entry in index.html");
   const patched = html.replace('    <script src="https://accounts.google.com/gsi/client" async defer></script>', "").replace(
-    '<script type="module" src="./src/app.js"></script>',
+    pagesEntry,
     '<script type="module" src="./app.bundle.js"></script>',
   );
   await writeFile(resolve(webDir, "index.html"), patched, "utf8");
