@@ -1,0 +1,18 @@
+name: Temporary web look screenshots
+on:
+  push:
+    branches: [tmp/web-look-shots]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-color-emoji >/dev/null
+          python3 -m venv "$RUNNER_TEMP/v" && . "$RUNNER_TEMP/v/bin/activate"
+          pip install -q playwright && playwright install --with-deps chromium >/dev/null
+          python3 -m http.server 8946 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1; python3 shots.py
