@@ -2750,6 +2750,10 @@
         border-radius: 4px;
       }
 
+      /* WebKit draws native menus in the OS palette unless the app theme is explicit. */
+      select { color-scheme: light; }
+      body[data-theme="midnight"]:not(.contrast) select { color-scheme: dark; }
+
       /* Midnight theme overrides for inputs */
       body[data-theme="midnight"] input,
       body[data-theme="midnight"] select {
