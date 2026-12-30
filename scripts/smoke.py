@@ -11,6 +11,16 @@ with sync_playwright() as p:
   page.on('console',lambda e:errors.append(e.text[:160]) if e.type=='error' else None)
   page.goto('http://127.0.0.1:8946')
   records=[dict(dt=date(i),wt=60+i,note='memo',source='manual') for i in reversed(range(9))]
+  # Opening directly on Graph must render both reports before any tab switch.
+  if width == 320:
+   page.evaluate('data=>Object.entries(data).forEach(([k,v])=>localStorage.setItem("weightRainbow."+k,JSON.stringify(v)))',
+                 dict(records=records,settings=dict(language=lang,startTab='graph'),firstLaunchDone=1))
+   page.reload()
+   page.wait_for_selector('.weekly-report .ribbon-bar')
+   page.click('#pairedReport summary')
+   page.wait_for_selector('#pairedReport [data-pair-shortcuts] button')
+   assert page.locator('#pairedReport [data-review-day]').count()==0
+   assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
   page.evaluate('data=>Object.entries(data).forEach(([k,v])=>localStorage.setItem("weightRainbow."+k,JSON.stringify(v)))',dict(records=records,settings=dict(language=lang),firstLaunchDone=1))
   page.reload()
   saved=lambda:page.evaluate('JSON.parse(localStorage.getItem("weightRainbow.records"))')

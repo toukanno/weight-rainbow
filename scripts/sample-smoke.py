@@ -34,6 +34,17 @@ with sync_playwright() as browser:
     shot("sample")
     before = page.evaluate(STORAGE)
 
+    review = page.locator("#pairedReport")
+    review.locator("summary").click()
+    review.locator("[data-review-day]").first.wait_for()
+    assert review.locator("[data-review-day]").count() == 7
+    review.locator("[data-more-pairs]").click()
+    assert review.locator("[data-review-day]").count() == 14
+    review.locator("select").select_option("7")
+    assert review.locator("[data-review-day]").count() == 5
+    assert review.locator("[data-more-pairs]").is_hidden()
+    assert page.evaluate(STORAGE) == before
+
     # Press every control on every tab. Nothing may reach storage or a file.
     result = page.evaluate("""async()=>{
       const skip='[data-action=exit-sample],[data-tab],[data-action=zoom-photo],[type=file],a';

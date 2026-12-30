@@ -1,5 +1,5 @@
 import {protectBackup,unlockBackup} from "./backup.js";
-import { reportTables,periodComparison,stableRanges } from "./reports.js";
+import { reportTables, periodComparison, stableRanges, pairedReadingReport } from "./reports.js";
 import { restAdjusted, shift, daysBetween, monday, avg, tagsOf, groups, aggregate, refine, bulkChange, revision, splitHistory } from "./review.js";
 import { upcoming, usesSlots, configureReminder, verifyReminders } from "./reminder.js";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -96,6 +96,8 @@ import { NativeSpeechRecognition, RainbowDevice } from "./native-speech.js";
 
 const app = document.getElementById("app");
 const APP_VERSION = typeof __RAINBOW_VERSION__ === "undefined" ? "dev" : __RAINBOW_VERSION__;
+// A saved Graph start tab renders the weekly report during initialization.
+const RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
 
 // Inline HTML escape for error handlers (escapeAttr may not be available yet)
 function escHtml(s) { return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
@@ -1240,8 +1242,6 @@ function render() {
   }
 }
 
-
-const RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
 
 function signedUnit(value) {
   return (value > 0 ? "+" : "") + formatWeight(value);
@@ -2416,6 +2416,15 @@ function renderPersonalBest() {
   `;
 }
 
+function readingLabels() {
+  return {
+    paired: lang("朝と夜の両方", "Both AM and PM"),
+    amOnly: lang("朝のみ", "AM only"),
+    pmOnly: lang("夜のみ", "PM only"),
+    unassigned: lang("時間帯未指定", "Unassigned"),
+  };
+}
+
 function historyFilters() {
   const f = extraFilters;
   const bounds = (key,label) => `<fieldset><legend>${label}</legend><div class="date-range-fields">
@@ -2424,6 +2433,12 @@ function historyFilters() {
     </div></fieldset>`;
   return `<details id="advanced" ${Object.keys(f).length>1 || f.sources.length ? "open":""}>
     <summary>${lang("詳細条件と並べ替え","Filters and sorting")}</summary>
+    <label>${lang("朝・夜の記録", "AM / PM readings")}
+      <select data-filter="readings">
+        ${renderOption("", f.readings || "", lang("すべて", "All"))}
+        ${Object.entries(readingLabels()).map(([key, label]) => renderOption(key, f.readings, label)).join("")}
+      </select>
+    </label>
     <label>${lang("開始月から1年間","One year from")}<input type="month" id="yearFrom"></label>
     ${cmd("tagNotes","指定タグのメモだけ出力","Export tagged notes only")}
     <label>${lang("体重計","Scale")}<select data-filter="scale">${scaleOptions(f.scale,true)}</select></label>
@@ -2463,6 +2478,7 @@ function updateRecordList() {
     + (hasFilter ? " / " + recordCount(state.records.length) + lang("（除外 "," (excluded ") + (state.records.length-filtered.length) + ")" : "");
   const average = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
   app.querySelector("#recordSummary").textContent = (average === null ? count : count + " · " + t("chart.avg") + " " + formatWeight(average)) + extraFilters.sources.map(k=>" · "+t("entry.source."+k)).join("");
+  if (extraFilters.readings) app.querySelector("#recordSummary").textContent += " · " + readingLabels()[extraFilters.readings];
   app.querySelector("#matchPlot").innerHTML=filtered.length>1&&hasFilter?miniLine(filtered,"wt",lang("検索結果","Matches")+" kg"):"";
   if(filtered.length>1 && hasFilter) app.querySelector("#recordSummary").textContent+=" · "+filtered[0].dt+" → "+filtered.at(-1).dt+" "+signedWeight(filtered.at(-1).wt-filtered[0].wt);
   if (!filtered.length) {
@@ -4801,12 +4817,19 @@ function useWeight(w) {
   render();
 }
 function showHistoryDay(dt) {
+  showHistoryRange(dt, dt);
+}
+function showHistoryRange(from, to, readings = "") {
   activeTab = "records";
   pageIndex = 0;
-  extraFilters = { sources: [] };
+  extraFilters = readings ? { sources: [], readings } : { sources: [] };
   recordSearchQuery = "";
-  recordDateFrom = recordDateTo = dt;
+  recordDateFrom = from;
+  recordDateTo = to;
   render();
+  // A shortcut should show the filtered records first. The active filter is in the summary.
+  const advanced = app.querySelector("#advanced");
+  if (readings && advanced) advanced.open = false;
   window.scrollTo(0, 0);
 }
 function bindOptions() {
@@ -6466,6 +6489,82 @@ function removeExpired() {
   if (keep.length !== trash.length) updateTransfer({ trash: keep });
 }
 
+function bindPairedReport() {
+  const section = app.querySelector("#pairedReport");
+  if (!section) return;
+  const period = section.querySelector("select");
+  const summary = section.querySelector("[role=status]");
+  const shortcuts = section.querySelector("[data-pair-shortcuts]");
+  const list = section.querySelector("[data-pair-list]");
+  const more = section.querySelector("[data-more-pairs]");
+  const am = lang("朝", "AM");
+  const pm = lang("夜", "PM");
+  const dayCount = (n) => lang(n + "日", n + (n === 1 ? " day" : " days"));
+  const pageSize = 7;
+  let pairs = [], shown = 0;
+
+  function appendPage() {
+    const next = pairs.slice(shown, shown + pageSize);
+    const nextHTML = next.map((row) => `
+      <li><button type="button" data-review-day="${row.dt}">
+        <span>${escapeAttr(displayDate(row.dt))}</span>
+        <strong>${signedWeight(row.delta)}</strong>
+        <span>${am} ${formatWeight(row.am)} · ${pm} ${formatWeight(row.pm)}</span>
+      </button></li>`).join("");
+    list.insertAdjacentHTML("beforeend", nextHTML);
+    if (shown) list.children[shown]?.firstElementChild.focus({ preventScroll: true });
+    shown += next.length;
+    more.hidden = shown >= pairs.length;
+    more.textContent = lang("さらに表示", "Show more") + ` (${shown}/${pairs.length})`;
+  }
+
+  function update() {
+    list.replaceChildren();
+    shortcuts.replaceChildren();
+    more.hidden = true;
+    shown = 0;
+    pairs = [];
+    if (!section.open) {
+      summary.replaceChildren();
+      return;
+    }
+    const report = pairedReadingReport(state.records, todayLocal(), period.value);
+    const { from, to, means, excluded } = report;
+    pairs = report.pairs;
+    const dates = from ? `${from} – ${to}` : lang(`${to} までの全期間`, `All dates through ${to}`);
+    const labels = readingLabels();
+    for (const key of ["amOnly", "pmOnly", "unassigned"]) {
+      if (!report[key]) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chip";
+      button.textContent = labels[key] + " " + dayCount(report[key]);
+      button.setAttribute("aria-label", lang("履歴で見る ", "Show in Records ") + button.textContent);
+      button.onclick = () => showHistoryRange(from, to, key);
+      shortcuts.append(button);
+    }
+    summary.innerHTML = `
+      <p class="helper">${dates}</p>
+      ${means ? `
+        <div class="pair-stats">
+          <span>${lang("平均差（夜 − 朝）", "Mean difference (PM − AM)")} · ${dayCount(pairs.length)}</span>
+          <strong>${signedWeight(means.delta)}</strong>
+          <span>${lang("朝の平均", "AM mean")} ${formatWeight(means.am)}</span>
+          <span>${lang("夜の平均", "PM mean")} ${formatWeight(means.pm)}</span>
+        </div>` : `<p>${lang("この期間に朝と夜の両方を記録した日はありません。", "No days with both readings in this period.")}</p>`}
+      ${excluded ? `<p class="helper">${lang("重複・無効で除外", "Duplicate or invalid")} ${dayCount(excluded)}</p>` : ""}`;
+    if (pairs.length) appendPage();
+  }
+
+  section.ontoggle = update;
+  period.onchange = update;
+  more.onclick = appendPage;
+  list.onclick = (event) => {
+    const day = event.target.closest("[data-review-day]")?.dataset.reviewDay;
+    if (day) showHistoryDay(day);
+  };
+}
+
 function reportMenu() {
   if (!state.records.length) return "";
   return `<section class="panel options7"><h2>${lang("振り返り", "Review")}</h2>
@@ -6479,6 +6578,20 @@ function reportMenu() {
     "Compare intervals and find stable periods"
   )}
     ${cmd("recap", "期間のまとめ・週メモ", "Period summary and weekly notes")}
+    <details id="pairedReport">
+      <summary>${lang("朝と夜の体重を比べる", "Compare morning and evening readings")}</summary>
+      <label>${lang("集計期間", "Time range")}
+        <select>${["7", "30", "90", "all"].map((key) => renderOption(key, "30", t("chart.period." + key))).join("")}</select>
+      </label>
+      <p class="helper">${lang(
+        "朝と夜の記録がそろった日だけを集計します。履歴の「朝・夜」で入力できます。",
+        "Only days with both readings count. Use AM / PM in Records to enter them."
+      )}</p>
+      <div role="status" aria-atomic="true"></div>
+      <div data-pair-shortcuts></div>
+      <ul data-pair-list aria-label="${lang("日別の差（夜 − 朝）", "Daily difference (PM − AM)")}"></ul>
+      <button type="button" class="chip" data-more-pairs hidden></button>
+    </details>
     ${[
       ["details", "測定時刻・目標・平均の交差", "Time, goals and crossings"],
       ["month", "月・四半期・年別", "Months and quarters"],
@@ -6492,6 +6605,7 @@ function reportMenu() {
   </section>`;
 }
 function bindReports() {
+  bindPairedReport();
   app.querySelectorAll("[data-report]").forEach(
     (el) =>
       (el.ontoggle = () => {

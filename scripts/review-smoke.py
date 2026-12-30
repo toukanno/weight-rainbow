@@ -82,6 +82,30 @@ with sync_playwright() as browser:
       check(entry.wt===65.45 && entry.measured==='08:30' && entry.alternate.wt===66.55,'preserve alternate on save');
       tab('graph');
     }""")
+    # A pair saved in Records must be visible without changing the primary reading.
+    review = page.locator("#pairedReport")
+    original = page.evaluate("localStorage.getItem('weightRainbow.records')")
+    review.locator("summary").click()
+    review.locator("[data-review-day]").wait_for()
+    assert review.locator(".pair-stats strong").inner_text() == "+1.1kg"
+    review.locator("select").select_option("7")
+    assert review.locator("[data-review-day]").get_attribute("data-review-day") == dates[-1]
+    review.locator("[data-review-day] strong").click()
+    assert page.locator("[data-edit-date]").get_attribute("data-edit-date") == dates[-1]
+    page.evaluate("tab('graph')")
+    review.locator("summary").click()
+    review.locator("select").select_option("7")
+    review.locator("[data-pair-shortcuts] button").click()
+    assert page.locator("[data-filter=readings]").input_value() == "unassigned"
+    assert page.locator("#dateRangeFrom").input_value() == dates[-7]
+    assert page.locator("#dateRangeTo").input_value() == dates[-1]
+    page.locator("#advanced summary").click()
+    page.select_option("[data-filter=readings]", "paired")
+    assert page.locator("[data-edit-date]").get_attribute("data-edit-date") == dates[-1]
+    page.evaluate("act('[data-action=reset-filters]')")
+    assert page.locator("[data-filter=readings]").input_value() == ""
+    assert page.evaluate("localStorage.getItem('weightRainbow.records')") == original
+    page.evaluate("tab('graph')")
     for name in ["month","week","notes","changes","habits"]:
         page.evaluate("name=>document.querySelector('[data-report='+name+']').open=true",name)
         page.wait_for_selector("[data-report="+name+"] table",state="attached",timeout=6000)
@@ -122,7 +146,7 @@ with sync_playwright() as browser:
       act("[data-do=comparePoints]");
       tab("input");act("[data-do=plans]");act("dialog [data-cancel]");
       tab("settings");act("[data-pref=logOnly]");tab("graph");
-      check(!document.querySelector("#insight-0")&&!document.querySelector("[data-report]"),"log only");
+      check(!document.querySelector("#insight-0, [data-report], #pairedReport"),"log only");
       tab("settings");act("[data-pref=logOnly]");
     }""")
     voice=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
