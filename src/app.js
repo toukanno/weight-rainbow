@@ -21,6 +21,7 @@ import {
   createDefaultSettings,
   extractWeightCandidates,
   getBMIStatus,
+  isUnderweight,
   calcBMIZoneWeights,
   pickWeightCandidate,
   parseVoiceWeight,
@@ -65,7 +66,6 @@ import {
   calcWeightVariance,
   calcWeightPlateau,
   calcRecordGaps,
-  calcCalorieEstimate,
   calcMomentumScore,
   calcNextMilestones,
   calcSeasonality,
@@ -96,6 +96,13 @@ import { NativeSpeechRecognition, RainbowDevice } from "./native-speech.js";
 
 
 const app = document.getElementById("app");
+// The same page as in docs/app-store-connect-metadata.md. It covers Apple Health and the app lock.
+const PRIVACY_POLICY_URL = "https://toukanno.github.io/weight-rainbow/docs/privacy-policy.html";
+// Both pages give the adult cut-offs that the app uses (18.5, 25, 30).
+const BMI_SOURCES = [
+  ["bmi.source.categories", "https://apps.who.int/nutrition/landscape/help.aspx?menu=0&helpid=420"],
+  ["bmi.source.obesity", "https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight"],
+];
 const APP_VERSION = typeof __RAINBOW_VERSION__ === "undefined" ? "dev" : __RAINBOW_VERSION__;
 
 // Inline HTML escape for error handlers (escapeAttr may not be available yet)
@@ -541,6 +548,19 @@ function formatWeight(weight) {
   return Number(weight).toFixed(Number.isInteger(Number(weight)*10)?1:2)+"kg";
 }
 
+function latestIsUnderweight() {
+  const latest = state.records.at(-1);
+  return Boolean(latest) && isUnderweight(latest.wt, heightFor(latest.dt), latest.bmi);
+}
+
+function renderBMINote() {
+  return `
+    <div class="bmi-note">
+      <p>${t("hero.disclaimer")}</p>
+      <p>${t("bmi.source.label")} ${BMI_SOURCES.map(([key, url]) => `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${t(key)}</a>`).join(" ")}</p>
+    </div>`;
+}
+
 function formatBMI(bmi) {
   return bmi ? bmi.toFixed(1) : t("chart.none");
 }
@@ -556,9 +576,10 @@ function formatNote(note) {
 
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
-  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
+  const praiseLoss = !latestIsUnderweight();
+  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2 && (praiseLoss || state.settings.goalWeight > records.at(-1).wt)) return t("motivation.goalClose");
   const lossGoal = state.settings.goalMode!=="maintain" && state.settings.goalWeight != null && state.settings.goalWeight < goalRows()[0]?.wt;
-  if (lossGoal && records.length >= 2) {
+  if (praiseLoss && lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
     const allTimeMin = Math.min(...weights.slice(0, -1));
@@ -568,7 +589,7 @@ function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (streak >= 14) return t("motivation.streak14");
   if (streak >= 7) return t("motivation.streak7");
   if (streak >= 3) return t("motivation.streak3");
-  if (lossGoal && trend === "down") return t("motivation.trendDown");
+  if (praiseLoss && lossGoal && trend === "down") return t("motivation.trendDown");
   return "";
 }
 
@@ -609,6 +630,7 @@ function chartPanel(plotted) {
             ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
             ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
           </div>
+          ${plotted.length && state.profile.heightCm && !state.settings.logOnly ? `<p class="helper">${t("chart.bmiZones")}</p>${renderBMINote()}` : ""}
         </section>`;
 }
 
@@ -822,6 +844,7 @@ function render() {
             <div class="save-meta">
               <div class="helper"></div>
             </div>
+            ${state.profile.heightCm || state.settings.heights?.length ? renderBMINote() : ""}
 
             <div class="chart-tools">
               ${state.records.length ? `<button type="button" class="chip" data-action="copy-last">${lang("前回からコピー","Copy last entry")}</button>` : ""}
@@ -855,7 +878,7 @@ function render() {
           <div class="progress-bar-track${state.settings.ring?" ring7":""}" style="--progress:${goalProgress.percent}%" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -978,10 +1001,10 @@ function render() {
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
             ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${
-              goalPrediction.achieved ? t("goal.predictionAchieved")
+              goalPrediction.achieved ? t(latestIsUnderweight() ? "goal.reached" : "goal.predictionAchieved")
               : goalPrediction.insufficient ? t("goal.predictionInsufficient")
               : goalPrediction.noTrend ? t("goal.predictionNoTrend")
               : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`
@@ -1072,6 +1095,21 @@ function render() {
 
         ${deviceControls()}
         ${displayOptions()}
+        <!-- Health information -->
+        <section class="panel" id="healthInfo">
+          <h2>${t("health.info.title")}</h2>
+          <p class="info-text">${t("health.info.categories")}</p>
+          ${renderBMINote()}
+          <p class="info-text">${t("health.info.consult")}</p>
+        </section>
+
+        <!-- Privacy -->
+        <section class="panel" id="privacyInfo">
+          <h2>${t("privacy.title")}</h2>
+          <p class="info-text">${t("privacy.body")}</p>
+          <p class="info-text"><a href="${escapeAttr(PRIVACY_POLICY_URL)}" target="_blank" rel="noopener noreferrer">${t("privacy.policy")}</a></p>
+        </section>
+
         <!-- Data management -->
         <section class="panel">
           ${backupInfo()}
@@ -1133,6 +1171,7 @@ function render() {
           </div>` : ""}
           ${state.records.length?historyTools():""}
           <div class="record-list"></div>
+          ${state.records.some((r) => r.bmi) ? renderBMINote() : ""}
           ${renderSourceBreakdown()}
           <p class="helper" id="exportCount"></p>
           ${fileControls()}
@@ -1708,35 +1747,9 @@ function renderRecordGaps() {
   `;
 }
 
-function renderCalorieEstimate() {
-  const c = calcCalorieEstimate(state.records);
-  if (!c) return "";
-  const renderPeriod = (data, labelKey) => {
-    if (!data) return "";
-    const status = data.dailyKcal > 50 ? "surplus" : data.dailyKcal < -50 ? "deficit" : "balanced";
-    const color = status === "deficit" ? "var(--ok, #10b981)" : status === "surplus" ? "var(--warn, #f59e0b)" : "var(--text)";
-    return `
-      <div class="calorie-card">
-        <div class="calorie-label">${t("calorie." + labelKey)} · ${data.days}${lang("日間"," days")}</div>
-        <div class="calorie-status" style="color:${color};font-weight:600;">${t("calorie." + status)}</div>
-        <div class="calorie-value">${t("calorie.daily").replace("{kcal}", Math.abs(data.dailyKcal))}</div>
-        <div class="calorie-total">${t("calorie.total").replace("{kcal}", Math.abs(data.totalKcal))}</div>
-      </div>`;
-  };
-  return `
-    <div class="calorie-section">
-      <div class="helper">${t("calorie.title")}</div>
-      <div class="calorie-cards">
-        ${renderPeriod(c.week, "week")}
-        ${renderPeriod(c.month, "month")}
-      </div>
-      <div class="helper hint-small">${t("calorie.hint")}</div>
-    </div>
-  `;
-}
-
 function renderMomentumScore() {
   if(state.settings.goalMode==="maintain"||state.settings.quiet)return "";
+  if (latestIsUnderweight()) return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
   if (!m) return "";
   const color = m.level === "great" ? "var(--ok, #10b981)" : m.level === "good" ? "var(--accent)" : m.level === "fair" ? "var(--warn, #f59e0b)" : "var(--error, #ef4444)";
@@ -1760,6 +1773,7 @@ function renderMomentumScore() {
 
 function renderNextMilestones() {
   if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
+  if (latestIsUnderweight()) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -1930,6 +1944,7 @@ function renderBMIHistory() {
         <span>${t("bmiHist.avg").replace("{avg}", bh.avg)}</span>
       </div>
       ${bh.improving ? `<div class="bmi-hist-improving">${t("bmiHist.improving")}</div>` : ""}
+      ${renderBMINote()}
       <div class="helper hint-small">${t("bmiHist.hint")}</div>
     </div>
   `;
@@ -2074,6 +2089,7 @@ function renderBMIDistribution() {
       <div class="bmi-dist-bar" role="img" aria-label="${zones.map((z) => `${t("bmiDist." + z.key)}: ${dist[z.key].pct}%`).join(", ")}">${bars}</div>
       <div class="bmi-dist-legend">${legend}</div>
       <div class="helper hint-small" style="margin-top:4px;">${t("bmiDist.total").replace("{count}", dist.total)}</div>
+      ${renderBMINote()}
     </div>
   `;
 }
@@ -2243,7 +2259,7 @@ function renderGoalCountdown() {
   if (!data) return "";
 
   if (data.reached) {
-    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t("gcd.reached")}</div></div>`;
+    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t(latestIsUnderweight() ? "goal.reached" : "gcd.reached")}</div></div>`;
   }
 
   const arrow = data.direction === "lose" ? "↓" : "↑";
@@ -2300,14 +2316,15 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
+  const status = data.status === "losing_fast" && latestIsUnderweight() ? "losing" : data.status;
   const icons = { losing_fast: "📉", losing: "📉", stable: "⚖️", gaining: "📈", gaining_fast: "📈", insufficient: "📊" };
-  const icon = icons[data.status] || "";
-  const msg = t(`trs.${data.status}`);
+  const icon = icons[status] || "";
+  const msg = t(`trs.${status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
   return `
     <div class="trs-section">
       <div class="helper">${t("trs.title")}</div>
-      <div class="trs-card trs-${data.status}">
+      <div class="trs-card trs-${status}">
         <span class="trs-icon">${icon}</span>
         <div class="trs-text">
           <div class="trs-msg">${msg}</div>
@@ -2408,7 +2425,7 @@ function renderPersonalBest() {
     <div class="pb-section">
       <div class="helper">${t("pb.title")}</div>
       <div class="pb-card">
-        ${data.isNewLow ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
+        ${data.isNewLow && !latestIsUnderweight() ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
         <div class="pb-row"><span>${t("pb.low")}</span><span class="pb-val">${data.allTimeLow}kg <span class="pb-dt">(${data.lowDt})</span></span></div>
         <div class="pb-row"><span>${t("pb.high")}</span><span class="pb-val">${data.allTimeHigh}kg</span></div>
         ${!data.isNewLow ? `<div class="pb-dist">${t("pb.from")}: +${data.distFromLow}kg</div>` : ""}
@@ -3019,6 +3036,7 @@ function checkRainbow(newWeight, previous) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
+  if (newWeight < previous.at(-1).wt && latestIsUnderweight()) return;
   const lastRecord = previous.at(-1);
   if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
@@ -5642,12 +5660,13 @@ function bindBodyCharts(section) {
   );
   slider.oninput();
 }
+// Saved layouts refer to cards by position, so a removed card leaves an empty slot.
 function insightCards() {
   return [
     [lang("勢い", "Momentum Score"), renderMomentumScore, 0],
     [lang("継続バッジ", "Streak Rewards"), renderStreakRewards, 0],
     [lang("変化ペース", "Weight Velocity"), renderWeightVelocity, 0],
-    [lang("推定収支", "Calorie Estimate"), renderCalorieEstimate, 0],
+    [],
     [lang("体脂肪率", "Body Fat Stats"), renderBodyFatStats, 0],
     [lang("共有", "Share Progress"), renderShareProgress, 0],
     [lang("月別件数", "Entry Count By Month"), renderEntryCountByMonth, 0],
@@ -5698,7 +5717,7 @@ function insights(section) {
       ${cmd("resetCards", "初期表示に戻す", "Restore defaults")}
       ${cards
         .map(
-          ([name, fn, detail], i) => `<div class="card-choice">
+          ([name, fn, detail], i) => fn ? `<div class="card-choice">
       <button type="button" data-jump="${i}" class="chip">${name}${needed(i)}</button>
       <select aria-label="${name}" data-card="${i}">${[
             ["", "標準", "Default"],
@@ -5706,13 +5725,13 @@ function insights(section) {
             ["hide", "非表示", "Hide"],
           ]
             .map(([k, j, e]) => renderOption(k, prefs[i] || "", lang(j, e)))
-            .join("")}</select></div>`
+            .join("")}</select></div>` : ""
         )
         .join("")}</details>`;
   }
   return cards
     .map(([name, fn, detail], i) => {
-      if (prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
+      if (!fn || prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
       if (state.settings.noForecast && [2, 8, 10, 12, 36].includes(i)) return "";
       const html = fn();
       return html ? `<div id="insight-${i}" tabindex="-1">${html}${cardGuide(i)}</div>` : "";

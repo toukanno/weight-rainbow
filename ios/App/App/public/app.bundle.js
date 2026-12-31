@@ -917,6 +917,10 @@ function getBMIStatus(bmi) {
   if (bmi < 30) return "bmi.over";
   return "bmi.obese";
 }
+function isUnderweight(weight, heightCm, recordBMI = null) {
+  const bmi = calculateBMI(weight, heightCm) ?? recordBMI;
+  return Number.isFinite(bmi) && bmi < 18.5;
+}
 function extractWeightCandidates(text) {
   const input = String(text ?? "").normalize("NFKC").replace(/\s*(?:点|point)\s*|,/gi, ".");
   const explicit = [], other = [];
@@ -1823,29 +1827,6 @@ function calcRecordGaps(records) {
     recordCount: records.length
   };
 }
-function calcCalorieEstimate(records) {
-  if (records.length < 3) return null;
-  const KCAL_PER_KG = 7700;
-  const calc = (days) => {
-    const cutoff = /* @__PURE__ */ new Date();
-    cutoff.setDate(cutoff.getDate() - days + 1);
-    const cutoffStr = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`;
-    const recent = records.filter((r) => r.dt >= cutoffStr);
-    if (recent.length < 2) return null;
-    const first = recent[0];
-    const last = recent[recent.length - 1];
-    const daySpan = (Date.parse(last.dt) - Date.parse(first.dt)) / 864e5;
-    if (daySpan < 1) return null;
-    const weightChange = last.wt - first.wt;
-    const totalKcal = Math.round(weightChange * KCAL_PER_KG);
-    const dailyKcal = Math.round(totalKcal / daySpan);
-    return { weightChange: Math.round(weightChange * 10) / 10, totalKcal, dailyKcal, days: Math.round(daySpan) };
-  };
-  const week = calc(7);
-  const month = calc(30);
-  if (!week && !month) return null;
-  return { week, month };
-}
 function calcMomentumScore(records, goalWeight = null) {
   if (records.length < 7) return null;
   let score = 50;
@@ -2130,7 +2111,7 @@ function calcBMIHistory(records) {
     obese: Math.round(zones.obese / total * 100)
   };
   const currentZone = latest < 18.5 ? "under" : latest < 25 ? "normal" : latest < 30 ? "over" : "obese";
-  const improving = change2 < 0 && first > 18.5;
+  const improving = change2 < 0 && first >= 25 && latest >= 18.5;
   return { first, latest, min, max, change: change2, avg: avg2, zones: zonePcts, currentZone, improving, count: total };
 }
 function calcWeightHeatmap(records, anchor = /* @__PURE__ */ new Date()) {
@@ -3897,7 +3878,14 @@ var translations = {
     "settings.export": "\u30C7\u30FC\u30BF\u3092\u66F8\u304D\u51FA\u3059",
     "settings.reset": "\u8A18\u9332\u3068\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3092\u524A\u9664",
     "privacy.title": "\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC",
-    "privacy.body": "\u5165\u529B\u3057\u305F\u500B\u4EBA\u60C5\u5831\u3068\u8A18\u9332\u306F localStorage \u306B\u4FDD\u5B58\u3057\u3001\u5916\u90E8\u30B5\u30FC\u30D0\u30FC\u3078\u9001\u4FE1\u3057\u306A\u3044\u69CB\u6210\u3067\u3059\u3002",
+    "privacy.body": "\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3001\u4F53\u91CD\u306E\u8A18\u9332\u3001\u76EE\u6A19\u3001\u8A2D\u5B9A\u306F\u3053\u306E\u7AEF\u672B\u5185\u306B\u4FDD\u5B58\u3057\u307E\u3059\u3002\u30A2\u30D7\u30EA\u306E\u958B\u767A\u8005\u306E\u30B5\u30FC\u30D0\u30FC\u3078\u306F\u9001\u4FE1\u3057\u307E\u305B\u3093\u3002\u5E83\u544A\u3084\u30A2\u30AF\u30BB\u30B9\u89E3\u6790\u306E\u6A5F\u80FD\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u66F8\u304D\u51FA\u3057\u3084\u5171\u6709\u3092\u3057\u305F\u3068\u304D\u3060\u3051\u3001\u9078\u3093\u3060\u4FDD\u5B58\u5148\u3084\u30A2\u30D7\u30EA\u306B\u6E21\u308A\u307E\u3059\u3002",
+    "privacy.policy": "\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u30DD\u30EA\u30B7\u30FC\u3092\u958B\u304F",
+    "health.info.title": "\u5065\u5EB7\u60C5\u5831\u306B\u3064\u3044\u3066",
+    "health.info.categories": "BMI = \u4F53\u91CD(kg) \xF7 \u8EAB\u9577(m)\u306E2\u4E57\u3002\u6210\u4EBA\u306E\u533A\u5206\u306F\u300118.5\u672A\u6E80\u304C\u4F4E\u4F53\u91CD\u300118.5\u4EE5\u4E0A25\u672A\u6E80\u304C\u6A19\u6E96\u300125\u4EE5\u4E0A30\u672A\u6E80\u304C\u904E\u4F53\u91CD\u300130\u4EE5\u4E0A\u304C\u80A5\u6E80\u3067\u3059\u3002",
+    "health.info.consult": "\u6E1B\u91CF\u3084\u6CBB\u7642\u306A\u3069\u3001\u5065\u5EB7\u306B\u95A2\u3059\u308B\u5224\u65AD\u3092\u3059\u308B\u524D\u306B\u533B\u5E2B\u306B\u76F8\u8AC7\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "bmi.source.label": "BMI\u533A\u5206\u306E\u51FA\u5178\uFF1A",
+    "bmi.source.categories": "WHO\uFF08BMI\u306E\u533A\u5206\u30FB\u82F1\u8A9E\uFF09",
+    "bmi.source.obesity": "WHO\uFF08\u80A5\u6E80\u3068\u904E\u4F53\u91CD\u30FB\u82F1\u8A9E\uFF09",
     "review.permissions": "\u5199\u771F\u3068\u97F3\u58F0\u306F\u5165\u529B\u88DC\u52A9\u306E\u305F\u3081\u3060\u3051\u306B\u4F7F\u3044\u3001\u7AEF\u672B\u5916\u3078\u9001\u4FE1\u3057\u307E\u305B\u3093\u3002",
     "review.ads": "\u73FE\u6642\u70B9\u3067\u306F\u5E83\u544A SDK \u3092\u7D44\u307F\u8FBC\u3093\u3067\u304A\u3089\u305A\u3001\u5BE9\u67FB\u6642\u306F\u30C8\u30E9\u30C3\u30AD\u30F3\u30B0\u306A\u3057\u306E\u7121\u6599\u30A2\u30D7\u30EA\u3068\u3057\u3066\u8AAC\u660E\u3067\u304D\u307E\u3059\u3002\u5C06\u6765\u5E83\u544A\u3092\u5C0E\u5165\u3059\u308B\u5834\u5408\u306F ATT \u3068\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC\u958B\u793A\u3092\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "review.medical": "BMI \u3068\u30B0\u30E9\u30D5\u306F\u5065\u5EB7\u7BA1\u7406\u306E\u53C2\u8003\u8868\u793A\u3067\u3059\u3002\u533B\u7642\u5224\u65AD\u3084\u8A3A\u65AD\u7D50\u679C\u3068\u3057\u3066\u4F7F\u308F\u306A\u3044\u3088\u3046\u6CE8\u610F\u66F8\u304D\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002",
@@ -3913,7 +3901,7 @@ var translations = {
     "status.ready": "\u6E96\u5099\u5B8C\u4E86",
     "status.loading": "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026",
     "status.listening": "\u805E\u304D\u53D6\u308A\u4E2D",
-    "status.storageError": "\u7AEF\u672B\u5185\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u30D6\u30E9\u30A6\u30B6\u306E\u4FDD\u5B58\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "status.storageError": "\u7AEF\u672B\u5185\u3078\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u7AEF\u672B\u306E\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.photoReady": "\u5199\u771F\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002\u5019\u88DC\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.photoNoDetection": "\u5199\u771F\u304B\u3089\u6570\u5024\u3092\u691C\u51FA\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u624B\u5165\u529B\u3067\u4F53\u91CD\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.voiceError": "\u97F3\u58F0\u5165\u529B\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u30DE\u30A4\u30AF\u6A29\u9650\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
@@ -3950,7 +3938,7 @@ var translations = {
     "export.excelDone": "Excel\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
     "export.csvDone": "CSV\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
     "export.textDone": "\u30C6\u30AD\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
-    "export.error": "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4FDD\u5B58\u5148\u3092\u9078\u3079\u306A\u3044\u5834\u5408\u306F\u5225\u306E\u30D6\u30E9\u30A6\u30B6\u3067\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
+    "export.error": "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4FDD\u5B58\u5148\u3092\u5909\u3048\u3066\u3001\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
     "import.csv": "CSV\u30A4\u30F3\u30DD\u30FC\u30C8",
     "import.csv.success": "{count}\u4EF6\u306E\u30C7\u30FC\u30BF\u3092\u30A4\u30F3\u30DD\u30FC\u30C8\u3057\u307E\u3057\u305F",
     "import.csv.errors": "{count}\u4EF6\u306E\u30A8\u30E9\u30FC\u304C\u3042\u308A\u307E\u3057\u305F",
@@ -4059,6 +4047,7 @@ var translations = {
     "goal.progress": "\u9054\u6210\u5EA6",
     "goal.remaining": "\u6B8B\u308A",
     "goal.achieved": "\u76EE\u6A19\u9054\u6210\uFF01",
+    "goal.reached": "\u76EE\u6A19\u4F53\u91CD\u306B\u5230\u9054",
     "goal.notSet": "\u672A\u8A2D\u5B9A",
     "reminder.title": "\u30EA\u30DE\u30A4\u30F3\u30C9\u901A\u77E5",
     "reminder.enable": "\u6BCE\u65E5\u901A\u77E5",
@@ -4282,15 +4271,6 @@ var translations = {
     "gaps.period": "{from} \u301C {to} ({days}\u65E5\u9593)",
     "gaps.perfect": "\u7A7A\u767D\u306A\u3057\uFF01\u6BCE\u65E5\u8A18\u9332\u3057\u3066\u3044\u307E\u3059",
     "gaps.hint": "\u8A18\u9332\u306E\u7D99\u7D9A\u6027\u3092\u78BA\u8A8D\u3067\u304D\u307E\u3059",
-    "calorie.title": "\u63A8\u5B9A\u30AB\u30ED\u30EA\u30FC\u53CE\u652F",
-    "calorie.week": "\u76F4\u8FD17\u65E5\u9593",
-    "calorie.month": "\u76F4\u8FD130\u65E5\u9593",
-    "calorie.daily": "1\u65E5\u3042\u305F\u308A\u7D04{kcal}kcal",
-    "calorie.total": "\u5408\u8A08 \u7D04{kcal}kcal",
-    "calorie.surplus": "\u4F59\u5270",
-    "calorie.deficit": "\u4E0D\u8DB3",
-    "calorie.balanced": "\u5747\u8861",
-    "calorie.hint": "\u4F53\u91CD\u5909\u5316\u304B\u3089\u63A8\u5B9A\uFF081kg \u2248 7,700kcal\uFF09",
     "analytics.showMore": "\u25BC \u8A73\u7D30\u5206\u6790\u3092\u8868\u793A",
     "analytics.showLess": "\u25B2 \u8A73\u7D30\u5206\u6790\u3092\u975E\u8868\u793A",
     "momentum.title": "\u30E2\u30E1\u30F3\u30BF\u30E0\u30B9\u30B3\u30A2",
@@ -4586,7 +4566,14 @@ var translations = {
     "settings.export": "Export data",
     "settings.reset": "Delete records and profile",
     "privacy.title": "Privacy",
-    "privacy.body": "Your personal data and records are stored in localStorage and are not sent to external servers.",
+    "privacy.body": "Your profile, weight records, goal and settings are stored on this device. They are not sent to the developer. The app has no ads or analytics. Data goes to an app or location you choose only when you export or share it.",
+    "privacy.policy": "Open the privacy policy",
+    "health.info.title": "Health information",
+    "health.info.categories": "BMI = weight (kg) \xF7 height (m) squared. For adults: below 18.5 is underweight, 18.5 to below 25 is standard, 25 to below 30 is overweight, and 30 or more is obese.",
+    "health.info.consult": "Talk to a doctor before making health decisions such as losing weight or changing treatment.",
+    "bmi.source.label": "Sources for BMI categories:",
+    "bmi.source.categories": "WHO (BMI categories)",
+    "bmi.source.obesity": "WHO (Obesity and overweight)",
     "review.permissions": "Photo and microphone access are used only for input assistance and do not leave the device.",
     "review.ads": "No ad SDK is included yet, so the app can be reviewed as a free app without tracking. Add ATT and privacy disclosures before introducing ads.",
     "review.medical": "BMI and charts are wellness references only. The UI shows a clear non-medical disclaimer to avoid medical misrepresentation.",
@@ -4602,7 +4589,7 @@ var translations = {
     "status.ready": "Ready",
     "status.loading": "Loading\u2026",
     "status.listening": "Listening",
-    "status.storageError": "Saving on this device failed. Check browser storage settings.",
+    "status.storageError": "Saving on this device failed. Check the available storage.",
     "status.photoReady": "Photo loaded. Review detected candidates.",
     "status.photoNoDetection": "No weight detected from photo. Please enter the value manually.",
     "status.voiceError": "Unable to start voice input. Check microphone permission.",
@@ -4639,7 +4626,7 @@ var translations = {
     "export.excelDone": "Excel export started",
     "export.csvDone": "CSV export started",
     "export.textDone": "Text export started",
-    "export.error": "Export failed. If no destination is available, try another browser.",
+    "export.error": "Export failed. Choose another destination and try again.",
     "import.csv": "Import CSV",
     "import.csv.success": "Imported {count} records",
     "import.csv.errors": "{count} errors occurred",
@@ -4748,6 +4735,7 @@ var translations = {
     "goal.progress": "Progress",
     "goal.remaining": "Remaining",
     "goal.achieved": "Goal achieved!",
+    "goal.reached": "Goal weight reached",
     "goal.notSet": "Not set",
     "reminder.title": "Daily Reminder",
     "reminder.enable": "Daily notification",
@@ -4969,15 +4957,6 @@ var translations = {
     "gaps.period": "{from} to {to} ({days} days)",
     "gaps.perfect": "No gaps! Recording every day",
     "gaps.hint": "Review your recording consistency",
-    "calorie.title": "Estimated Calorie Balance",
-    "calorie.week": "Last 7 days",
-    "calorie.month": "Last 30 days",
-    "calorie.daily": "~{kcal}kcal/day",
-    "calorie.total": "Total ~{kcal}kcal",
-    "calorie.surplus": "Surplus",
-    "calorie.deficit": "Deficit",
-    "calorie.balanced": "Balanced",
-    "calorie.hint": "Estimated from weight change (1kg \u2248 7,700kcal)",
     "analytics.showMore": "\u25BC Show detailed analytics",
     "analytics.showLess": "\u25B2 Hide detailed analytics",
     "momentum.title": "Momentum Score",
@@ -5178,6 +5157,11 @@ var RainbowDevice = registerPlugin("RainbowDevice");
 
 // src/app.js
 var app = document.getElementById("app");
+var PRIVACY_POLICY_URL = "https://toukanno.github.io/weight-rainbow/docs/privacy-policy.html";
+var BMI_SOURCES = [
+  ["bmi.source.categories", "https://apps.who.int/nutrition/landscape/help.aspx?menu=0&helpid=420"],
+  ["bmi.source.obesity", "https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight"]
+];
 var APP_VERSION = false ? "dev" : "1.1.0";
 function escHtml(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -5633,6 +5617,17 @@ function formatWeight(weight) {
   if (state.settings.displayUnit === "lb") return (Number(weight) / 0.45359237).toFixed(2) + " lb";
   return Number(weight).toFixed(Number.isInteger(Number(weight) * 10) ? 1 : 2) + "kg";
 }
+function latestIsUnderweight() {
+  const latest = state.records.at(-1);
+  return Boolean(latest) && isUnderweight(latest.wt, heightFor(latest.dt), latest.bmi);
+}
+function renderBMINote() {
+  return `
+    <div class="bmi-note">
+      <p>${t("hero.disclaimer")}</p>
+      <p>${t("bmi.source.label")} ${BMI_SOURCES.map(([key, url]) => `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${t(key)}</a>`).join(" ")}</p>
+    </div>`;
+}
 function formatBMI(bmi) {
   return bmi ? bmi.toFixed(1) : t("chart.none");
 }
@@ -5646,9 +5641,10 @@ function formatNote(note) {
 }
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
-  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
+  const praiseLoss = !latestIsUnderweight();
+  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2 && (praiseLoss || state.settings.goalWeight > records.at(-1).wt)) return t("motivation.goalClose");
   const lossGoal = state.settings.goalMode !== "maintain" && state.settings.goalWeight != null && state.settings.goalWeight < goalRows()[0]?.wt;
-  if (lossGoal && records.length >= 2) {
+  if (praiseLoss && lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
     const allTimeMin = Math.min(...weights.slice(0, -1));
@@ -5658,7 +5654,7 @@ function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (streak >= 14) return t("motivation.streak14");
   if (streak >= 7) return t("motivation.streak7");
   if (streak >= 3) return t("motivation.streak3");
-  if (lossGoal && trend === "down") return t("motivation.trendDown");
+  if (praiseLoss && lossGoal && trend === "down") return t("motivation.trendDown");
   return "";
 }
 function chartPanel(plotted) {
@@ -5698,6 +5694,7 @@ function chartPanel(plotted) {
             ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
             ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
           </div>
+          ${plotted.length && state.profile.heightCm && !state.settings.logOnly ? `<p class="helper">${t("chart.bmiZones")}</p>${renderBMINote()}` : ""}
         </section>`;
 }
 function bindChart() {
@@ -5907,6 +5904,7 @@ function render() {
             <div class="save-meta">
               <div class="helper"></div>
             </div>
+            ${state.profile.heightCm || state.settings.heights?.length ? renderBMINote() : ""}
 
             <div class="chart-tools">
               ${state.records.length ? `<button type="button" class="chip" data-action="copy-last">${lang("\u524D\u56DE\u304B\u3089\u30B3\u30D4\u30FC", "Copy last entry")}</button>` : ""}
@@ -5940,7 +5938,7 @@ function render() {
           <div class="progress-bar-track${state.settings.ring ? " ring7" : ""}" style="--progress:${goalProgress.percent}%" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -6059,9 +6057,9 @@ function render() {
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
-            ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${goalPrediction.achieved ? t("goal.predictionAchieved") : goalPrediction.insufficient ? t("goal.predictionInsufficient") : goalPrediction.noTrend ? t("goal.predictionNoTrend") : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`}</div>` : ""}
+            ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${goalPrediction.achieved ? t(latestIsUnderweight() ? "goal.reached" : "goal.predictionAchieved") : goalPrediction.insufficient ? t("goal.predictionInsufficient") : goalPrediction.noTrend ? t("goal.predictionNoTrend") : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`}</div>` : ""}
           </div>
           ` : ""}
         </section>
@@ -6148,6 +6146,21 @@ function render() {
 
         ${deviceControls()}
         ${displayOptions()}
+        <!-- Health information -->
+        <section class="panel" id="healthInfo">
+          <h2>${t("health.info.title")}</h2>
+          <p class="info-text">${t("health.info.categories")}</p>
+          ${renderBMINote()}
+          <p class="info-text">${t("health.info.consult")}</p>
+        </section>
+
+        <!-- Privacy -->
+        <section class="panel" id="privacyInfo">
+          <h2>${t("privacy.title")}</h2>
+          <p class="info-text">${t("privacy.body")}</p>
+          <p class="info-text"><a href="${escapeAttr(PRIVACY_POLICY_URL)}" target="_blank" rel="noopener noreferrer">${t("privacy.policy")}</a></p>
+        </section>
+
         <!-- Data management -->
         <section class="panel">
           ${backupInfo()}
@@ -6209,6 +6222,7 @@ function render() {
           </div>` : ""}
           ${state.records.length ? historyTools() : ""}
           <div class="record-list"></div>
+          ${state.records.some((r) => r.bmi) ? renderBMINote() : ""}
           ${renderSourceBreakdown()}
           <p class="helper" id="exportCount"></p>
           ${fileControls()}
@@ -6751,34 +6765,9 @@ function renderRecordGaps() {
     </div>
   `;
 }
-function renderCalorieEstimate() {
-  const c = calcCalorieEstimate(state.records);
-  if (!c) return "";
-  const renderPeriod = (data, labelKey) => {
-    if (!data) return "";
-    const status = data.dailyKcal > 50 ? "surplus" : data.dailyKcal < -50 ? "deficit" : "balanced";
-    const color = status === "deficit" ? "var(--ok, #10b981)" : status === "surplus" ? "var(--warn, #f59e0b)" : "var(--text)";
-    return `
-      <div class="calorie-card">
-        <div class="calorie-label">${t("calorie." + labelKey)} \xB7 ${data.days}${lang("\u65E5\u9593", " days")}</div>
-        <div class="calorie-status" style="color:${color};font-weight:600;">${t("calorie." + status)}</div>
-        <div class="calorie-value">${t("calorie.daily").replace("{kcal}", Math.abs(data.dailyKcal))}</div>
-        <div class="calorie-total">${t("calorie.total").replace("{kcal}", Math.abs(data.totalKcal))}</div>
-      </div>`;
-  };
-  return `
-    <div class="calorie-section">
-      <div class="helper">${t("calorie.title")}</div>
-      <div class="calorie-cards">
-        ${renderPeriod(c.week, "week")}
-        ${renderPeriod(c.month, "month")}
-      </div>
-      <div class="helper hint-small">${t("calorie.hint")}</div>
-    </div>
-  `;
-}
 function renderMomentumScore() {
   if (state.settings.goalMode === "maintain" || state.settings.quiet) return "";
+  if (latestIsUnderweight()) return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
   if (!m) return "";
   const color = m.level === "great" ? "var(--ok, #10b981)" : m.level === "good" ? "var(--accent)" : m.level === "fair" ? "var(--warn, #f59e0b)" : "var(--error, #ef4444)";
@@ -6801,6 +6790,7 @@ function renderMomentumScore() {
 }
 function renderNextMilestones() {
   if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
+  if (latestIsUnderweight()) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -6962,6 +6952,7 @@ function renderBMIHistory() {
         <span>${t("bmiHist.avg").replace("{avg}", bh.avg)}</span>
       </div>
       ${bh.improving ? `<div class="bmi-hist-improving">${t("bmiHist.improving")}</div>` : ""}
+      ${renderBMINote()}
       <div class="helper hint-small">${t("bmiHist.hint")}</div>
     </div>
   `;
@@ -7093,6 +7084,7 @@ function renderBMIDistribution() {
       <div class="bmi-dist-bar" role="img" aria-label="${zones.map((z) => `${t("bmiDist." + z.key)}: ${dist[z.key].pct}%`).join(", ")}">${bars}</div>
       <div class="bmi-dist-legend">${legend}</div>
       <div class="helper hint-small" style="margin-top:4px;">${t("bmiDist.total").replace("{count}", dist.total)}</div>
+      ${renderBMINote()}
     </div>
   `;
 }
@@ -7249,7 +7241,7 @@ function renderGoalCountdown() {
   const data = calcGoalCountdown(goalRows(), goal);
   if (!data) return "";
   if (data.reached) {
-    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t("gcd.reached")}</div></div>`;
+    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t(latestIsUnderweight() ? "goal.reached" : "gcd.reached")}</div></div>`;
   }
   const arrow = data.direction === "lose" ? "\u2193" : "\u2191";
   let etaText;
@@ -7302,14 +7294,15 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
+  const status = data.status === "losing_fast" && latestIsUnderweight() ? "losing" : data.status;
   const icons = { losing_fast: "\u{1F4C9}", losing: "\u{1F4C9}", stable: "\u2696\uFE0F", gaining: "\u{1F4C8}", gaining_fast: "\u{1F4C8}", insufficient: "\u{1F4CA}" };
-  const icon = icons[data.status] || "";
-  const msg = t(`trs.${data.status}`);
+  const icon = icons[status] || "";
+  const msg = t(`trs.${status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
   return `
     <div class="trs-section">
       <div class="helper">${t("trs.title")}</div>
-      <div class="trs-card trs-${data.status}">
+      <div class="trs-card trs-${status}">
         <span class="trs-icon">${icon}</span>
         <div class="trs-text">
           <div class="trs-msg">${msg}</div>
@@ -7404,7 +7397,7 @@ function renderPersonalBest() {
     <div class="pb-section">
       <div class="helper">${t("pb.title")}</div>
       <div class="pb-card">
-        ${data.isNewLow ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
+        ${data.isNewLow && !latestIsUnderweight() ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
         <div class="pb-row"><span>${t("pb.low")}</span><span class="pb-val">${data.allTimeLow}kg <span class="pb-dt">(${data.lowDt})</span></span></div>
         <div class="pb-row"><span>${t("pb.high")}</span><span class="pb-val">${data.allTimeHigh}kg</span></div>
         ${!data.isNewLow ? `<div class="pb-dist">${t("pb.from")}: +${data.distFromLow}kg</div>` : ""}
@@ -8029,6 +8022,7 @@ function checkRainbow(newWeight, previous) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
+  if (newWeight < previous.at(-1).wt && latestIsUnderweight()) return;
   const lastRecord = previous.at(-1);
   if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
@@ -10520,7 +10514,7 @@ function insightCards() {
     [lang("\u52E2\u3044", "Momentum Score"), renderMomentumScore, 0],
     [lang("\u7D99\u7D9A\u30D0\u30C3\u30B8", "Streak Rewards"), renderStreakRewards, 0],
     [lang("\u5909\u5316\u30DA\u30FC\u30B9", "Weight Velocity"), renderWeightVelocity, 0],
-    [lang("\u63A8\u5B9A\u53CE\u652F", "Calorie Estimate"), renderCalorieEstimate, 0],
+    [],
     [lang("\u4F53\u8102\u80AA\u7387", "Body Fat Stats"), renderBodyFatStats, 0],
     [lang("\u5171\u6709", "Share Progress"), renderShareProgress, 0],
     [lang("\u6708\u5225\u4EF6\u6570", "Entry Count By Month"), renderEntryCountByMonth, 0],
@@ -10569,17 +10563,17 @@ function insights(section) {
     )}</summary>
       ${cmd("resetCards", "\u521D\u671F\u8868\u793A\u306B\u623B\u3059", "Restore defaults")}
       ${cards.map(
-      ([name, fn, detail], i) => `<div class="card-choice">
+      ([name, fn, detail], i) => fn ? `<div class="card-choice">
       <button type="button" data-jump="${i}" class="chip">${name}${needed(i)}</button>
       <select aria-label="${name}" data-card="${i}">${[
         ["", "\u6A19\u6E96", "Default"],
         ["pin", "\u5148\u982D", "Pin"],
         ["hide", "\u975E\u8868\u793A", "Hide"]
-      ].map(([k, j, e]) => renderOption(k, prefs[i] || "", lang(j, e))).join("")}</select></div>`
+      ].map(([k, j, e]) => renderOption(k, prefs[i] || "", lang(j, e))).join("")}</select></div>` : ""
     ).join("")}</details>`;
   }
   return cards.map(([name, fn, detail], i) => {
-    if (prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
+    if (!fn || prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
     if (state.settings.noForecast && [2, 8, 10, 12, 36].includes(i)) return "";
     const html = fn();
     return html ? `<div id="insight-${i}" tabindex="-1">${html}${cardGuide(i)}</div>` : "";

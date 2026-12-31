@@ -159,6 +159,12 @@ export function getBMIStatus(bmi) {
   return "bmi.obese";
 }
 
+// Used to hold back praise for weight loss. Falls back to the BMI saved with the record.
+export function isUnderweight(weight, heightCm, recordBMI = null) {
+  const bmi = calculateBMI(weight, heightCm) ?? recordBMI;
+  return Number.isFinite(bmi) && bmi < 18.5;
+}
+
 export function extractWeightCandidates(text) {
   const input = String(text ?? "").normalize("NFKC").replace(/\s*(?:点|point)\s*|,/gi, ".");
   const explicit = [], other = [];
@@ -1652,7 +1658,7 @@ export function calcBMIHistory(records) {
   };
 
   const currentZone = latest < 18.5 ? "under" : latest < 25 ? "normal" : latest < 30 ? "over" : "obese";
-  const improving = change < 0 && first > 18.5; // BMI decreasing from overweight is improvement
+  const improving = change < 0 && first >= 25 && latest >= 18.5; // BMI decreasing from overweight is improvement
 
   return { first, latest, min, max, change, avg, zones: zonePcts, currentZone, improving, count: total };
 }
