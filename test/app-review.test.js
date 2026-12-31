@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { translations } from "../src/i18n.js";
+import { calcBMIHistory } from "../src/logic.js";
 
 const read = (path) => readFileSync(path, "utf8");
 const app = read("src/app.js");
@@ -39,4 +40,24 @@ it("no longer shows the calorie estimate and keeps the saved positions of the ot
 
 it("has the same translation keys in both languages", () => {
   expect(Object.keys(translations.en).sort()).toEqual(Object.keys(translations.ja).sort());
+});
+
+it.each([
+  [[26, 25.5, 25], true],
+  [[25, 20, 18.5], true],
+  [[26, 20, 18.4], false],
+  [[22, 21, 19], false],
+])("calls BMI %j improving: %s", (bmis, expected) => {
+  const records = bmis.map((bmi, i) => ({ dt: `2026-01-0${i + 1}`, wt: bmi * 3, bmi }));
+  expect(calcBMIHistory(records).improving).toBe(expected);
+});
+
+// The iOS app always has text recognition, so entry.photoFallback is for the web. reminder.denied is unused.
+it("does not mention a browser in messages that the iOS app shows", () => {
+  for (const language of ["ja", "en"]) {
+    const keys = Object.keys(translations[language]).filter((key) => /ブラウザ|browser/i.test(translations[language][key]));
+    expect(keys).toEqual(["entry.photoFallback", "reminder.denied"]);
+  }
+  expect(app).toContain('const supportsTextDetection = isNativePlatform ||');
+  expect(app).not.toContain('t("reminder.denied")');
 });

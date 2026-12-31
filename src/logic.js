@@ -1612,7 +1612,7 @@ export function calcBMIHistory(records) {
   };
 
   const currentZone = latest < 18.5 ? "under" : latest < 25 ? "normal" : latest < 30 ? "over" : "obese";
-  const improving = change < 0 && first > 18.5; // BMI decreasing from overweight is improvement
+  const improving = change < 0 && first >= 25 && latest >= 18.5; // BMI decreasing from overweight is improvement
 
   return { first, latest, min, max, change, avg, zones: zonePcts, currentZone, improving, count: total };
 }

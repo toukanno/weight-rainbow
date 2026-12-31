@@ -2075,7 +2075,7 @@ function calcBMIHistory(records) {
     obese: Math.round(zones.obese / total * 100)
   };
   const currentZone = latest < 18.5 ? "under" : latest < 25 ? "normal" : latest < 30 ? "over" : "obese";
-  const improving = change2 < 0 && first > 18.5;
+  const improving = change2 < 0 && first >= 25 && latest >= 18.5;
   return { first, latest, min, max, change: change2, avg: avg2, zones: zonePcts, currentZone, improving, count: total };
 }
 function calcWeightHeatmap(records, anchor = /* @__PURE__ */ new Date()) {
@@ -3844,7 +3844,7 @@ var translations = {
     "status.ready": "\u6E96\u5099\u5B8C\u4E86",
     "status.loading": "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026",
     "status.listening": "\u805E\u304D\u53D6\u308A\u4E2D",
-    "status.storageError": "\u7AEF\u672B\u5185\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u30D6\u30E9\u30A6\u30B6\u306E\u4FDD\u5B58\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "status.storageError": "\u7AEF\u672B\u5185\u3078\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u7AEF\u672B\u306E\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.photoReady": "\u5199\u771F\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002\u5019\u88DC\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.photoNoDetection": "\u5199\u771F\u304B\u3089\u6570\u5024\u3092\u691C\u51FA\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u624B\u5165\u529B\u3067\u4F53\u91CD\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.voiceError": "\u97F3\u58F0\u5165\u529B\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u30DE\u30A4\u30AF\u6A29\u9650\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
@@ -3881,7 +3881,7 @@ var translations = {
     "export.excelDone": "Excel\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
     "export.csvDone": "CSV\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
     "export.textDone": "\u30C6\u30AD\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
-    "export.error": "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4FDD\u5B58\u5148\u3092\u9078\u3079\u306A\u3044\u5834\u5408\u306F\u5225\u306E\u30D6\u30E9\u30A6\u30B6\u3067\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
+    "export.error": "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4FDD\u5B58\u5148\u3092\u5909\u3048\u3066\u3001\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
     "import.csv": "CSV\u30A4\u30F3\u30DD\u30FC\u30C8",
     "import.csv.success": "{count}\u4EF6\u306E\u30C7\u30FC\u30BF\u3092\u30A4\u30F3\u30DD\u30FC\u30C8\u3057\u307E\u3057\u305F",
     "import.csv.errors": "{count}\u4EF6\u306E\u30A8\u30E9\u30FC\u304C\u3042\u308A\u307E\u3057\u305F",
@@ -4526,7 +4526,7 @@ var translations = {
     "status.ready": "Ready",
     "status.loading": "Loading\u2026",
     "status.listening": "Listening",
-    "status.storageError": "Saving on this device failed. Check browser storage settings.",
+    "status.storageError": "Saving on this device failed. Check the available storage.",
     "status.photoReady": "Photo loaded. Review detected candidates.",
     "status.photoNoDetection": "No weight detected from photo. Please enter the value manually.",
     "status.voiceError": "Unable to start voice input. Check microphone permission.",
@@ -4563,7 +4563,7 @@ var translations = {
     "export.excelDone": "Excel export started",
     "export.csvDone": "CSV export started",
     "export.textDone": "Text export started",
-    "export.error": "Export failed. If no destination is available, try another browser.",
+    "export.error": "Export failed. Choose another destination and try again.",
     "import.csv": "Import CSV",
     "import.csv.success": "Imported {count} records",
     "import.csv.errors": "{count} errors occurred",
