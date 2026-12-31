@@ -25,6 +25,12 @@ function parseXML(bytes) {
   if (doc.querySelector("parsererror")) throw Error("XML");
   return doc;
 }
+// Excel stores the typed reading of Japanese text (furigana) next to it. Skip that part.
+function cellText(node) {
+  if (!node) return "";
+  const parts = [...node.querySelectorAll("t")].filter((el) => el.parentNode.localName !== "rPh");
+  return parts.length ? parts.map((el) => el.textContent).join("") : node.textContent;
+}
 // Read scalar values only. Never follow external targets or evaluate formulas.
 export function workbookSheets(bytes) {
   let total = 0;
@@ -52,7 +58,7 @@ export function workbookSheets(bytes) {
     ])
   );
   const shared = files["xl/sharedStrings.xml"]
-    ? [...parseXML(files["xl/sharedStrings.xml"]).querySelectorAll("si")].map((el) => el.textContent)
+    ? [...parseXML(files["xl/sharedStrings.xml"]).querySelectorAll("si")].map(cellText)
     : [];
   return [...book.querySelectorAll("sheet")]
     .map((sheet) => {
@@ -72,7 +78,7 @@ export function workbookSheets(bytes) {
               if (!col || cell.querySelector("f")) continue;
               const idx = [...col].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
               if (idx >= 128) continue;
-              let value = cell.querySelector("v, is")?.textContent || "";
+              let value = cellText(cell.querySelector("v, is"));
               if (cell.getAttribute("t") === "s") value = shared[+value] ?? "";
               if (rows.length && /^(date|dt|日付)$/i.test(rows[0][idx]) && /^\d{4,5}(\.\d+)?$/.test(value))
                 value = new Date((Math.floor(+value) - offset) * 86400000).toISOString().slice(0, 10);

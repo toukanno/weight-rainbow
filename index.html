@@ -197,6 +197,7 @@
       html {
         touch-action: manipulation;
         -webkit-touch-callout: none;
+        scroll-padding-top: env(safe-area-inset-top, 0px);
         scroll-padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
       }
 
@@ -212,6 +213,22 @@
           env(safe-area-inset-right, 0)
           env(safe-area-inset-bottom, 0)
           env(safe-area-inset-left, 0);
+      }
+
+      /* The page scrolls behind the iOS status bar. Cover that strip so the clock and battery stay readable. */
+      body::before {
+        content: "";
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 900;
+        height: env(safe-area-inset-top, 0px);
+        background: var(--bg);
+        background: color-mix(in srgb, var(--bg) 82%, transparent);
+        -webkit-backdrop-filter: blur(16px);
+        backdrop-filter: blur(16px);
+        pointer-events: none;
       }
 
       ::selection {
@@ -687,6 +704,23 @@
         border-radius: 16px;
         background: var(--surface-strong);
         color: var(--muted);
+      }
+
+      .bmi-note,
+      .info-text {
+        color: var(--quiet-ink, var(--muted));
+        font-size: 0.8rem;
+        line-height: 1.6;
+        margin: 10px 0;
+      }
+      .bmi-note p { margin: 0; }
+      .bmi-note a,
+      .info-text a {
+        display: inline-block;
+        padding: 8px 0;
+        margin-right: 10px;
+        color: var(--link-ink, var(--text));
+        text-decoration: underline;
       }
 
       .photo-preview {
@@ -1359,45 +1393,6 @@
         color: var(--ok, #10b981);
         font-weight: 600;
         margin-top: 4px;
-      }
-
-      .calorie-section {
-        margin-top: 14px;
-        padding-top: 12px;
-        border-top: 1px solid var(--border);
-      }
-      .calorie-cards {
-        display: flex;
-        gap: 12px;
-        margin-top: 8px;
-      }
-      .calorie-card {
-        flex: 1;
-        padding: 8px;
-        border-radius: 8px;
-        background: color-mix(in srgb, var(--accent) 8%, transparent);
-        border: 1px solid var(--border);
-        text-align: center;
-      }
-      .calorie-label {
-        font-size: 0.75rem;
-        color: var(--text);
-        opacity: 0.7;
-      }
-      .calorie-status {
-        font-size: 0.9rem;
-        margin-top: 2px;
-      }
-      .calorie-value {
-        font-size: 0.8rem;
-        color: var(--text);
-        margin-top: 2px;
-      }
-      .calorie-total {
-        font-size: 0.72rem;
-        color: var(--text);
-        opacity: 0.7;
-        margin-top: 2px;
       }
 
       .momentum-section {
@@ -3544,7 +3539,6 @@
       body[data-theme="midnight"] .variance-section,
       body[data-theme="midnight"] .plateau-section,
       body[data-theme="midnight"] .gaps-section,
-      body[data-theme="midnight"] .calorie-section,
       body[data-theme="midnight"] .momentum-section,
       body[data-theme="midnight"] .next-milestone-section,
       body[data-theme="midnight"] .season-section,
@@ -3565,10 +3559,6 @@
       }
       body[data-theme="midnight"] .next-milestone-item {
         border-color: rgba(139, 146, 176, 0.1);
-      }
-      body[data-theme="midnight"] .calorie-card {
-        background: rgba(139, 146, 176, 0.08);
-        border-color: rgba(139, 146, 176, 0.14);
       }
       body[data-theme="midnight"] .momentum-bar-track {
         background: rgba(139, 146, 176, 0.15);
@@ -3763,11 +3753,6 @@
         .summary-tab {
           padding: 6px 8px;
           font-size: 11px;
-        }
-
-        .calorie-cards {
-          flex-direction: column;
-          gap: 8px;
         }
       }
 
@@ -4085,14 +4070,14 @@
       }
       body[data-theme] :is(.hint-small,.helper,.cal-legend-item,.source-chip,.source-chip strong,.source-icon,.swatch-label,
         .calendar-wt,.bottom-tab-label,.date-shortcut,.note-tag,.chart-legend-item,.prediction-text,.tab:not(.active),
-        .monthly-label,.summary-tab:not(.active),.goal-mini-label,.section-header p,.tka-next,.wcf-sd,.vel-label,.calorie-total,
+        .monthly-label,.summary-tab:not(.active),.goal-mini-label,.section-header p,.tka-next,.wcf-sd,.vel-label,
         .ecm-count,.ecm-label,.dfl-stats span,.gcd-detail span,.wow-label,.wow-count,.trs-detail,.spk-range,.dcp-detail,
         .pb-dt,.dow-label,.dow-diff,.wdwe-label,.season-bar-label,.heatmap-legend-text,.heatmap-label,.dist-bar-label,
         .dow-change-label,.best-period-label,.dow-change-val,.regression-r2-info span) {
         color:var(--quiet-ink) !important; opacity:1;
       }
       body[data-theme] :is(.record-diff,.input-diff,.percentile-value,.motivation-sm,.momentum-score,.momentum-label,
-        .streak-reward-badge,.streak-badge-sm,.vel-rate,.calorie-status,.trs-msg,.tka-days,.wcf-center,.dcp-grade,
+        .streak-reward-badge,.streak-badge-sm,.vel-rate,.trs-msg,.tka-days,.wcf-center,.dcp-grade,
         .stability-label,.wdwe-value,.ma-diff,.best-period-change,.variance-badge,.plateau-status,.dist-current-marker,
         .regression-dir,.note-hashtag,.note-tag.active,.record-delete,.pb-new,.bmi-hist-improving) {
         color:var(--link-ink) !important; opacity:1;
@@ -4167,6 +4152,7 @@
       .cover7,.expanded7 {position:fixed!important;inset:0!important;z-index:3000!important;background:var(--surface-strong)!important;overflow:auto;margin:0!important;padding:calc(18px + env(safe-area-inset-top)) 16px 50px!important}
       .cover7 {color:white;background:#21213b!important;display:grid;place-items:center;z-index:99999!important}
       .expanded7 #chart {height:55vh}
+      body:has(.expanded7)::before {z-index:3001}
       body.compact .record-item {padding-block:6px;margin-block:3px;gap:4px}
       body.colorSource .record-item {border-inline-start:4px solid #64748b}
       body.colorSource [data-origin=voice] {border-color:#2563eb}
@@ -4208,7 +4194,136 @@
       .weekly-mini-open{margin-left:auto;font-weight:700}
       .voice-confirm{margin-top:12px;padding:12px;border:2px solid var(--accent,#ff5f6d);border-radius:14px}
       .voice-candidate{font-size:1.3rem;font-weight:800}
+
+      /* === Web look. html.web is set only in a browser, so the iOS app keeps its own look. === */
+      .lang-badge { display:none; }
+      html.web body {
+        font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Sans","BIZ UDPGothic","Noto Sans JP",Meiryo,sans-serif;
+      }
+      html.web body[data-theme="prism"]:not(.contrast) {
+        --bg:#f3f4fa;
+        --surface:#fff;
+        --surface-strong:#fff;
+        --muted:#4c5275;
+        --border:#d3d6e8;
+        --shadow:0 1px 2px rgba(30,27,75,0.06),0 12px 32px rgba(30,27,75,0.08);
+        --body:linear-gradient(180deg,#e6e8f8,#f3f4fa 420px);
+      }
+
+      /* First visit: light text on a dark page, with the choices as solid color buttons. */
+      html.web .lang-modal-overlay {
+        display:flex;
+        padding:24px 16px;
+        overflow-y:auto;
+        color:#fff;
+        background:
+          radial-gradient(60% 50% at 10% 5%,rgba(255,95,109,0.42),transparent),
+          radial-gradient(55% 55% at 95% 10%,rgba(124,58,237,0.55),transparent),
+          radial-gradient(75% 55% at 50% 110%,rgba(14,165,233,0.4),transparent),
+          #10102a;
+        backdrop-filter:none;
+      }
+      html.web body[data-theme] .lang-modal {
+        position:relative;
+        display:flex;
+        flex-direction:column;
+        max-width:460px;
+        width:100%;
+        margin:auto;
+        padding:40px 28px 28px;
+        overflow:hidden;
+        color:#fff;
+        background:#1b1b3d;
+        border:1px solid rgba(255,255,255,0.18);
+        border-radius:24px;
+        box-shadow:0 32px 80px rgba(0,0,0,0.45);
+      }
+      html.web .lang-modal::before {
+        content:"";
+        position:absolute;
+        inset:0 0 auto;
+        height:6px;
+        background:linear-gradient(90deg,#ff5f6d,#ffb347,#ffe066,#34d399,#38bdf8,#818cf8,#c084fc);
+      }
+      html.web body[data-theme] .lang-modal h2 { font-size:1.6rem; line-height:1.35; color:#fff; text-wrap:balance; }
+      html.web body[data-theme] .lang-modal p { margin-bottom:24px; color:#dfe1f7; }
+      html.web .lang-modal-buttons { order:1; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+      html.web .lang-modal [role="alert"] { order:2; margin:16px 0 0 !important; font-weight:700; }
+      html.web .lang-modal > :is(.helper,details) { order:3; text-align:left; font-size:0.82rem; }
+      html.web body[data-theme] .lang-modal .helper { margin:24px 0 8px; color:#c9ccea !important; }
+      html.web .lang-modal details p { margin:8px 0 0; }
+      html.web .lang-modal summary { padding:8px 0; cursor:pointer; font-weight:700; color:#fff; }
+      html.web body[data-theme] .lang-modal-buttons button {
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        gap:10px;
+        min-height:64px;
+        padding:12px 16px;
+        color:#fff;
+        border:1px solid rgba(255,255,255,0.28);
+        background:linear-gradient(130deg,#c2255c,#7c3aed);
+      }
+      html.web body[data-theme] .lang-modal-buttons button[data-lang="en"] { background:linear-gradient(130deg,#1d4ed8,#0e7490); }
+      html.web body[data-theme] .lang-modal-buttons button[data-welcome="sample"] { background:#34345f; }
+      html.web .lang-flag { display:none; }
+      html.web .lang-badge {
+        display:grid;
+        place-items:center;
+        width:34px;
+        height:34px;
+        flex:none;
+        border-radius:10px;
+        background:rgba(255,255,255,0.2);
+      }
+      html.web body[data-theme] .lang-modal :focus-visible { outline-color:#fff; }
+      @media (hover: hover) {
+        html.web body[data-theme] .lang-modal-buttons button:hover { filter:brightness(1.14); box-shadow:0 10px 28px rgba(0,0,0,0.35); }
+        html.web .panel:hover { transform:none; }
+      }
+
+      /* Cards and controls need a visible edge on a white page. */
+      html.web body[data-theme]:not(.contrast) .input-header {
+        color:#fff;
+        background:linear-gradient(130deg,var(--action-start),var(--action-end));
+        border:0;
+      }
+      html.web .input-header::after {
+        inset:auto 0 0;
+        height:5px;
+        background:linear-gradient(90deg,#ff5f6d,#ffb347,#ffe066,#34d399,#38bdf8,#818cf8,#c084fc);
+      }
+      html.web body[data-theme]:not(.contrast) .input-header :is(h1,div,span,p) { color:#fff !important; }
+      html.web body[data-theme]:not(.contrast) .input-header :is(.streak-badge-sm,.trend-sm,.freshness-sm) {
+        background:rgba(0,0,0,0.2);
+        border-color:rgba(255,255,255,0.4);
+      }
+      html.web .tab-page > :is(details.options7,.sideHistory) {
+        padding:8px 18px;
+        background:var(--surface-strong);
+        border:1px solid var(--border);
+        border-radius:18px;
+        box-shadow:var(--shadow);
+      }
+      html.web .tab-page > .sideHistory.sideHistory { padding:20px; line-height:1.7; }
+      html.web body[data-theme]:not(.contrast) :is(input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"],[type="file"]),select,textarea) {
+        background-color:color-mix(in srgb,var(--action-end) 5%,var(--surface-strong));
+        border-color:color-mix(in srgb,var(--ink) 28%,transparent);
+      }
+      html.web body[data-theme]:not(.contrast) :is(input,select,textarea):focus { border-color:var(--link-ink); }
+      html.web body[data-theme]:not(.contrast) :is(.tab,.chip,.note-tag,.date-shortcut,.btn.secondary,.btn.ghost,.summary-tab,.quick-buttons button) {
+        border-color:color-mix(in srgb,var(--ink) 24%,transparent);
+      }
+      html.web body[data-theme]:not(.contrast) .bottom-tab.active {
+        color:#fff;
+        background:linear-gradient(130deg,var(--action-start),var(--action-end));
+      }
+      html.web body[data-theme]:not(.contrast) .bottom-tab.active .bottom-tab-label { color:#fff !important; }
+      @media (min-width:760px) {
+        html.web .bottom-tabs { width:min(620px,calc(100% - 28px)); margin-inline:auto; }
+      }
     </style>
+    <script>if (!window.Capacitor?.isNativePlatform?.()) document.documentElement.classList.add("web");</script>
   </head>
   <body data-theme="prism">
     <div id="app"><div style="display:flex;align-items:center;justify-content:center;min-height:60vh;font-family:system-ui;color:#5b6187;"><div style="text-align:center;"><div style="font-size:2.4rem;margin-bottom:12px;">🌈</div><div style="font-size:1.1rem;font-weight:700;">読み込み中…</div></div></div></div>
