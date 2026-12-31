@@ -19,7 +19,7 @@
 - [x] UIRequiredDeviceCapabilities updated to arm64
 - [x] Test suite passing (`npm run check`)
 - [x] Web assets built and synced to iOS via Capacitor
-- [x] Version aligned: package.json 1.1.0, Xcode MARKETING_VERSION 1.1.0, CURRENT_PROJECT_VERSION 7
+- [x] Version aligned: package.json 1.1.0, Xcode MARKETING_VERSION 1.1.0, CURRENT_PROJECT_VERSION 10
 - [x] GitHub Pages published: https://toukanno.github.io/weight-rainbow/ (privacy/support URLs return 200 at both the root and `/docs/` paths)
 
 ## Still requires manual native-app work
@@ -43,7 +43,7 @@
 
 ## Before archive
 - [ ] `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` has been run on the release Mac
-- [ ] Xcode target `App` has the correct Team (F6WLVDWAYF), bundle identifier (com.weightrainbow.app), version (1.1.0), and build number (7)
+- [ ] Xcode target `App` has the correct Team (F6WLVDWAYF), bundle identifier (com.weightrainbow.app), version (1.1.0), and build number (10)
 - [ ] Xcode `Product > Build` completes successfully with signing enabled
 - [ ] Real-device permissions have been rechecked for camera, photo library, microphone, and speech recognition
 - [x] `docs/app-store-connect-metadata.md` has final URLs and release copy filled in
