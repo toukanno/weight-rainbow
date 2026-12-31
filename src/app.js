@@ -46,6 +46,7 @@ import {
   readingRows,
   csvEscape,
   parseCSVImport,
+  wellFormed,
   calcBodyFatStats,
   calcDaysSinceLastRecord,
   calcTrendForecast,
@@ -5881,7 +5882,7 @@ function exportTable(records) {
       if (k === "period") return r.period ? local("export.period." + r.period) : "";
       if (k === "daily") return r.daily ? local("export.daily.yes") : "";
       if (k === "date" && japanese) return r.dt.replace("-", "年").replace("-", "月") + "日";
-      return r[keys[k]] ?? (k === "source" ? "manual" : "");
+      return wellFormed(r[keys[k]] ?? (k === "source" ? "manual" : ""));
     })
   );
   return { rows, headers, fields };

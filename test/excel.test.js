@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { freezeHeaders, utils, write } from "../src/excel.js";
+import { wellFormed } from "../src/logic.js";
 
 it("exports every cell and freezes the header row of each sheet", () => {
   const book = utils.book_new();
@@ -14,4 +15,12 @@ it("exports every cell and freezes the header row of each sheet", () => {
     expect(text(sheet)).toContain('ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"');
     expect(text(sheet)).toContain("<v>65.4</v>");
   }
+});
+
+// SheetJS joins a lone surrogate with the next "<" in browsers, which breaks the
+// closing tag. scripts/upgrade-smoke.py checks the whole workbook in Chromium.
+it("drops half an emoji and keeps whole ones", () => {
+  expect(wellFormed("x".repeat(99) + "\ud83d")).toBe("x".repeat(99));
+  expect(wellFormed("朝😀\udc00食")).toBe("朝😀食");
+  expect(wellFormed(65.25)).toBe(65.25);
 });
