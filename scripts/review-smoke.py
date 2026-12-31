@@ -205,6 +205,58 @@ with sync_playwright() as browser:
       act('[data-quick-adj="-0.1"]');act('[data-action=quick-save]');
       if(text()===before||JSON.parse(text()).at(-1).source!=='quick')throw Error('quick save with ambiguous photo');
     }""")
+    # Both readings of a day must survive CSV and Excel, and older files must still load.
+    reading=lambda wt,note,**more:dict(dict(wt=wt,bmi=None,bf=None,note=note,source="manual",imageName="",createdAt=None),**more)
+    paired=[dict(reading(64,"one reading"),dt=dates[0]),
+        dict(reading(65.1,"morning, main",bf=20.5),dt=dates[1],period="am",alternate=reading(66.2,"evening",source="voice")),
+        dict(reading(66.4,"evening\nmain"),dt=dates[2],period="pm",alternate=reading(65.3,"morning",bf=21)),
+        dict(reading(66,""),dt=dates[3],period="pm")]
+    files=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
+    files.on("pageerror",lambda e: errors.append(str(e)))
+    files.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
+    def start(records,lang):
+        files.evaluate("""([records,language])=>{
+          localStorage.clear();
+          for(const [key,value] of Object.entries({firstLaunchDone:1,records,settings:{language}}))
+            localStorage.setItem('weightRainbow.'+key,JSON.stringify(value));
+        }""",[records,lang])
+        files.reload()
+        files.click("[data-tab=records]")
+    stored=lambda:files.evaluate("JSON.parse(localStorage.getItem('weightRainbow.records'))")
+    def download(action):
+        with files.expect_download() as file:
+            files.click("[data-action="+action+"]")
+        return file.value.path().read_bytes()
+    def load(selector,name,content):
+        files.set_input_files(selector,dict(name=name,mimeType="application/octet-stream",buffer=content))
+        if name.endswith("xlsx"):
+            files.click("dialog [type=submit]")
+        files.wait_for_selector("dialog #backupBefore")
+        files.evaluate("document.querySelectorAll('dialog [name=replace]').forEach(el=>el.checked=true)")
+        files.evaluate("document.querySelectorAll('dialog details').forEach(el=>el.open=true)")
+        text=files.inner_text("dialog")
+        files.click("dialog [type=submit]")
+        files.wait_for_selector("dialog",state="detached")
+        return text
+    for lang,newest in [("ja",False),("en",False),("ja",True)]:
+        start(paired,lang)
+        if newest:
+            files.evaluate("document.querySelector('#newFirst').checked=true")
+        exported={"pairs.csv":download("export-csv"),"pairs.xlsx":download("export-excel")}
+        lines=exported["pairs.csv"].decode("utf-8-sig").split("\r\n")
+        assert lines[0].endswith("時間帯,代表値" if lang=="ja" else "Time of day,Daily value"),lines[0]
+        assert len(lines)==7,lines
+        for name,content in exported.items():
+            start([],lang)
+            text=load("#book7" if name.endswith("xlsx") else "#csvImportInput",name,content)
+            assert "66.2" in text and "65.1" in text,text
+            assert stored()==paired,(lang,newest,name,stored())
+    start(paired,"ja")
+    old="日付,体重 (kg),BMI,体脂肪率 (%),入力方法,メモ\r\n"+dates[1]+",65,,,manual,old file"
+    load("#csvImportInput","old.csv",old.encode("utf-8-sig"))
+    assert stored()[1]["wt"]==65 and stored()[1]["alternate"]["wt"]==66.2,stored()[1]
+    start([{k:v for k,v in r.items() if k not in ("period","alternate")} for r in paired],"ja")
+    assert download("export-csv").decode("utf-8-sig").split("\r\n")[0].endswith("入力方法,メモ"),"unchanged columns"
     assert not errors,errors
-    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore and photo fallback passed")
+    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore, photo fallback and morning/evening CSV and Excel round trips passed")
     chromium.close()

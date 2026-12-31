@@ -42,6 +42,7 @@ import {
   calcDayOfWeekAvg,
   calcWeightStability,
   detectMilestone,
+  readingRows,
   csvEscape,
   parseCSVImport,
   calcBodyFatStats,
@@ -3656,16 +3657,16 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
       <button class="chip" type="button" id="restrictDates">${lang("再集計","Recount")}</button></details>
     <details><summary>${lang("取込候補の先頭5行と重複日の比較","First five rows and duplicate comparisons")}</summary>
       <div class="scroll7"><table><thead><tr><th>${t("entry.date")}</th><th>kg</th><th>%</th><th>${t("entry.note")}</th></tr></thead><tbody>
-      ${rows.slice(0,5).filter(r=>r&&typeof r.dt==="string"&&typeof r.wt==="number").map(r=>`<tr><td>${format==="CSV"&&r.original?escapeAttr(r.original)+" → ":""}${escapeAttr(r.dt)}</td><td>${r.wt}</td><td>${escapeAttr(r.bf??"—")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
+      ${readingRows(rows.slice(0,5).filter(Boolean)).filter(r=>typeof r.dt==="string"&&typeof r.wt==="number").map(r=>`<tr><td>${format==="CSV"&&r.original?escapeAttr(r.original)+" → ":""}${escapeAttr(r.dt)}${r.period==="am"?lang(" 朝"," AM"):r.period==="pm"?lang(" 夜"," PM"):""}</td><td>${r.wt}</td><td>${escapeAttr(r.bf??"—")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
       </tbody></table></div>
-      ${[...plan.variants].filter(([dt])=>local.has(dt)).map(([dt,list])=>`<p>${escapeAttr(detailsText(local.get(dt)))} → ${escapeAttr(detailsText(list.at(-1)))}</p>`).join("")}
+      ${[...plan.variants].filter(([dt])=>local.has(dt)).map(([dt,list])=>`<p>${escapeAttr(dayText(local.get(dt)))} → ${escapeAttr(dayText(list.at(-1)))}</p>`).join("")}
     </details>
     ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
     ${plan.bmiWarnings.length ? `<p>${lang("BMI不整合のため空欄にします","Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0,5).join(", ")}</p>` : ""}
     ${plan.longNotes.size ? `<p>${lang("メモは100文字までです。中止してファイルを修正できます。","Notes over 100 characters will be shortened. Cancel to edit the file.")} ${[...plan.longNotes].slice(0,6).join(", ")} (${plan.longNotes.size})</p>` : ""}
     ${plan.skipped ? `<p>${lang("無効行","Invalid")} ${plan.skipped-plan.repeated} · ${lang("ファイル内重複","Repeated rows")} ${plan.repeated}</p>` : ""}
     ${repeated.map(([date,list])=>`<details><summary>${date} · ${lang("採用する記録","Choose entry")}</summary>
-      ${list.map((r,i)=>`<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i===list.length-1?"checked":""}>${r.wt}kg · ${r.bf ?? "—"}% ${escapeAttr(r.note)}</label>`).join("")}</details>`).join("")}
+      ${list.map((r,i)=>`<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i===list.length-1?"checked":""}>${r.alternate?escapeAttr(dayText(r)):`${r.wt}kg · ${r.bf ?? "—"}% ${escapeAttr(r.note)}`}</label>`).join("")}</details>`).join("")}
     ${plan.duplicates ? choice("replace", t("import.replace")) + `<label class="replace-option"><input type="checkbox" name="preserve" checked>${lang("ファイルにない項目は端末の値を残す","Keep existing values for omitted fields")}</label>` : ""}
     ${restored ? choice("profile", lang("プロフィールを復元 ", "Restore profile ") + [restored.name,restored.heightCm && restored.heightCm+"cm",restored.age].filter(Boolean).join(" · ")) : ""}
     ${profileFields.length ? `<details><summary>${lang("個別に復元（上の一括選択を外す）","Restore individual fields (leave full restore off)")}</summary>
@@ -5102,6 +5103,13 @@ function bindOptions() {
 function detailsText(r) {
   return [r.dt, r.wt + "kg", r.bf == null ? "" : r.bf + "%", r.note].filter(Boolean).join(" · ");
 }
+// Show both readings when a day has them, so an import can be checked before saving.
+function dayText(r) {
+  return readingRows([r])
+    .map((row) => [row.period === "pm" ? lang("夜", "PM") : row.period === "am" ? lang("朝", "AM") : "", detailsText(row)]
+      .filter(Boolean).join(" "))
+    .join(" / ");
+}
 function historyTools() {
   return `<details class="options7" id="bulk"><summary>${lang(
     "選択・比較・一括操作",
@@ -5783,6 +5791,10 @@ function fileControls() {
           )}</label>`
       )
       .join("")}
+    <p class="helper">${lang(
+      "朝と夜を分けた記録があると、朝と夜を別の行にして「時間帯」と「代表値」の列を付けます。代表値はグラフに使う記録です。",
+      "Morning and evening readings are written as separate rows, with Time of day and Daily value columns. The daily value is the reading used for charts."
+    )}</p>
     <label>${lang("見出し", "Headers")}<select id="fileLang">${renderOption(
     "ja",
     state.settings.language,
@@ -5837,11 +5849,16 @@ function exportTable(records) {
   const local = createTranslator(app.querySelector("#fileLang").value);
   const fields = Array.from(app.querySelectorAll("[data-column]:checked"), (el) => el.dataset.column);
   const keys = { date: "dt", weight: "wt", bodyFat: "bf", bmi: "bmi", note: "note", source: "source" };
+  // Keep the usual columns unless a day in this file has a period.
+  if (records.some((r) => r.period)) fields.push("period", "daily");
   const headers = fields.map((k) => local("export.header." + k));
   const japanese = app.querySelector("#fileDate").value;
-  const ordered = app.querySelector("#newFirst").checked ? [...records].reverse() : records;
+  const readings = readingRows(records);
+  const ordered = app.querySelector("#newFirst").checked ? readings.reverse() : readings;
   const rows = ordered.map((r) =>
     fields.map((k) => {
+      if (k === "period") return r.period ? local("export.period." + r.period) : "";
+      if (k === "daily") return r.daily ? local("export.daily.yes") : "";
       if (k === "date" && japanese) return r.dt.replace("-", "年").replace("-", "月") + "日";
       return r[keys[k]] ?? (k === "source" ? "manual" : "");
     })
@@ -6374,8 +6391,8 @@ function dailyReadings(day) {
   openSheet(
     day,
     `<p>${lang(
-      "時刻未設定の記録は朝欄に表示します。日付ごとに代表値を1件選びます。CSV・Excelには代表値だけを書き出します。",
-      "Unassigned entries start in the morning field. Choose one daily reading for charts, CSV and Excel."
+      "時刻未設定の記録は朝欄に表示します。グラフと集計に使う代表値を日付ごとに1件選びます。CSV・Excelには朝と夜の両方を書き出します。",
+      "Unassigned entries start in the morning field. Choose one daily reading for charts and totals. CSV and Excel include both."
     )}</p>` +
       fields("am", lang("朝", "Morning"), am) +
       fields("pm", lang("夜", "Evening"), pm),
@@ -7016,8 +7033,8 @@ function previewDelimited(text, options, kind = "CSV") {
   if (!Array.isArray(header) || header.length > 128) return setStatus(t("import.invalid"), "error");
   const previous = state.settings.columnPreset;
   const match = previous && JSON.stringify(previous.header) === JSON.stringify(header);
-  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note"];
-  const labels = ["date", "weight", "bmi", "bodyfat", "source", "note"];
+  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note", "period", "daily"];
+  const labels = fields.map((k) => k.toLowerCase());
   const all = header
     .map((h, i) => {
       const selected = match

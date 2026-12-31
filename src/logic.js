@@ -684,6 +684,38 @@ export function filterRecordsByDateRange(records, fromDate, toDate) {
   });
 }
 
+// A stored day keeps its daily value on the record and the other reading in
+// "alternate". Files list both as rows, morning first.
+export function readingRows(records) {
+  return records.flatMap((record) => {
+    const { alternate, ...main } = record;
+    const rows = [{ ...main, daily: true }];
+    if (!alternate || !["am", "pm"].includes(main.period)) return rows;
+    const other = { ...alternate, dt: main.dt, period: main.period === "am" ? "pm" : "am", daily: false };
+    return main.period === "am" ? [...rows, other] : [other, ...rows];
+  });
+}
+
+// Join a morning row and an evening row of the same date again, in any order.
+// Without a daily-value mark the later row is used, as for other repeated dates.
+function joinReadings(rows, daily) {
+  const waiting = new Map(), result = [];
+  for (const row of rows) {
+    const index = row.period ? waiting.get(row.dt) : undefined;
+    const first = result[index];
+    if (!first || first.period === row.period) {
+      if (row.period) waiting.set(row.dt, result.length);
+      result.push(row);
+      continue;
+    }
+    waiting.delete(row.dt);
+    const [main, other] = daily.has(first) && !daily.has(row) ? [first, row] : [row, first];
+    const { dt, period, original, ...alternate } = other;
+    result[index] = { ...main, alternate };
+  }
+  return result;
+}
+
 export function parseCSVImport(csvText, options={}) {
   if (!csvText || !csvText.trim()) return { records: [], errors: [] };
 
@@ -730,12 +762,16 @@ export function parseCSVImport(csvText, options={}) {
     ["bmi"],["bf","bodyfat","bodyfat(%)","体脂肪率","体脂肪率(%)"],["source","入力方法","記録元"],["note","メモ"]];
   const header = aliases.map(group => names.findIndex(v => group.includes(v)));
   const start = header.some(index => index >= 0) && !/^\d{4}-/.test(names[0]) ? 1 : 0;
+  // Optional columns that tell the two readings of one day apart.
+  header.push(...[["period","timeofday","時間帯"],["daily","dailyvalue","代表値"]]
+    .map(group => names.findIndex(v => group.includes(v))));
   if (start && (header[0] < 0 || header[1] < 0 || aliases.some(group => names.filter(v => group.includes(v)).length > 1))) {
     return { records: [], errors: ["Row 1: date / weight / duplicate column"] };
   }
   if (allRows.length <= start) return { records: [], errors: ["No data rows found"] };
   const records = [];
   const errors = [];
+  const daily = new Set();
   const pounds=options.unit==="lb"||options.headerPounds||names[header[1]]?.endsWith("(lb)");
   for (let i = start; i < allRows.length; i++) {
     if (allRows[i].every(v => !v.trim())) continue;
@@ -778,10 +814,14 @@ export function parseCSVImport(csvText, options={}) {
     if (row[3] !== undefined) record.bf = bf;
     if (row[4] !== undefined) record.source = source;
     if (row[5] !== undefined) record.note = note;
+    const slot = row[6]?.normalize("NFKC").trim() || "";
+    if (/^(?:朝|am|morning)$/i.test(slot)) record.period = "am";
+    else if (/^(?:夜|pm|evening)$/i.test(slot)) record.period = "pm";
+    if (/^(?:[○◯〇]|1|true|yes)$/i.test(row[7]?.normalize("NFKC").trim() || "")) daily.add(record);
     records.push(record);
   }
 
-  return { records, errors };
+  return { records: joinReadings(records, daily), errors };
 }
 
 export function calcBodyFatStats(records) {
