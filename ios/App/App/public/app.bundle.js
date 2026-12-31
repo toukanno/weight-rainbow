@@ -917,6 +917,10 @@ function getBMIStatus(bmi) {
   if (bmi < 30) return "bmi.over";
   return "bmi.obese";
 }
+function isUnderweight(weight, heightCm, recordBMI = null) {
+  const bmi = calculateBMI(weight, heightCm) ?? recordBMI;
+  return Number.isFinite(bmi) && bmi < 18.5;
+}
 function extractWeightCandidates(text) {
   const input = String(text ?? "").normalize("NFKC").replace(/\s*(?:点|point)\s*|,/gi, ".");
   const explicit = [], other = [];
@@ -2075,7 +2079,7 @@ function calcBMIHistory(records) {
     obese: Math.round(zones.obese / total * 100)
   };
   const currentZone = latest < 18.5 ? "under" : latest < 25 ? "normal" : latest < 30 ? "over" : "obese";
-  const improving = change2 < 0 && first > 18.5;
+  const improving = change2 < 0 && first >= 25 && latest >= 18.5;
   return { first, latest, min, max, change: change2, avg: avg2, zones: zonePcts, currentZone, improving, count: total };
 }
 function calcWeightHeatmap(records, anchor = /* @__PURE__ */ new Date()) {
@@ -3844,7 +3848,7 @@ var translations = {
     "status.ready": "\u6E96\u5099\u5B8C\u4E86",
     "status.loading": "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026",
     "status.listening": "\u805E\u304D\u53D6\u308A\u4E2D",
-    "status.storageError": "\u7AEF\u672B\u5185\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u30D6\u30E9\u30A6\u30B6\u306E\u4FDD\u5B58\u8A2D\u5B9A\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+    "status.storageError": "\u7AEF\u672B\u5185\u3078\u306E\u4FDD\u5B58\u306B\u5931\u6557\u3057\u307E\u3057\u305F\u3002\u7AEF\u672B\u306E\u7A7A\u304D\u5BB9\u91CF\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.photoReady": "\u5199\u771F\u3092\u8AAD\u307F\u8FBC\u307F\u307E\u3057\u305F\u3002\u5019\u88DC\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.photoNoDetection": "\u5199\u771F\u304B\u3089\u6570\u5024\u3092\u691C\u51FA\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u624B\u5165\u529B\u3067\u4F53\u91CD\u3092\u8A2D\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
     "status.voiceError": "\u97F3\u58F0\u5165\u529B\u3092\u958B\u59CB\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u30DE\u30A4\u30AF\u6A29\u9650\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
@@ -3881,7 +3885,7 @@ var translations = {
     "export.excelDone": "Excel\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
     "export.csvDone": "CSV\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
     "export.textDone": "\u30C6\u30AD\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u306E\u66F8\u304D\u51FA\u3057\u3092\u958B\u59CB\u3057\u307E\u3057\u305F",
-    "export.error": "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4FDD\u5B58\u5148\u3092\u9078\u3079\u306A\u3044\u5834\u5408\u306F\u5225\u306E\u30D6\u30E9\u30A6\u30B6\u3067\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
+    "export.error": "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u4FDD\u5B58\u5148\u3092\u5909\u3048\u3066\u3001\u3082\u3046\u4E00\u5EA6\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
     "import.csv": "CSV\u30A4\u30F3\u30DD\u30FC\u30C8",
     "import.csv.success": "{count}\u4EF6\u306E\u30C7\u30FC\u30BF\u3092\u30A4\u30F3\u30DD\u30FC\u30C8\u3057\u307E\u3057\u305F",
     "import.csv.errors": "{count}\u4EF6\u306E\u30A8\u30E9\u30FC\u304C\u3042\u308A\u307E\u3057\u305F",
@@ -3985,6 +3989,7 @@ var translations = {
     "goal.progress": "\u9054\u6210\u5EA6",
     "goal.remaining": "\u6B8B\u308A",
     "goal.achieved": "\u76EE\u6A19\u9054\u6210\uFF01",
+    "goal.reached": "\u76EE\u6A19\u4F53\u91CD\u306B\u5230\u9054",
     "goal.notSet": "\u672A\u8A2D\u5B9A",
     "reminder.title": "\u30EA\u30DE\u30A4\u30F3\u30C9\u901A\u77E5",
     "reminder.enable": "\u6BCE\u65E5\u901A\u77E5",
@@ -4526,7 +4531,7 @@ var translations = {
     "status.ready": "Ready",
     "status.loading": "Loading\u2026",
     "status.listening": "Listening",
-    "status.storageError": "Saving on this device failed. Check browser storage settings.",
+    "status.storageError": "Saving on this device failed. Check the available storage.",
     "status.photoReady": "Photo loaded. Review detected candidates.",
     "status.photoNoDetection": "No weight detected from photo. Please enter the value manually.",
     "status.voiceError": "Unable to start voice input. Check microphone permission.",
@@ -4563,7 +4568,7 @@ var translations = {
     "export.excelDone": "Excel export started",
     "export.csvDone": "CSV export started",
     "export.textDone": "Text export started",
-    "export.error": "Export failed. If no destination is available, try another browser.",
+    "export.error": "Export failed. Choose another destination and try again.",
     "import.csv": "Import CSV",
     "import.csv.success": "Imported {count} records",
     "import.csv.errors": "{count} errors occurred",
@@ -4667,6 +4672,7 @@ var translations = {
     "goal.progress": "Progress",
     "goal.remaining": "Remaining",
     "goal.achieved": "Goal achieved!",
+    "goal.reached": "Goal weight reached",
     "goal.notSet": "Not set",
     "reminder.title": "Daily Reminder",
     "reminder.enable": "Daily notification",
@@ -5548,6 +5554,10 @@ function formatWeight(weight) {
   if (state.settings.displayUnit === "lb") return (Number(weight) / 0.45359237).toFixed(2) + " lb";
   return Number(weight).toFixed(Number.isInteger(Number(weight) * 10) ? 1 : 2) + "kg";
 }
+function latestIsUnderweight() {
+  const latest = state.records.at(-1);
+  return Boolean(latest) && isUnderweight(latest.wt, heightFor(latest.dt), latest.bmi);
+}
 function renderBMINote() {
   return `
     <div class="bmi-note">
@@ -5568,9 +5578,10 @@ function formatNote(note) {
 }
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
-  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
+  const praiseLoss = !latestIsUnderweight();
+  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2 && (praiseLoss || state.settings.goalWeight > records.at(-1).wt)) return t("motivation.goalClose");
   const lossGoal = state.settings.goalMode !== "maintain" && state.settings.goalWeight != null && state.settings.goalWeight < goalRows()[0]?.wt;
-  if (lossGoal && records.length >= 2) {
+  if (praiseLoss && lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
     const allTimeMin = Math.min(...weights.slice(0, -1));
@@ -5580,7 +5591,7 @@ function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (streak >= 14) return t("motivation.streak14");
   if (streak >= 7) return t("motivation.streak7");
   if (streak >= 3) return t("motivation.streak3");
-  if (lossGoal && trend === "down") return t("motivation.trendDown");
+  if (praiseLoss && lossGoal && trend === "down") return t("motivation.trendDown");
   return "";
 }
 function chartPanel(plotted) {
@@ -5864,7 +5875,7 @@ function render() {
           <div class="progress-bar-track${state.settings.ring ? " ring7" : ""}" style="--progress:${goalProgress.percent}%" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -5983,9 +5994,9 @@ function render() {
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("\u76EE\u6A19\u3068\u306E\u5DEE ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
-            ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${goalPrediction.achieved ? t("goal.predictionAchieved") : goalPrediction.insufficient ? t("goal.predictionInsufficient") : goalPrediction.noTrend ? t("goal.predictionNoTrend") : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`}</div>` : ""}
+            ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${goalPrediction.achieved ? t(latestIsUnderweight() ? "goal.reached" : "goal.predictionAchieved") : goalPrediction.insufficient ? t("goal.predictionInsufficient") : goalPrediction.noTrend ? t("goal.predictionNoTrend") : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`}</div>` : ""}
           </div>
           ` : ""}
         </section>
@@ -6693,6 +6704,7 @@ function renderRecordGaps() {
 }
 function renderMomentumScore() {
   if (state.settings.goalMode === "maintain" || state.settings.quiet) return "";
+  if (latestIsUnderweight()) return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
   if (!m) return "";
   const color = m.level === "great" ? "var(--ok, #10b981)" : m.level === "good" ? "var(--accent)" : m.level === "fair" ? "var(--warn, #f59e0b)" : "var(--error, #ef4444)";
@@ -6715,6 +6727,7 @@ function renderMomentumScore() {
 }
 function renderNextMilestones() {
   if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
+  if (latestIsUnderweight()) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -7165,7 +7178,7 @@ function renderGoalCountdown() {
   const data = calcGoalCountdown(goalRows(), goal);
   if (!data) return "";
   if (data.reached) {
-    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t("gcd.reached")}</div></div>`;
+    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t(latestIsUnderweight() ? "goal.reached" : "gcd.reached")}</div></div>`;
   }
   const arrow = data.direction === "lose" ? "\u2193" : "\u2191";
   let etaText;
@@ -7218,14 +7231,15 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
+  const status = data.status === "losing_fast" && latestIsUnderweight() ? "losing" : data.status;
   const icons = { losing_fast: "\u{1F4C9}", losing: "\u{1F4C9}", stable: "\u2696\uFE0F", gaining: "\u{1F4C8}", gaining_fast: "\u{1F4C8}", insufficient: "\u{1F4CA}" };
-  const icon = icons[data.status] || "";
-  const msg = t(`trs.${data.status}`);
+  const icon = icons[status] || "";
+  const msg = t(`trs.${status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
   return `
     <div class="trs-section">
       <div class="helper">${t("trs.title")}</div>
-      <div class="trs-card trs-${data.status}">
+      <div class="trs-card trs-${status}">
         <span class="trs-icon">${icon}</span>
         <div class="trs-text">
           <div class="trs-msg">${msg}</div>
@@ -7320,7 +7334,7 @@ function renderPersonalBest() {
     <div class="pb-section">
       <div class="helper">${t("pb.title")}</div>
       <div class="pb-card">
-        ${data.isNewLow ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
+        ${data.isNewLow && !latestIsUnderweight() ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
         <div class="pb-row"><span>${t("pb.low")}</span><span class="pb-val">${data.allTimeLow}kg <span class="pb-dt">(${data.lowDt})</span></span></div>
         <div class="pb-row"><span>${t("pb.high")}</span><span class="pb-val">${data.allTimeHigh}kg</span></div>
         ${!data.isNewLow ? `<div class="pb-dist">${t("pb.from")}: +${data.distFromLow}kg</div>` : ""}
@@ -7945,6 +7959,7 @@ function checkRainbow(newWeight, previous) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
+  if (newWeight < previous.at(-1).wt && latestIsUnderweight()) return;
   const lastRecord = previous.at(-1);
   if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
