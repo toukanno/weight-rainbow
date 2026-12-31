@@ -64,7 +64,6 @@ import {
   calcWeightVariance,
   calcWeightPlateau,
   calcRecordGaps,
-  calcCalorieEstimate,
   calcMomentumScore,
   calcNextMilestones,
   calcSeasonality,
@@ -95,6 +94,13 @@ import { NativeSpeechRecognition, RainbowDevice } from "./native-speech.js";
 
 
 const app = document.getElementById("app");
+// The same page as in docs/app-store-connect-metadata.md. It covers Apple Health and the app lock.
+const PRIVACY_POLICY_URL = "https://toukanno.github.io/weight-rainbow/docs/privacy-policy.html";
+// Both pages give the adult cut-offs that the app uses (18.5, 25, 30).
+const BMI_SOURCES = [
+  ["bmi.source.categories", "https://apps.who.int/nutrition/landscape/help.aspx?menu=0&helpid=420"],
+  ["bmi.source.obesity", "https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight"],
+];
 const APP_VERSION = typeof __RAINBOW_VERSION__ === "undefined" ? "dev" : __RAINBOW_VERSION__;
 
 // Inline HTML escape for error handlers (escapeAttr may not be available yet)
@@ -540,6 +546,14 @@ function formatWeight(weight) {
   return Number(weight).toFixed(Number.isInteger(Number(weight)*10)?1:2)+"kg";
 }
 
+function renderBMINote() {
+  return `
+    <div class="bmi-note">
+      <p>${t("hero.disclaimer")}</p>
+      <p>${t("bmi.source.label")} ${BMI_SOURCES.map(([key, url]) => `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${t(key)}</a>`).join(" ")}</p>
+    </div>`;
+}
+
 function formatBMI(bmi) {
   return bmi ? bmi.toFixed(1) : t("chart.none");
 }
@@ -608,6 +622,7 @@ function chartPanel(plotted) {
             ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
             ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
           </div>
+          ${plotted.length && state.profile.heightCm && !state.settings.logOnly ? `<p class="helper">${t("chart.bmiZones")}</p>${renderBMINote()}` : ""}
         </section>`;
 }
 
@@ -821,6 +836,7 @@ function render() {
             <div class="save-meta">
               <div class="helper"></div>
             </div>
+            ${state.profile.heightCm || state.settings.heights?.length ? renderBMINote() : ""}
 
             <div class="chart-tools">
               ${state.records.length ? `<button type="button" class="chip" data-action="copy-last">${lang("前回からコピー","Copy last entry")}</button>` : ""}
@@ -1071,6 +1087,21 @@ function render() {
 
         ${deviceControls()}
         ${displayOptions()}
+        <!-- Health information -->
+        <section class="panel" id="healthInfo">
+          <h2>${t("health.info.title")}</h2>
+          <p class="info-text">${t("health.info.categories")}</p>
+          ${renderBMINote()}
+          <p class="info-text">${t("health.info.consult")}</p>
+        </section>
+
+        <!-- Privacy -->
+        <section class="panel" id="privacyInfo">
+          <h2>${t("privacy.title")}</h2>
+          <p class="info-text">${t("privacy.body")}</p>
+          <p class="info-text"><a href="${escapeAttr(PRIVACY_POLICY_URL)}" target="_blank" rel="noopener noreferrer">${t("privacy.policy")}</a></p>
+        </section>
+
         <!-- Data management -->
         <section class="panel">
           ${backupInfo()}
@@ -1132,6 +1163,7 @@ function render() {
           </div>` : ""}
           ${state.records.length?historyTools():""}
           <div class="record-list"></div>
+          ${state.records.some((r) => r.bmi) ? renderBMINote() : ""}
           ${renderSourceBreakdown()}
           <p class="helper" id="exportCount"></p>
           ${fileControls()}
@@ -1707,33 +1739,6 @@ function renderRecordGaps() {
   `;
 }
 
-function renderCalorieEstimate() {
-  const c = calcCalorieEstimate(state.records);
-  if (!c) return "";
-  const renderPeriod = (data, labelKey) => {
-    if (!data) return "";
-    const status = data.dailyKcal > 50 ? "surplus" : data.dailyKcal < -50 ? "deficit" : "balanced";
-    const color = status === "deficit" ? "var(--ok, #10b981)" : status === "surplus" ? "var(--warn, #f59e0b)" : "var(--text)";
-    return `
-      <div class="calorie-card">
-        <div class="calorie-label">${t("calorie." + labelKey)} · ${data.days}${lang("日間"," days")}</div>
-        <div class="calorie-status" style="color:${color};font-weight:600;">${t("calorie." + status)}</div>
-        <div class="calorie-value">${t("calorie.daily").replace("{kcal}", Math.abs(data.dailyKcal))}</div>
-        <div class="calorie-total">${t("calorie.total").replace("{kcal}", Math.abs(data.totalKcal))}</div>
-      </div>`;
-  };
-  return `
-    <div class="calorie-section">
-      <div class="helper">${t("calorie.title")}</div>
-      <div class="calorie-cards">
-        ${renderPeriod(c.week, "week")}
-        ${renderPeriod(c.month, "month")}
-      </div>
-      <div class="helper hint-small">${t("calorie.hint")}</div>
-    </div>
-  `;
-}
-
 function renderMomentumScore() {
   if(state.settings.goalMode==="maintain"||state.settings.quiet)return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
@@ -1929,6 +1934,7 @@ function renderBMIHistory() {
         <span>${t("bmiHist.avg").replace("{avg}", bh.avg)}</span>
       </div>
       ${bh.improving ? `<div class="bmi-hist-improving">${t("bmiHist.improving")}</div>` : ""}
+      ${renderBMINote()}
       <div class="helper hint-small">${t("bmiHist.hint")}</div>
     </div>
   `;
@@ -2073,6 +2079,7 @@ function renderBMIDistribution() {
       <div class="bmi-dist-bar" role="img" aria-label="${zones.map((z) => `${t("bmiDist." + z.key)}: ${dist[z.key].pct}%`).join(", ")}">${bars}</div>
       <div class="bmi-dist-legend">${legend}</div>
       <div class="helper hint-small" style="margin-top:4px;">${t("bmiDist.total").replace("{count}", dist.total)}</div>
+      ${renderBMINote()}
     </div>
   `;
 }
@@ -5634,12 +5641,13 @@ function bindBodyCharts(section) {
   );
   slider.oninput();
 }
+// Saved layouts refer to cards by position, so a removed card leaves an empty slot.
 function insightCards() {
   return [
     [lang("勢い", "Momentum Score"), renderMomentumScore, 0],
     [lang("継続バッジ", "Streak Rewards"), renderStreakRewards, 0],
     [lang("変化ペース", "Weight Velocity"), renderWeightVelocity, 0],
-    [lang("推定収支", "Calorie Estimate"), renderCalorieEstimate, 0],
+    [],
     [lang("体脂肪率", "Body Fat Stats"), renderBodyFatStats, 0],
     [lang("共有", "Share Progress"), renderShareProgress, 0],
     [lang("月別件数", "Entry Count By Month"), renderEntryCountByMonth, 0],
@@ -5690,7 +5698,7 @@ function insights(section) {
       ${cmd("resetCards", "初期表示に戻す", "Restore defaults")}
       ${cards
         .map(
-          ([name, fn, detail], i) => `<div class="card-choice">
+          ([name, fn, detail], i) => fn ? `<div class="card-choice">
       <button type="button" data-jump="${i}" class="chip">${name}${needed(i)}</button>
       <select aria-label="${name}" data-card="${i}">${[
             ["", "標準", "Default"],
@@ -5698,13 +5706,13 @@ function insights(section) {
             ["hide", "非表示", "Hide"],
           ]
             .map(([k, j, e]) => renderOption(k, prefs[i] || "", lang(j, e)))
-            .join("")}</select></div>`
+            .join("")}</select></div>` : ""
         )
         .join("")}</details>`;
   }
   return cards
     .map(([name, fn, detail], i) => {
-      if (prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
+      if (!fn || prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
       if (state.settings.noForecast && [2, 8, 10, 12, 36].includes(i)) return "";
       const html = fn();
       return html ? `<div id="insight-${i}" tabindex="-1">${html}${cardGuide(i)}</div>` : "";
