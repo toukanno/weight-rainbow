@@ -69,3 +69,11 @@ it("uses the height first and the saved BMI as a fallback to find low weight", (
   expect(isUnderweight(50, "", 17.3)).toBe(true);
   expect(isUnderweight(50, "", null)).toBe(false);
 });
+
+// Review this declaration before adding any encryption that the operating system does not provide.
+it("declares only exempt encryption, which the system Web Crypto API provides", () => {
+  expect(read("ios/App/App/Info.plist")).toMatch(/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
+  expect(read("src/backup.js")).not.toMatch(/^import /m);
+  const { dependencies } = JSON.parse(read("package.json"));
+  expect(Object.keys(dependencies).filter((name) => /crypt|cipher|aes|sodium|nacl|forge/i.test(name))).toEqual([]);
+});
