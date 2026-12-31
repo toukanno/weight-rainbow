@@ -1,5 +1,5 @@
 name: Temporary iOS UI check
-# Unsigned simulator build. Uses no secrets, uploads nothing outside this run. The branch is temporary.
+# Unsigned simulator build of the public 1.0 code. Uses no secrets. The branch is temporary.
 on:
   push:
     branches: [tmp/ios-ui-check]
@@ -9,21 +9,44 @@ concurrency:
   group: ios-ui-check
   cancel-in-progress: true
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix: { os: [macos-latest, macos-15-intel] }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
-      - run: |
-          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); echo "$x"
-          [ -n "$x" ] && echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/checkout@v7
+        with: { path: tools, persist-credentials: false }
+      - uses: actions/checkout@v7
+        with: { path: app, ref: release/1.0, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci
-      - run: bash ci/build.sh e6e0ddfc3ba394feb91d79101a6e5b7aa274d80b
-      - run: bash ci/run.sh
-        timeout-minutes: 32
+      - working-directory: app
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); export DEVELOPER_DIR="$x/Contents/Developer"; xcodebuild -version
+          npm ci
+          python3 ../tools/ci/fix.py index.html
+          python3 ../tools/ci/fix2.py index.html
+          npm run native:sync
+          python3 ../tools/ci/instrument.py .
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
+          tar -C "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator" -czf "$RUNNER_TEMP/app.tgz" App.app
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: "${{ runner.temp }}/app.tgz", retention-days: 1 }
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: xcode-27, label: ios27 }
+          - { runner: macos-26, label: ios26 }
+    runs-on: ${{ matrix.runner }}
+    name: check-${{ matrix.label }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: tools, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: dl }
+      - run: |
+          tar -xzf dl/app.tgz -C "$RUNNER_TEMP"
+          bash tools/ci/run.sh "$RUNNER_TEMP/App.app" "${{ matrix.label }}"
