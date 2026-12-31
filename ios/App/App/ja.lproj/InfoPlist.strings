@@ -4,3 +4,6 @@
 "NSPhotoLibraryAddUsageDescription" = "体重入力を確認するための写真を端末内で保存または再利用します。";
 "NSPhotoLibraryUsageDescription" = "体重計の写真を選択して体重入力を補助します。写真はアップロードされません。";
 "NSSpeechRecognitionUsageDescription" = "話した体重を文字に変換し、端末内の入力補助としてのみ利用します。";
+"NSHealthShareUsageDescription" = "選んだ日の体重をヘルスケアから読み込み、取り込む前の確認と重複の確認に使用します。";
+"NSHealthUpdateUsageDescription" = "選んだ日の体重だけをヘルスケアに保存します。";
+"NSFaceIDUsageDescription" = "体重記録のロックを解除するためにFace IDを使用します。";

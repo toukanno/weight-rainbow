@@ -36,13 +36,38 @@ function readExtras(row) {
   return extras;
 }
 
+const READING_KEYS = ["wt","bmi","bf","note","source","imageName","createdAt"];
+const otherPeriod = period => period === "am" ? "pm" : "am";
+const has = (row, key) => Object.prototype.hasOwnProperty.call(row, key);
+
+// Fill what a file leaves out from the stored day. Morning is matched with morning
+// even if the daily value differs. A stored day without a period counts as morning
+// when the file has both readings, as on the AM / PM screen.
+function keepMissing(row, stored, absent, absentOther) {
+  const next = {...row};
+  const period = stored.period || (row.alternate ? "am" : row.period);
+  const matched = row.period ? {[period]:stored, [otherPeriod(period)]:stored.alternate} : null;
+  for (const key of absent) {
+    if (matched && key === "alternate") continue;
+    const from = matched && READING_KEYS.includes(key) ? matched[row.period] : stored;
+    if (from && has(from,key)) next[key] = from[key];
+  }
+  const other = matched?.[otherPeriod(row.period)];
+  if (other) {
+    const keys = absent.includes("alternate") ? READING_KEYS : row.alternate ? absentOther : [];
+    if (keys.length) next.alternate = {...next.alternate,
+      ...Object.fromEntries(keys.filter(key=>has(other,key)).map(key=>[key,other[key]]))};
+  }
+  return next;
+}
+
 // The last valid row wins within one file. Replacing local records is opt-in.
 // heightCm is a number, or a function returning the height on a record date.
 export function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map(r => [r.dt, r]));
   const incoming = new Map();
   const bmiWarnings = [];
-  const variants = new Map(), missing = new WeakMap(), longNotes = new Set();
+  const variants = new Map(), missing = new WeakMap(), missingOther = new WeakMap(), longNotes = new Set();
   const reasons = new Map();
   let skipped = parseErrors;
   for (const [index,row] of rows.entries()) {
@@ -59,10 +84,15 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
       continue;
     }
     if (incoming.has(row.dt)) skipped++;
-    const expected = calculateBMI(row.wt, typeof heightCm === "function" ? heightCm(row.dt) : heightCm);
+    const height = typeof heightCm === "function" ? heightCm(row.dt) : heightCm;
+    const expected = calculateBMI(row.wt, height);
     const bmi = validBMI(row.wt, row.bmi);
     const mismatch = row.bmi != null && (!bmi || (expected && Math.abs(expected - bmi) > 0.11));
-    if (mismatch) bmiWarnings.push(row.dt);
+    const other = extras.alternate;
+    const otherMismatch = other && row.alternate.bmi != null
+      && (!other.bmi || (calculateBMI(other.wt, height) && Math.abs(calculateBMI(other.wt, height) - other.bmi) > 0.11));
+    if (otherMismatch) other.bmi = null;
+    if (mismatch || otherMismatch) bmiWarnings.push(row.dt);
     const record = {
       ...extras,dt: row.dt, wt: row.wt, bf: fat.bodyFat,
       bmi: mismatch ? null : bmi,
@@ -73,9 +103,10 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
         ? row.createdAt : null,
     };
     if (typeof row.editedAt === "string" && Number.isFinite(Date.parse(row.editedAt))) record.editedAt = row.editedAt;
-    if (row.note?.length > 100) longNotes.add(row.dt);
-    const absent = ["bf","note","imageName","source","createdAt","period","alternate","tags","pinned","measured","scale"].filter(k=>!Object.prototype.hasOwnProperty.call(row,k));
+    if (row.note?.length > 100 || row.alternate?.note?.length > 100) longNotes.add(row.dt);
+    const absent = ["bf","note","imageName","source","createdAt","period","alternate","tags","pinned","measured","scale"].filter(k=>!has(row,k));
     missing.set(record,absent);
+    missingOther.set(record,row.alternate ? READING_KEYS.filter(k=>k!=="bmi"&&!has(row.alternate,k)) : []);
     if (!variants.has(row.dt)) variants.set(row.dt,[]);
     variants.get(row.dt).push(record);
     incoming.set(row.dt,record);
@@ -90,13 +121,8 @@ export function planImport(current, rows, today, parseErrors = 0, heightCm = nul
       for (const [date, row] of incoming) {
         if (!replace && result.has(date)) continue;
         const chosen = variants.get(date)[selections.get(date)] || row;
-        const next = {...chosen};
-        if (preserveMissing && local.has(date)) {
-          for (const key of missing.get(chosen)) {
-            if (Object.prototype.hasOwnProperty.call(local.get(date),key)) next[key] = local.get(date)[key];
-          }
-        }
-        result.set(date,next);
+        result.set(date, preserveMissing && local.has(date)
+          ? keepMissing(chosen, local.get(date), missing.get(chosen), missingOther.get(chosen)) : {...chosen});
       }
       return [...result.values()].sort((a, b) => a.dt.localeCompare(b.dt));
     },

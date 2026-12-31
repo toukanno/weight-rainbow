@@ -17,12 +17,12 @@
 - [x] App Store Connect metadata finalized with URLs and SKU (`docs/app-store-connect-metadata.md`)
 - [x] PrivacyInfo.xcprivacy updated with UserDefaults API declaration
 - [x] UIRequiredDeviceCapabilities updated to arm64
-- [x] All 1194 tests passing
+- [x] Test suite passing (`npm run check`)
 - [x] Web assets built and synced to iOS via Capacitor
-- [x] Version aligned: package.json 1.0.0, Xcode MARKETING_VERSION 1.0.0, BUILD 1
+- [x] Version aligned: package.json 1.1.0, Xcode MARKETING_VERSION 1.1.0, CURRENT_PROJECT_VERSION 7
+- [x] GitHub Pages published: https://toukanno.github.io/weight-rainbow/ (privacy/support URLs return 200 at both the root and `/docs/` paths)
 
 ## Still requires manual native-app work
-- [ ] Enable GitHub Pages: repo Settings > Pages > main branch, `/docs` folder
 - [ ] Accept the local Xcode license if `xcodebuild` has not been initialized on this Mac
 - [ ] Apple signing, archive, upload, and App Store Connect metadata entry
 - [ ] Real-device verification inside the actual iOS/iPadOS/macOS wrapper
@@ -43,7 +43,7 @@
 
 ## Before archive
 - [ ] `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` has been run on the release Mac
-- [ ] Xcode target `App` has the correct Team (F6WLVDWAYF), bundle identifier (com.weightrainbow.app), version (1.0.0), and build number (1)
+- [ ] Xcode target `App` has the correct Team (F6WLVDWAYF), bundle identifier (com.weightrainbow.app), version (1.1.0), and build number (7)
 - [ ] Xcode `Product > Build` completes successfully with signing enabled
 - [ ] Real-device permissions have been rechecked for camera, photo library, microphone, and speech recognition
 - [x] `docs/app-store-connect-metadata.md` has final URLs and release copy filled in
@@ -61,3 +61,4 @@
 - [ ] Review App Privacy answers against the current native implementation
 - [ ] Paste the review notes from `docs/apple-review-notes.md` and adjust only if the shipped build differs
 - [ ] Verify category, age rating, pricing, and availability before submission
+
