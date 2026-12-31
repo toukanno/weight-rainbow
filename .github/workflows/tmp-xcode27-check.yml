@@ -5,44 +5,21 @@ on:
 permissions:
   contents: read
 jobs:
-  bundles:
+  inset:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { ref: 586c8debd48f3f305a8eb2d70f22fea2e1e7c57a, label: deps }
-          - { ref: ccdc0530dac049a9e8e2c0476bbf2be275f35f24, label: emoji }
-    name: bundles-${{ matrix.label }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with: { ref: "${{ matrix.ref }}", persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm ci
-      - run: npm run prepare:web
-      - name: Print the generated files
-        run: |
-          cp web/app.bundle.js web/excel.js ios/App/App/public/
-          git diff --stat
-          sha256sum web/app.bundle.js web/excel.js
-          for f in app.bundle.js excel.js; do echo "BEGIN $f"; xz -9e -c "web/$f" | base64 -w 4000 | sed 's/^/DATA /'; echo "END $f"; done
-      - run: npm run check
-  launch:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runner: xcode-27, label: after-xcode27 }
-          - { runner: macos-26, label: after-xcode26 }
-    name: ${{ matrix.label }}
+          - { runner: xcode-27, label: ios27 }
+          - { runner: macos-26, label: ios26 }
+    name: inset-${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@v7
-        with: { path: app, ref: ccdc0530dac049a9e8e2c0476bbf2be275f35f24, persist-credentials: false }
+        with: { path: app, ref: e4a1e25ac812745e261a048dcf63f91f1c3b273a, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Prepare
@@ -50,9 +27,13 @@ jobs:
         run: |
           npm ci
           npm run prepare:web
-          npx cap sync ios
-          git status --short; git diff -- ios/App/CapApp-SPM ios/App/App.xcodeproj
-          python3 ../tools/instrument.py; git diff --stat
-      - name: Build and launch
+          sed -i '' 's/"contentInset": "automatic"/"contentInset": "never"/' capacitor.config.json
+          npx cap sync ios && cp ios/App/App/capacitor.config.json "$RUNNER_TEMP/config-after.json"
+          git checkout capacitor.config.json
+          npx cap sync ios && cp ios/App/App/capacitor.config.json "$RUNNER_TEMP/config-before.json"
+          diff "$RUNNER_TEMP/config-before.json" "$RUNNER_TEMP/config-after.json" || true
+          grep -rn "contentInset" node_modules/@capacitor/ios/Capacitor/Capacitor --include=*.swift || true
+          python3 ../tools/inset_instrument.py . && git diff --stat
+      - name: Launch repeatedly
         working-directory: app
-        run: bash ../tools/launch.sh "${{ matrix.label }}"
+        run: bash ../tools/inset.sh "${{ matrix.label }}"
