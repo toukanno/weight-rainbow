@@ -123,13 +123,13 @@ var init_dist = __esm({
         const addListener = createPluginMethodWrapper("addListener");
         const removeListener = createPluginMethodWrapper("removeListener");
         const addListenerNative = (eventName, callback) => {
-          const call = addListener({ eventName }, callback);
+          const call = addListener({ eventName }, callback).then((callbackId) => callbackId);
           const remove = async () => {
             const callbackId = await call;
-            removeListener({
+            await removeListener({
               eventName,
               callbackId
-            }, callback);
+            });
           };
           const p = new Promise((resolve) => call.then(() => resolve({ remove })));
           p.remove = async () => {
@@ -252,7 +252,9 @@ var init_dist = __esm({
           return;
         }
         const index = listeners.indexOf(listenerFunc);
-        this.listeners[eventName].splice(index, 1);
+        if (index !== -1) {
+          this.listeners[eventName].splice(index, 1);
+        }
         if (!this.listeners[eventName].length) {
           this.removeWindowListener(this.windowListeners[eventName]);
         }
