@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-ui-check
+  group: ios-ui-key
   cancel-in-progress: true
 jobs:
   build:

@@ -30,20 +30,4 @@ act() { export "SIMCTL_CHILD_INSETCHECK_$1=$2"; launch; settle; sleep 6; settle;
 use() { cp "$RUNNER_TEMP/app-src.json" "$app/capacitor.config.json"; [ "$1" = after ] && sed -i '' 's/"automatic"/"never"/' "$app/capacitor.config.json"; grep contentInset "$app/capacitor.config.json"; codesign -f -s - "$app" >/dev/null 2>&1; xcrun simctl uninstall "$udid" "$bundle" 2>/dev/null; xcrun simctl install "$udid" "$app"; }
 cp "$app/capacitor.config.json" "$RUNNER_TEMP/app-src.json"
 boot iPhone
-for v in before after; do
-  use $v
-  for i in 1 2 3 4 5 6 7 8; do
-    launch; settle; last "$v-plain$i"; case $i in 1|2|3) shot "$v-plain$i";; esac
-    if [ $i -le 2 ]; then xcrun simctl launch "$udid" com.apple.Preferences >/dev/null; sleep 4; launch; sleep 4; last "$v-return$i"; fi
-    stop
-  done
-  for t in input calendar graph records settings; do act TAB $t "$v-$t"; done
-  act END 1 "$v-end"; act LAND 1 "$v-land"; act KEY 1 "$v-key"
-done
-xcrun simctl shutdown "$udid"
-boot iPad
-for v in before after; do
-  use $v
-  for i in 1 2 3; do launch; settle; last "$v-ipad$i"; [ $i = 2 ] && shot "$v-ipad"; stop; done
-  act TAB input "$v-ipad-input"
-done
+for v in before after; do use $v; act KEY 1 "$v-key"; act KEY 1 "$v-key2"; done

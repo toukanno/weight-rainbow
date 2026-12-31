@@ -20,7 +20,7 @@ func insetCheck(_ c: CAPBridgeViewController) {
         n += 1
         let v = web.scrollView
         let native = "behavior=\\(v.contentInsetAdjustmentBehavior.rawValue) adjusted=\\(Int(v.adjustedContentInset.top)),\\(Int(v.adjustedContentInset.bottom)) safe=\\(Int(web.safeAreaInsets.top)),\\(Int(web.safeAreaInsets.bottom)) offset=\\(Int(v.contentOffset.y)) height=\\(Int(v.contentSize.height)) bounds=\\(Int(v.bounds.width))x\\(Int(v.bounds.height))"
-        web.evaluateJavaScript("document.readyState+' env='+parseInt(getComputedStyle(document.body).paddingTop)+','+parseInt(getComputedStyle(document.body).paddingBottom)+' strip='+parseInt(getComputedStyle(document.body,'::before').height)+' first='+Math.round((document.querySelector('.app-shell')||document.body).getBoundingClientRect().top)+' inner='+innerHeight+' vv='+Math.round(visualViewport.height)+' focus='+(document.activeElement.matches('textarea')?Math.round(document.activeElement.getBoundingClientRect().bottom):'-')") { r, _ in
+        web.evaluateJavaScript("document.readyState+' env='+parseInt(getComputedStyle(document.body).paddingTop)+','+parseInt(getComputedStyle(document.body).paddingBottom)+' strip='+parseInt(getComputedStyle(document.body,'::before').height)+' first='+Math.round((document.querySelector('.app-shell')||document.body).getBoundingClientRect().top)+' inner='+innerHeight+' vv='+Math.round(visualViewport.height)+' focus='+(document.activeElement.matches('input,textarea')?Math.round(document.activeElement.getBoundingClientRect().bottom):'-')") { r, _ in
             insetLog("page=\\(r as? String ?? "none") \\(native)")
         }
         guard n == 28 else { return }
@@ -28,7 +28,7 @@ func insetCheck(_ c: CAPBridgeViewController) {
             web.evaluateJavaScript("document.querySelector('[data-tab=\\"\\(tab)\\"]').click();setTimeout(()=>{const m=document.documentElement.scrollHeight-innerHeight;const e=[...document.querySelectorAll('.tab-page button,.tab-page h2')].find(e=>{const r=e.getBoundingClientRect();return r.width>30&&r.height>15&&r.top+scrollY>150&&r.top+scrollY-18<=m});if(e)scrollTo(0,e.getBoundingClientRect().top+scrollY-18)},800)")
         }
         if env["INSETCHECK_END"] != nil { web.evaluateJavaScript("scrollTo(0,99999)") }
-        if env["INSETCHECK_KEY"] != nil { web.evaluateJavaScript("document.querySelector('textarea[name=note],textarea').focus()") }
+        if env["INSETCHECK_KEY"] != nil { web.evaluateJavaScript("(()=>{const e=[...document.querySelectorAll('.tab-page input,.tab-page textarea')].filter(e=>e.offsetParent&&!/checkbox|radio|file|hidden|date|range/.test(e.type)&&e.getBoundingClientRect().height>20).pop();e.focus()})()") }
         if env["INSETCHECK_LAND"] != nil, #available(iOS 16.0, *) {
             web.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
         }
