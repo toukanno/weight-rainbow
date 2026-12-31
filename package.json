@@ -13,9 +13,8 @@
     "release:ios:check": "node scripts/release-readiness.mjs"
   },
   "devDependencies": {
-    "@capacitor/assets": "^3.0.5",
-    "esbuild": "^0.27.4",
-    "vitest": "^4.1.4"
+    "esbuild": "^0.28.2",
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@capacitor/camera": "^8.0.2",
@@ -23,7 +22,7 @@
     "@capacitor/core": "^8.7.2",
     "@capacitor/ios": "^8.7.2",
     "@capacitor/local-notifications": "^8.3.2",
-    "fflate": "0.8.2",
+    "fflate": "0.8.4",
     "xlsx": "^0.18.5"
   }
 }
