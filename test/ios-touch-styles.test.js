@@ -32,3 +32,10 @@ it("covers the strip behind the iOS status bar while the page scrolls", () => {
   expect(rule).toMatch(/height:\s*env\(safe-area-inset-top, 0px\)/);
   expect(rule).toMatch(/pointer-events:\s*none/);
 });
+
+it("leaves the safe area to the page, so iOS does not add it a second time", () => {
+  // The body pads itself with env(safe-area-inset-*). Any other value lets the scroll view add the same inset on some launches.
+  expect(JSON.parse(readFileSync("capacitor.config.json", "utf8")).ios.contentInset).toBe("never");
+  const body = css.match(/\n\s*body\s*\{([^}]*safe-area-inset-top[^}]*)\}/)?.[1];
+  expect(body).toMatch(/padding:\s*env\(safe-area-inset-top, 0\)\s*env\(safe-area-inset-right, 0\)\s*env\(safe-area-inset-bottom, 0\)\s*env\(safe-area-inset-left, 0\)/);
+});
