@@ -1,4 +1,4 @@
-import datetime as dt, json, os
+import datetime as dt, io, json, os, re, zipfile
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as browser:
@@ -12,7 +12,7 @@ with sync_playwright() as browser:
     dates=[str(dt.date.today()-dt.timedelta(days=i)) for i in reversed(range(15))]
     rows=[dict(dt=d,wt=65+i/10,bf=18,note="one #walk",source="manual") for i,d in enumerate(dates)]
     page.evaluate("""rows=>{
-      for (const [key,val] of Object.entries({firstLaunchDone:1,records:rows,settings:{language:"ja"}}))
+      for (const [key,val] of Object.entries({firstLaunchDone:1,records:rows,settings:{language:"ja",cards:{3:"pin",4:"hide"}}}))
         localStorage.setItem("weightRainbow."+key,JSON.stringify(val));
     }""",rows)
     page.reload()
@@ -125,6 +125,40 @@ with sync_playwright() as browser:
       check(!document.querySelector("#insight-0")&&!document.querySelector("[data-report]"),"log only");
       tab("settings");act("[data-pref=logOnly]");
     }""")
+    # Losing weight below BMI 18.5 must not be praised. The same loss above it still is.
+    for height,praised in [(180,False),(160,True)]:
+        low=chromium.new_page(viewport={"width":375,"height":812})
+        low.on("pageerror",lambda e: errors.append(str(e)))
+        low.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
+        low.evaluate("""([days,height])=>{
+          const records=days.map((dt,i)=>({dt,wt:59-i*0.3,source:"manual"}));
+          for (const [key,val] of Object.entries({firstLaunchDone:1,records,profile:{heightCm:height},settings:{language:"ja",goalWeight:50}}))
+            localStorage.setItem("weightRainbow."+key,JSON.stringify(val));
+        }""",[dates[:-1],height])
+        low.reload()
+        low.wait_for_selector("#entryNote")
+        found=low.evaluate("""()=>{
+          const has=text=>document.querySelector('#app').textContent.includes(text);
+          const field=document.querySelector('#numberWeight');
+          field.value='54.5';field.dispatchEvent(new Event('input',{bubbles:true}));
+          document.querySelector('[data-action=save-record]').click();
+          const rainbow=Boolean(document.querySelector('#rainbowOverlay')),lowest=has('新しい最低体重を記録！');
+          document.querySelector('[data-tab=graph]').click();
+          return {saved:JSON.parse(localStorage.getItem('weightRainbow.records')).at(-1).wt,rainbow,lowest,
+            best:has('自己ベスト更新！'),score:has('モメンタムスコア'),fast:has('順調に減量中！')};
+        }""")
+        assert found==dict(saved=54.5,rainbow=praised,lowest=praised,best=praised,score=praised,fast=praised),(height,found)
+        low.close()
+    page.evaluate("""()=>{
+      tab("graph");
+      check(!document.querySelector('[data-card="3"]')&&!document.querySelector('#insight-3'),'calorie card removed');
+      check(document.querySelector('[data-card="4"]').value==='hide'&&!document.querySelector('#insight-4'),'saved card positions');
+      check(document.querySelectorAll('.card-choice').length===38,'other cards stay');
+      tab("settings");
+      check(document.querySelector('#privacyInfo a').href.endsWith('/docs/privacy-policy.html'),'privacy policy link');
+      check(document.querySelector('#healthInfo').textContent.includes('医師に相談'),'doctor note');
+      check(document.querySelectorAll('#healthInfo a[href*="who.int"]').length===2,'BMI sources');
+    }""")
     voice=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
     voice.on("pageerror",lambda e: errors.append(str(e)))
     voice.on("dialog",lambda d:d.accept())
@@ -189,6 +223,8 @@ with sync_playwright() as browser:
       if(s.goalWeight!==60||s.goalBase!==70||s.goalStart!==day||s.weekNotes[day]!=='week note'||s.heights.length!==2||s.events7[0].name!=='trip')
         throw Error('restored settings: '+JSON.stringify(s));
       if(saved.at(-1).bmi!==22.5)throw Error('current height BMI: '+saved.at(-1).bmi);
+      document.querySelector('[data-tab=records]').click();
+      if(!document.querySelector('.records-panel .bmi-note a[href*="who.int"]'))throw Error('BMI source next to records');
     }""",dates[0])
     voice.evaluate("""()=>{
       document.querySelector('[data-tab=input]').click();
@@ -205,6 +241,78 @@ with sync_playwright() as browser:
       act('[data-quick-adj="-0.1"]');act('[data-action=quick-save]');
       if(text()===before||JSON.parse(text()).at(-1).source!=='quick')throw Error('quick save with ambiguous photo');
     }""")
+    # Both readings of a day must survive CSV and Excel, and older files must still load.
+    reading=lambda wt,note,**more:dict(dict(wt=wt,bmi=None,bf=None,note=note,source="manual",imageName="",createdAt=None),**more)
+    paired=[dict(reading(64,"one reading"),dt=dates[0]),
+        dict(reading(65.1,"morning, main",bf=20.5),dt=dates[1],period="am",alternate=reading(66.2,"evening",source="voice")),
+        dict(reading(66.4,"evening\nmain"),dt=dates[2],period="pm",alternate=reading(65.3,"morning",bf=21)),
+        dict(reading(66,""),dt=dates[3],period="pm")]
+    files=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
+    files.on("pageerror",lambda e: errors.append(str(e)))
+    files.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
+    def start(records,lang):
+        files.evaluate("""([records,language])=>{
+          localStorage.clear();
+          for(const [key,value] of Object.entries({firstLaunchDone:1,records,settings:{language}}))
+            localStorage.setItem('weightRainbow.'+key,JSON.stringify(value));
+        }""",[records,lang])
+        files.reload()
+        files.click("[data-tab=records]")
+    stored=lambda:files.evaluate("JSON.parse(localStorage.getItem('weightRainbow.records'))")
+    def download(action):
+        with files.expect_download() as file:
+            files.click("[data-action="+action+"]")
+        return file.value.path().read_bytes()
+    def load(selector,name,content):
+        files.set_input_files(selector,dict(name=name,mimeType="application/octet-stream",buffer=content))
+        if name.endswith("xlsx"):
+            files.click("dialog [type=submit]")
+        files.wait_for_selector("dialog #backupBefore")
+        files.evaluate("document.querySelectorAll('dialog [name=replace]').forEach(el=>el.checked=true)")
+        files.evaluate("document.querySelectorAll('dialog details').forEach(el=>el.open=true)")
+        text=files.inner_text("dialog")
+        files.click("dialog [type=submit]")
+        files.wait_for_selector("dialog",state="detached")
+        return text
+    for lang,newest in [("ja",False),("en",False),("ja",True)]:
+        start(paired,lang)
+        if newest:
+            files.evaluate("document.querySelector('#newFirst').checked=true")
+        exported={"pairs.csv":download("export-csv"),"pairs.xlsx":download("export-excel")}
+        lines=exported["pairs.csv"].decode("utf-8-sig").split("\r\n")
+        assert lines[0].endswith("時間帯,代表値" if lang=="ja" else "Time of day,Daily value"),lines[0]
+        assert len(lines)==7,lines
+        for name,content in exported.items():
+            start([],lang)
+            text=load("#book7" if name.endswith("xlsx") else "#csvImportInput",name,content)
+            assert "66.2" in text and "65.1" in text,text
+            assert stored()==paired,(lang,newest,name,stored())
+    # Excel adds furigana to typed Japanese text. It must not become part of the value.
+    typed=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(exported["pairs.xlsx"])) as source,zipfile.ZipFile(typed,"w") as target:
+        for item in source.namelist():
+            text=source.read(item)
+            if item=="xl/worksheets/sheet1.xml":
+                text,count=re.subn('<c r="([A-Z]+[0-9]+)"[^>]*>(?:(?!</c>).)*朝(?:(?!</c>).)*</c>',
+                    r'<c r="\1" t="inlineStr"><is><t>朝</t><rPh sb="0" eb="1"><t>アサ</t></rPh></is></c>',text.decode())
+                assert count==2,count
+                text=text.encode()
+            target.writestr(item,text)
+    start([],"ja")
+    load("#book7","typed.xlsx",typed.getvalue())
+    assert stored()==paired,stored()
+    # A legacy sum must not make its row unreadable.
+    start([dict(paired[1],wt=78.80000000000001)],"ja")
+    legacy=download("export-csv")
+    start([],"ja")
+    load("#csvImportInput","legacy.csv",legacy)
+    assert stored()[0]["wt"]==78.8 and stored()[0]["alternate"]["wt"]==66.2,stored()
+    start(paired,"ja")
+    old="日付,体重 (kg),BMI,体脂肪率 (%),入力方法,メモ\r\n"+dates[1]+",65,,,manual,old file"
+    load("#csvImportInput","old.csv",old.encode("utf-8-sig"))
+    assert stored()[1]["wt"]==65 and stored()[1]["alternate"]["wt"]==66.2,stored()[1]
+    start([{k:v for k,v in r.items() if k not in ("period","alternate")} for r in paired],"ja")
+    assert download("export-csv").decode("utf-8-sig").split("\r\n")[0].endswith("入力方法,メモ"),"unchanged columns"
     assert not errors,errors
-    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore and photo fallback passed")
+    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore, photo fallback and morning/evening CSV and Excel round trips passed")
     chromium.close()
