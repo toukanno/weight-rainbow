@@ -3,7 +3,7 @@
   "appName": "Rainbow Weight Log",
   "webDir": "web",
   "ios": {
-    "contentInset": "automatic",
+    "contentInset": "never",
     "limitsNavigationsToAppBoundDomains": true,
     "scrollEnabled": true
   },
