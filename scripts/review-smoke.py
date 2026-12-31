@@ -1,4 +1,4 @@
-import datetime as dt, json, os
+import datetime as dt, io, json, os, re, zipfile
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as browser:
@@ -251,6 +251,26 @@ with sync_playwright() as browser:
             text=load("#book7" if name.endswith("xlsx") else "#csvImportInput",name,content)
             assert "66.2" in text and "65.1" in text,text
             assert stored()==paired,(lang,newest,name,stored())
+    # Excel adds furigana to typed Japanese text. It must not become part of the value.
+    typed=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(exported["pairs.xlsx"])) as source,zipfile.ZipFile(typed,"w") as target:
+        for item in source.namelist():
+            text=source.read(item)
+            if item=="xl/worksheets/sheet1.xml":
+                text,count=re.subn('<c r="([A-Z]+[0-9]+)"[^>]*>(?:(?!</c>).)*朝(?:(?!</c>).)*</c>',
+                    r'<c r="\1" t="inlineStr"><is><t>朝</t><rPh sb="0" eb="1"><t>アサ</t></rPh></is></c>',text.decode())
+                assert count==2,count
+                text=text.encode()
+            target.writestr(item,text)
+    start([],"ja")
+    load("#book7","typed.xlsx",typed.getvalue())
+    assert stored()==paired,stored()
+    # A legacy sum must not make its row unreadable.
+    start([dict(paired[1],wt=78.80000000000001)],"ja")
+    legacy=download("export-csv")
+    start([],"ja")
+    load("#csvImportInput","legacy.csv",legacy)
+    assert stored()[0]["wt"]==78.8 and stored()[0]["alternate"]["wt"]==66.2,stored()
     start(paired,"ja")
     old="日付,体重 (kg),BMI,体脂肪率 (%),入力方法,メモ\r\n"+dates[1]+",65,,,manual,old file"
     load("#csvImportInput","old.csv",old.encode("utf-8-sig"))

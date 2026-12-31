@@ -40,12 +40,13 @@ const READING_KEYS = ["wt","bmi","bf","note","source","imageName","createdAt"];
 const otherPeriod = period => period === "am" ? "pm" : "am";
 const has = (row, key) => Object.prototype.hasOwnProperty.call(row, key);
 
-// Fill what a file leaves out from the stored day. When both sides name a period,
-// morning is matched with morning even if the daily value differs.
+// Fill what a file leaves out from the stored day. Morning is matched with morning
+// even if the daily value differs. A stored day without a period counts as morning
+// when the file has both readings, as on the AM / PM screen.
 function keepMissing(row, stored, absent, absentOther) {
   const next = {...row};
-  const matched = row.period && stored.period
-    ? {[stored.period]:stored, [otherPeriod(stored.period)]:stored.alternate} : null;
+  const period = stored.period || (row.alternate ? "am" : row.period);
+  const matched = row.period ? {[period]:stored, [otherPeriod(period)]:stored.alternate} : null;
   for (const key of absent) {
     if (matched && key === "alternate") continue;
     const from = matched && READING_KEYS.includes(key) ? matched[row.period] : stored;

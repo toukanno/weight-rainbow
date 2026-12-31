@@ -95,6 +95,16 @@ it("fills omitted fields from the same period even if the daily value changed", 
   expect(day.alternate).toMatchObject({ wt: 65, bf: 20.5, note: "morning, main", imageName: "am.jpg" });
 });
 
+it("treats a stored day without a period as morning when the file has both", () => {
+  const stored = { ...plain, bf: 20, imageName: "am.jpg", createdAt: "2026-01-01T08:00:00.000Z" };
+  const [day] = restore("date,weight,period,daily\n2026-01-01,65,am,\n2026-01-01,66,pm,1", [stored], new Map(), true);
+  expect(day).toMatchObject({ wt: 66, period: "pm", bf: null, note: "", imageName: "" });
+  expect(day.alternate).toMatchObject({ wt: 65, bf: 20, note: "one reading", imageName: "am.jpg", createdAt: stored.createdAt });
+  const [evening] = restore("date,weight,period\n2026-01-01,66,pm", [stored], new Map(), true);
+  expect(evening).toMatchObject({ wt: 66, period: "pm", note: "one reading" });
+  expect(evening.alternate).toBeUndefined();
+});
+
 it("checks BMI and note length on both readings", () => {
   const long = { ...amMain, alternate: reading(66.2, "x".repeat(101), { bmi: 40 }) };
   const plan = planImport([], parseCSVImport(file(readingRows([long]))).records, today, 0, 170);

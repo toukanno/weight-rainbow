@@ -5857,6 +5857,8 @@ function exportTable(records) {
   const ordered = app.querySelector("#newFirst").checked ? readings.reverse() : readings;
   const rows = ordered.map((r) =>
     fields.map((k) => {
+      // Old sums can be stored as 78.80000000000001, which an import would reject.
+      if (k === "weight") return Math.round(r.wt * 100) / 100;
       if (k === "period") return r.period ? local("export.period." + r.period) : "";
       if (k === "daily") return r.daily ? local("export.daily.yes") : "";
       if (k === "date" && japanese) return r.dt.replace("-", "年").replace("-", "月") + "日";

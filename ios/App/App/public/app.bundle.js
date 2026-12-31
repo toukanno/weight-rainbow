@@ -3295,7 +3295,8 @@ var otherPeriod = (period) => period === "am" ? "pm" : "am";
 var has = (row, key) => Object.prototype.hasOwnProperty.call(row, key);
 function keepMissing(row, stored, absent, absentOther) {
   const next = { ...row };
-  const matched = row.period && stored.period ? { [stored.period]: stored, [otherPeriod(stored.period)]: stored.alternate } : null;
+  const period = stored.period || (row.alternate ? "am" : row.period);
+  const matched = row.period ? { [period]: stored, [otherPeriod(period)]: stored.alternate } : null;
   for (const key of absent) {
     if (matched && key === "alternate") continue;
     const from = matched && READING_KEYS.includes(key) ? matched[row.period] : stored;
@@ -10714,6 +10715,7 @@ function exportTable(records) {
   const ordered = app.querySelector("#newFirst").checked ? readings.reverse() : readings;
   const rows = ordered.map(
     (r) => fields.map((k) => {
+      if (k === "weight") return Math.round(r.wt * 100) / 100;
       if (k === "period") return r.period ? local("export.period." + r.period) : "";
       if (k === "daily") return r.daily ? local("export.daily.yes") : "";
       if (k === "date" && japanese) return r.dt.replace("-", "\u5E74").replace("-", "\u6708") + "\u65E5";
