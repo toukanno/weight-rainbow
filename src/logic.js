@@ -5568,7 +5568,18 @@ export function buildSampleRecords(today = localDateStr()) {
     const wave = [0.4, 0.2, 0, -0.1, -0.2, -0.1, 0.3][dow] + Math.sin(i * 1.7) * 0.15;
     const wt = Math.round((base + wave) * 10) / 10;
     const note = dow === 2 || dow === 5 ? "#exercise" : dow === 6 ? "#alcohol" : "";
-    records.push({ dt: localDateStr(d), wt, bmi: calculateBMI(wt, 170), bf: null, note, source: "sample", imageName: "", createdAt: "" });
+    const record = { dt: localDateStr(d), wt, bmi: calculateBMI(wt, 170), bf: null, note, source: "sample", imageName: "", createdAt: "" };
+    // Keep each sample day's original chart reading. Only the isolated preview
+    // gets a second reading so the comparison can be tried without saving data.
+    if (i % 5 !== 4) {
+      record.period = i % 2 ? "pm" : "am";
+      if (i % 5 !== 3) {
+        const gap = [0.4, -0.1, 0.2, 0, 0.5, -0.2, 0.3][dow];
+        const other = Math.round((wt + (record.period === "am" ? gap : -gap)) * 100) / 100;
+        record.alternate = { wt: other, bmi: calculateBMI(other, 170), source: "sample", note: "" };
+      }
+    }
+    records.push(record);
   }
   return records;
 }

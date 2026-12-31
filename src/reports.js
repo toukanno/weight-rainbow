@@ -1,5 +1,5 @@
-import { avg, groups, daysBetween, shift, monday, tagsOf, splitHistory } from "./review.js";
-import { calcTrendForecast, calcStreakBadges, calcNoteWordFrequency } from "./logic.js";
+import { avg, groups, daysBetween, shift, monday, tagsOf, splitHistory, readingGroup } from "./review.js";
+import { calcTrendForecast, calcStreakBadges, calcNoteWordFrequency, isValidISODate, recentRange, WEIGHT_RANGE } from "./logic.js";
 
 const round = (n) => Math.round(n * 100) / 100;
 const average = (list) => avg(list.map((r) => r.wt));
@@ -298,6 +298,53 @@ export function periodComparison(rows, a, b, n) {
     return { from, to, count: list.length, delta: change(list), mean: average(list) };
   });
 }
+
+// Only use explicitly assigned readings. A timestamp or an unassigned daily
+// weight doesn't establish whether the reading was a morning or evening one.
+export function pairedReadingReport(rows, today, period = "30") {
+  const from = period === "all" ? "" : recentRange(today, Number(period)).from;
+  const dates = new Map();
+  const valid = (kg) => Number.isFinite(kg) && kg >= WEIGHT_RANGE.min && kg <= WEIGHT_RANGE.max;
+  for (const row of rows) {
+    if (typeof row?.dt !== "string" || !isValidISODate(row.dt) || row.dt < from || row.dt > today) continue;
+    // Don't silently pick one of two conflicting records from a damaged backup.
+    dates.set(row.dt, dates.has(row.dt) ? null : row);
+  }
+
+  const pairs = [];
+  const counts = { amOnly: 0, pmOnly: 0, unassigned: 0, excluded: 0 };
+  let amSum = 0, pmSum = 0;
+  for (const row of dates.values()) {
+    if (!row || !valid(row.wt) || (row.alternate != null && !valid(row.alternate.wt))) {
+      counts.excluded++;
+      continue;
+    }
+    const group = readingGroup(row);
+    if (group !== "paired") {
+      counts[group]++;
+      continue;
+    }
+    // Store both sums in hundredths to keep signed differences symmetric.
+    const am = Math.round(100 * (row.period === "am" ? row.wt : row.alternate.wt));
+    const pm = Math.round(100 * (row.period === "pm" ? row.wt : row.alternate.wt));
+    amSum += am;
+    pmSum += pm;
+    pairs.push({ dt: row.dt, am: am / 100, pm: pm / 100, delta: (pm - am) / 100 });
+  }
+  pairs.sort((a, b) => b.dt.localeCompare(a.dt));
+  const mean = (total) => {
+    const rounded = Math.round(Math.abs(total) / pairs.length);
+    return rounded === 0 ? 0 : Math.sign(total) * rounded / 100;
+  };
+  return {
+    from,
+    to: today,
+    pairs,
+    ...counts,
+    means: pairs.length ? { am: mean(amSum), pm: mean(pmSum), delta: mean(pmSum - amSum) } : null,
+  };
+}
+
 export function stableRanges(rows, n, limit) {
   const result = [];
   for (let i = n - 1; i < rows.length; i++) {

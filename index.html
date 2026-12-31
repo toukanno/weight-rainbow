@@ -2728,6 +2728,10 @@
         border-radius: 4px;
       }
 
+      /* WebKit draws native menus in the OS palette unless the app theme is explicit. */
+      select { color-scheme: light; }
+      body[data-theme="midnight"]:not(.contrast) select { color-scheme: dark; }
+
       /* Midnight theme overrides for inputs */
       body[data-theme="midnight"] input,
       body[data-theme="midnight"] select {
@@ -4139,6 +4143,27 @@
       .options7 summary {padding:10px 0;cursor:pointer;font-weight:700;color:var(--link-ink)}
       .options7 label,.options7 p,.options7 .chip {color:var(--ink); overflow-wrap:anywhere}
       .options7 .chip {min-height:36px;white-space:normal;margin:3px;}
+      #pairedReport label {display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:1rem}
+      #pairedReport select {width:auto; flex:1 0 7em; font-size:max(16px,1rem)}
+      #pairedReport p {margin-block:8px; font-size:.875rem}
+      #pairedReport .pair-stats {
+        display:flex; flex-wrap:wrap; gap:6px 18px; padding:16px;
+        color:var(--ink); background:var(--surface-strong);
+        border:1px solid var(--border); border-radius:16px;
+        font-size:.9375rem; font-variant-numeric:tabular-nums;
+      }
+      #pairedReport .pair-stats :is(:first-child,strong) {width:100%}
+      #pairedReport .pair-stats strong {font-size:1.6rem; color:var(--link-ink)}
+      #pairedReport ul {margin:8px 0; padding:0; list-style:none}
+      #pairedReport li button {
+        display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between;
+        width:100%; min-height:44px; gap:4px 12px; padding:12px 4px; text-align:start;
+        color:var(--ink); background:none; border:0; border-bottom:1px solid var(--border);
+        font-size:.9375rem; font-variant-numeric:tabular-nums;
+      }
+      #pairedReport li button span:first-child {color:var(--link-ink); text-decoration:underline}
+      #pairedReport li button span:last-child {width:100%; color:var(--quiet-ink)}
+      #pairedReport .chip {min-height:44px}
       .toggle7 {display:flex;align-items:center;gap:10px;padding-block:6px;color:var(--ink)}
       .toggle7 input[type=checkbox],.toggle7 input[type=radio] {width:22px;height:22px;flex:none}
       textarea {font:inherit;color:var(--ink);background:var(--surface-strong);width:100%;min-width:0;box-sizing:border-box;padding:12px;border-radius:14px;border:1px solid var(--border)}

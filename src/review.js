@@ -32,9 +32,17 @@ export function aggregate(rows, mode) {
     bmi: avg(list.map((r) => r.bmi).filter(Number.isFinite)),
   }));
 }
+// The alternate always belongs to the opposite slot, whichever reading is primary.
+export function readingGroup(row) {
+  if (row.period !== "am" && row.period !== "pm") return "unassigned";
+  if (row.alternate) return "paired";
+  return row.period === "am" ? "amOnly" : "pmOnly";
+}
+
 export function refine(rows, f, history) {
   if (
     !f.scale &&
+    !f.readings &&
     !f.hour &&
     !f.bmiMin &&
     !f.bmiMax &&
@@ -47,6 +55,7 @@ export function refine(rows, f, history) {
     return rows;
   const previous = new Map(history.map((r, i) => [r.dt, history[i - 1]]));
   return rows.filter((r) => {
+    if (f.readings && readingGroup(r) !== f.readings) return false;
     if (f.scale && r.scale !== f.scale) return false;
     if (f.hour && r.measured?.slice(0, 2) !== f.hour) return false;
     if (f.weekday && String(new Date(r.dt).getUTCDay()) !== f.weekday) return false;

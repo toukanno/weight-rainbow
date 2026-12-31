@@ -2710,7 +2710,16 @@ function buildSampleRecords(today = localDateStr()) {
     const wave = [0.4, 0.2, 0, -0.1, -0.2, -0.1, 0.3][dow] + Math.sin(i * 1.7) * 0.15;
     const wt = Math.round((base + wave) * 10) / 10;
     const note = dow === 2 || dow === 5 ? "#exercise" : dow === 6 ? "#alcohol" : "";
-    records.push({ dt: localDateStr(d), wt, bmi: calculateBMI(wt, 170), bf: null, note, source: "sample", imageName: "", createdAt: "" });
+    const record = { dt: localDateStr(d), wt, bmi: calculateBMI(wt, 170), bf: null, note, source: "sample", imageName: "", createdAt: "" };
+    if (i % 5 !== 4) {
+      record.period = i % 2 ? "pm" : "am";
+      if (i % 5 !== 3) {
+        const gap = [0.4, -0.1, 0.2, 0, 0.5, -0.2, 0.3][dow];
+        const other = Math.round((wt + (record.period === "am" ? gap : -gap)) * 100) / 100;
+        record.alternate = { wt: other, bmi: calculateBMI(other, 170), source: "sample", note: "" };
+      }
+    }
+    records.push(record);
   }
   return records;
 }
@@ -2747,11 +2756,17 @@ function aggregate(rows, mode) {
     bmi: avg(list.map((r) => r.bmi).filter(Number.isFinite))
   }));
 }
+function readingGroup(row) {
+  if (row.period !== "am" && row.period !== "pm") return "unassigned";
+  if (row.alternate) return "paired";
+  return row.period === "am" ? "amOnly" : "pmOnly";
+}
 function refine(rows, f, history) {
-  if (!f.scale && !f.hour && !f.bmiMin && !f.bmiMax && !f.weekday && !f.delta && !f.tagQuery && !f.noTags && !f.pinned)
+  if (!f.scale && !f.readings && !f.hour && !f.bmiMin && !f.bmiMax && !f.weekday && !f.delta && !f.tagQuery && !f.noTags && !f.pinned)
     return rows;
   const previous = new Map(history.map((r, i) => [r.dt, history[i - 1]]));
   return rows.filter((r) => {
+    if (f.readings && readingGroup(r) !== f.readings) return false;
     if (f.scale && r.scale !== f.scale) return false;
     if (f.hour && r.measured?.slice(0, 2) !== f.hour) return false;
     if (f.weekday && String(new Date(r.dt).getUTCDay()) !== f.weekday) return false;
@@ -3085,6 +3100,46 @@ function periodComparison(rows, a, b, n) {
     const to = shift(from, n - 1), list = rows.filter((r) => r.dt >= from && r.dt <= to);
     return { from, to, count: list.length, delta: change(list), mean: average(list) };
   });
+}
+function pairedReadingReport(rows, today, period = "30") {
+  const from = period === "all" ? "" : recentRange(today, Number(period)).from;
+  const dates = /* @__PURE__ */ new Map();
+  const valid = (kg) => Number.isFinite(kg) && kg >= WEIGHT_RANGE.min && kg <= WEIGHT_RANGE.max;
+  for (const row of rows) {
+    if (typeof row?.dt !== "string" || !isValidISODate(row.dt) || row.dt < from || row.dt > today) continue;
+    dates.set(row.dt, dates.has(row.dt) ? null : row);
+  }
+  const pairs = [];
+  const counts = { amOnly: 0, pmOnly: 0, unassigned: 0, excluded: 0 };
+  let amSum = 0, pmSum = 0;
+  for (const row of dates.values()) {
+    if (!row || !valid(row.wt) || row.alternate != null && !valid(row.alternate.wt)) {
+      counts.excluded++;
+      continue;
+    }
+    const group = readingGroup(row);
+    if (group !== "paired") {
+      counts[group]++;
+      continue;
+    }
+    const am = Math.round(100 * (row.period === "am" ? row.wt : row.alternate.wt));
+    const pm = Math.round(100 * (row.period === "pm" ? row.wt : row.alternate.wt));
+    amSum += am;
+    pmSum += pm;
+    pairs.push({ dt: row.dt, am: am / 100, pm: pm / 100, delta: (pm - am) / 100 });
+  }
+  pairs.sort((a, b) => b.dt.localeCompare(a.dt));
+  const mean = (total) => {
+    const rounded = Math.round(Math.abs(total) / pairs.length);
+    return rounded === 0 ? 0 : Math.sign(total) * rounded / 100;
+  };
+  return {
+    from,
+    to: today,
+    pairs,
+    ...counts,
+    means: pairs.length ? { am: mean(amSum), pm: mean(pmSum), delta: mean(pmSum - amSum) } : null
+  };
 }
 function stableRanges(rows, n, limit) {
   const result = [];
@@ -5163,6 +5218,7 @@ var BMI_SOURCES = [
   ["bmi.source.obesity", "https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight"]
 ];
 var APP_VERSION = false ? "dev" : "1.1.0";
+var RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
 function escHtml(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -6329,7 +6385,6 @@ function render() {
     </div>`;
   }
 }
-var RIBBON_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#0ea5e9", "#6366f1", "#a855f7"];
 function signedUnit(value) {
   return (value > 0 ? "+" : "") + formatWeight(value);
 }
@@ -7405,6 +7460,14 @@ function renderPersonalBest() {
     </div>
   `;
 }
+function readingLabels() {
+  return {
+    paired: lang("\u671D\u3068\u591C\u306E\u4E21\u65B9", "Both AM and PM"),
+    amOnly: lang("\u671D\u306E\u307F", "AM only"),
+    pmOnly: lang("\u591C\u306E\u307F", "PM only"),
+    unassigned: lang("\u6642\u9593\u5E2F\u672A\u6307\u5B9A", "Unassigned")
+  };
+}
 function historyFilters() {
   const f = extraFilters;
   const bounds = (key, label) => `<fieldset><legend>${label}</legend><div class="date-range-fields">
@@ -7413,6 +7476,12 @@ function historyFilters() {
     </div></fieldset>`;
   return `<details id="advanced" ${Object.keys(f).length > 1 || f.sources.length ? "open" : ""}>
     <summary>${lang("\u8A73\u7D30\u6761\u4EF6\u3068\u4E26\u3079\u66FF\u3048", "Filters and sorting")}</summary>
+    <label>${lang("\u671D\u30FB\u591C\u306E\u8A18\u9332", "AM / PM readings")}
+      <select data-filter="readings">
+        ${renderOption("", f.readings || "", lang("\u3059\u3079\u3066", "All"))}
+        ${Object.entries(readingLabels()).map(([key, label]) => renderOption(key, f.readings, label)).join("")}
+      </select>
+    </label>
     <label>${lang("\u958B\u59CB\u6708\u304B\u30891\u5E74\u9593", "One year from")}<input type="month" id="yearFrom"></label>
     ${cmd("tagNotes", "\u6307\u5B9A\u30BF\u30B0\u306E\u30E1\u30E2\u3060\u3051\u51FA\u529B", "Export tagged notes only")}
     <label>${lang("\u4F53\u91CD\u8A08", "Scale")}<select data-filter="scale">${scaleOptions(f.scale, true)}</select></label>
@@ -7449,6 +7518,7 @@ function updateRecordList() {
   const count = t(hasFilter ? "records.searchResult" : "records.total").replace("{count}", filtered.length) + (hasFilter ? " / " + recordCount(state.records.length) + lang("\uFF08\u9664\u5916 ", " (excluded ") + (state.records.length - filtered.length) + ")" : "");
   const average2 = filtered.length ? filtered.reduce((sum, r) => sum + r.wt, 0) / filtered.length : null;
   app.querySelector("#recordSummary").textContent = (average2 === null ? count : count + " \xB7 " + t("chart.avg") + " " + formatWeight(average2)) + extraFilters.sources.map((k) => " \xB7 " + t("entry.source." + k)).join("");
+  if (extraFilters.readings) app.querySelector("#recordSummary").textContent += " \xB7 " + readingLabels()[extraFilters.readings];
   app.querySelector("#matchPlot").innerHTML = filtered.length > 1 && hasFilter ? miniLine(filtered, "wt", lang("\u691C\u7D22\u7D50\u679C", "Matches") + " kg") : "";
   if (filtered.length > 1 && hasFilter) app.querySelector("#recordSummary").textContent += " \xB7 " + filtered[0].dt + " \u2192 " + filtered.at(-1).dt + " " + signedWeight(filtered.at(-1).wt - filtered[0].wt);
   if (!filtered.length) {
@@ -9797,12 +9867,18 @@ function useWeight(w) {
   render();
 }
 function showHistoryDay(dt) {
+  showHistoryRange(dt, dt);
+}
+function showHistoryRange(from, to, readings = "") {
   activeTab = "records";
   pageIndex = 0;
-  extraFilters = { sources: [] };
+  extraFilters = readings ? { sources: [], readings } : { sources: [] };
   recordSearchQuery = "";
-  recordDateFrom = recordDateTo = dt;
+  recordDateFrom = from;
+  recordDateTo = to;
   render();
+  const advanced = app.querySelector("#advanced");
+  if (readings && advanced) advanced.open = false;
   window.scrollTo(0, 0);
 }
 function bindOptions() {
@@ -11221,6 +11297,78 @@ function removeExpired() {
   const keep = trash.filter((item) => item.expires > todayLocal());
   if (keep.length !== trash.length) updateTransfer({ trash: keep });
 }
+function bindPairedReport() {
+  const section = app.querySelector("#pairedReport");
+  if (!section) return;
+  const period = section.querySelector("select");
+  const summary = section.querySelector("[role=status]");
+  const shortcuts = section.querySelector("[data-pair-shortcuts]");
+  const list = section.querySelector("[data-pair-list]");
+  const more = section.querySelector("[data-more-pairs]");
+  const am = lang("\u671D", "AM");
+  const pm = lang("\u591C", "PM");
+  const dayCount = (n) => lang(n + "\u65E5", n + (n === 1 ? " day" : " days"));
+  const pageSize = 7;
+  let pairs = [], shown = 0;
+  function appendPage() {
+    const next = pairs.slice(shown, shown + pageSize);
+    const nextHTML = next.map((row) => `
+      <li><button type="button" data-review-day="${row.dt}">
+        <span>${escapeAttr(displayDate(row.dt))}</span>
+        <strong>${signedWeight(row.delta)}</strong>
+        <span>${am} ${formatWeight(row.am)} \xB7 ${pm} ${formatWeight(row.pm)}</span>
+      </button></li>`).join("");
+    list.insertAdjacentHTML("beforeend", nextHTML);
+    if (shown) list.children[shown]?.firstElementChild.focus({ preventScroll: true });
+    shown += next.length;
+    more.hidden = shown >= pairs.length;
+    more.textContent = lang("\u3055\u3089\u306B\u8868\u793A", "Show more") + ` (${shown}/${pairs.length})`;
+  }
+  function update() {
+    list.replaceChildren();
+    shortcuts.replaceChildren();
+    more.hidden = true;
+    shown = 0;
+    pairs = [];
+    if (!section.open) {
+      summary.replaceChildren();
+      return;
+    }
+    const report = pairedReadingReport(state.records, todayLocal(), period.value);
+    const { from, to, means, excluded } = report;
+    pairs = report.pairs;
+    const dates = from ? `${from} \u2013 ${to}` : lang(`${to} \u307E\u3067\u306E\u5168\u671F\u9593`, `All dates through ${to}`);
+    const labels = readingLabels();
+    for (const key of ["amOnly", "pmOnly", "unassigned"]) {
+      if (!report[key]) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chip";
+      button.textContent = labels[key] + " " + dayCount(report[key]);
+      button.setAttribute("aria-label", lang("\u5C65\u6B74\u3067\u898B\u308B ", "Show in Records ") + button.textContent);
+      button.onclick = () => showHistoryRange(from, to, key);
+      shortcuts.append(button);
+    }
+    summary.innerHTML = `
+      <p class="helper">${dates}</p>
+      ${means ? `
+        <div class="pair-stats">
+          <span>${lang("\u5E73\u5747\u5DEE\uFF08\u591C \u2212 \u671D\uFF09", "Mean difference (PM \u2212 AM)")} \xB7 ${dayCount(pairs.length)}</span>
+          <strong>${signedWeight(means.delta)}</strong>
+          <span>${lang("\u671D\u306E\u5E73\u5747", "AM mean")} ${formatWeight(means.am)}</span>
+          <span>${lang("\u591C\u306E\u5E73\u5747", "PM mean")} ${formatWeight(means.pm)}</span>
+        </div>` : `<p>${lang("\u3053\u306E\u671F\u9593\u306B\u671D\u3068\u591C\u306E\u4E21\u65B9\u3092\u8A18\u9332\u3057\u305F\u65E5\u306F\u3042\u308A\u307E\u305B\u3093\u3002", "No days with both readings in this period.")}</p>`}
+      ${excluded ? `<p class="helper">${lang("\u91CD\u8907\u30FB\u7121\u52B9\u3067\u9664\u5916", "Duplicate or invalid")} ${dayCount(excluded)}</p>` : ""}`;
+    if (pairs.length) appendPage();
+  }
+  section.ontoggle = update;
+  period.onchange = update;
+  more.onclick = appendPage;
+  list.onclick = (event) => {
+    const day = event.target.closest("[data-review-day]")?.dataset.reviewDay;
+    if (day) showHistoryDay(day);
+  };
+}
 function reportMenu() {
   if (!state.records.length) return "";
   return `<section class="panel options7"><h2>${lang("\u632F\u308A\u8FD4\u308A", "Review")}</h2>
@@ -11234,6 +11382,20 @@ function reportMenu() {
     "Compare intervals and find stable periods"
   )}
     ${cmd("recap", "\u671F\u9593\u306E\u307E\u3068\u3081\u30FB\u9031\u30E1\u30E2", "Period summary and weekly notes")}
+    <details id="pairedReport">
+      <summary>${lang("\u671D\u3068\u591C\u306E\u4F53\u91CD\u3092\u6BD4\u3079\u308B", "Compare morning and evening readings")}</summary>
+      <label>${lang("\u96C6\u8A08\u671F\u9593", "Time range")}
+        <select>${["7", "30", "90", "all"].map((key) => renderOption(key, "30", t("chart.period." + key))).join("")}</select>
+      </label>
+      <p class="helper">${lang(
+    "\u671D\u3068\u591C\u306E\u8A18\u9332\u304C\u305D\u308D\u3063\u305F\u65E5\u3060\u3051\u3092\u96C6\u8A08\u3057\u307E\u3059\u3002\u5C65\u6B74\u306E\u300C\u671D\u30FB\u591C\u300D\u3067\u5165\u529B\u3067\u304D\u307E\u3059\u3002",
+    "Only days with both readings count. Use AM / PM in Records to enter them."
+  )}</p>
+      <div role="status" aria-atomic="true"></div>
+      <div data-pair-shortcuts></div>
+      <ul data-pair-list aria-label="${lang("\u65E5\u5225\u306E\u5DEE\uFF08\u591C \u2212 \u671D\uFF09", "Daily difference (PM \u2212 AM)")}"></ul>
+      <button type="button" class="chip" data-more-pairs hidden></button>
+    </details>
     ${[
     ["details", "\u6E2C\u5B9A\u6642\u523B\u30FB\u76EE\u6A19\u30FB\u5E73\u5747\u306E\u4EA4\u5DEE", "Time, goals and crossings"],
     ["month", "\u6708\u30FB\u56DB\u534A\u671F\u30FB\u5E74\u5225", "Months and quarters"],
@@ -11245,6 +11407,7 @@ function reportMenu() {
   </section>`;
 }
 function bindReports() {
+  bindPairedReport();
   app.querySelectorAll("[data-report]").forEach(
     (el) => el.ontoggle = () => {
       const where = el.lastElementChild;
