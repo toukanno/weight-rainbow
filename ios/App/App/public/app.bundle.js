@@ -1273,6 +1273,32 @@ function filterRecordsByDateRange(records, fromDate, toDate) {
     return true;
   });
 }
+function readingRows(records) {
+  return records.flatMap((record) => {
+    const { alternate, ...main } = record;
+    const rows = [{ ...main, daily: true }];
+    if (!alternate || !["am", "pm"].includes(main.period)) return rows;
+    const other = { ...alternate, dt: main.dt, period: main.period === "am" ? "pm" : "am", daily: false };
+    return main.period === "am" ? [...rows, other] : [other, ...rows];
+  });
+}
+function joinReadings(rows, daily) {
+  const waiting = /* @__PURE__ */ new Map(), result = [];
+  for (const row of rows) {
+    const index = row.period ? waiting.get(row.dt) : void 0;
+    const first = result[index];
+    if (!first || first.period === row.period) {
+      if (row.period) waiting.set(row.dt, result.length);
+      result.push(row);
+      continue;
+    }
+    waiting.delete(row.dt);
+    const [main, other] = daily.has(first) && !daily.has(row) ? [first, row] : [row, first];
+    const { dt, period, original, ...alternate } = other;
+    result[index] = { ...main, alternate };
+  }
+  return result;
+}
 function parseCSVImport(csvText, options = {}) {
   if (!csvText || !csvText.trim()) return { records: [], errors: [] };
   const text = csvText.replace(/^\uFEFF/, "").trim();
@@ -1331,12 +1357,14 @@ function parseCSVImport(csvText, options = {}) {
   ];
   const header = aliases.map((group) => names.findIndex((v) => group.includes(v)));
   const start = header.some((index) => index >= 0) && !/^\d{4}-/.test(names[0]) ? 1 : 0;
+  header.push(...[["period", "timeofday", "\u6642\u9593\u5E2F"], ["daily", "dailyvalue", "\u4EE3\u8868\u5024"]].map((group) => names.findIndex((v) => group.includes(v))));
   if (start && (header[0] < 0 || header[1] < 0 || aliases.some((group) => names.filter((v) => group.includes(v)).length > 1))) {
     return { records: [], errors: ["Row 1: date / weight / duplicate column"] };
   }
   if (allRows.length <= start) return { records: [], errors: ["No data rows found"] };
   const records = [];
   const errors = [];
+  const daily = /* @__PURE__ */ new Set();
   const pounds = options.unit === "lb" || options.headerPounds || names[header[1]]?.endsWith("(lb)");
   for (let i = start; i < allRows.length; i++) {
     if (allRows[i].every((v) => !v.trim())) continue;
@@ -1378,9 +1406,13 @@ function parseCSVImport(csvText, options = {}) {
     if (row[3] !== void 0) record.bf = bf;
     if (row[4] !== void 0) record.source = source;
     if (row[5] !== void 0) record.note = note;
+    const slot = row[6]?.normalize("NFKC").trim() || "";
+    if (/^(?:朝|am|morning)$/i.test(slot)) record.period = "am";
+    else if (/^(?:夜|pm|evening)$/i.test(slot)) record.period = "pm";
+    if (/^(?:[○◯〇]|1|true|yes)$/i.test(row[7]?.normalize("NFKC").trim() || "")) daily.add(record);
     records.push(record);
   }
-  return { records, errors };
+  return { records: joinReadings(records, daily), errors };
 }
 function calcBodyFatStats(records) {
   const withBF = records.filter((r) => r.bf != null && Number.isFinite(Number(r.bf)));
@@ -3239,11 +3271,33 @@ function readExtras(row) {
   }
   return extras;
 }
+var READING_KEYS = ["wt", "bmi", "bf", "note", "source", "imageName", "createdAt"];
+var otherPeriod = (period) => period === "am" ? "pm" : "am";
+var has = (row, key) => Object.prototype.hasOwnProperty.call(row, key);
+function keepMissing(row, stored, absent, absentOther) {
+  const next = { ...row };
+  const period = stored.period || (row.alternate ? "am" : row.period);
+  const matched = row.period ? { [period]: stored, [otherPeriod(period)]: stored.alternate } : null;
+  for (const key of absent) {
+    if (matched && key === "alternate") continue;
+    const from = matched && READING_KEYS.includes(key) ? matched[row.period] : stored;
+    if (from && has(from, key)) next[key] = from[key];
+  }
+  const other = matched?.[otherPeriod(row.period)];
+  if (other) {
+    const keys = absent.includes("alternate") ? READING_KEYS : row.alternate ? absentOther : [];
+    if (keys.length) next.alternate = {
+      ...next.alternate,
+      ...Object.fromEntries(keys.filter((key) => has(other, key)).map((key) => [key, other[key]]))
+    };
+  }
+  return next;
+}
 function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
   const local = new Map(current.map((r) => [r.dt, r]));
   const incoming = /* @__PURE__ */ new Map();
   const bmiWarnings = [];
-  const variants = /* @__PURE__ */ new Map(), missing = /* @__PURE__ */ new WeakMap(), longNotes = /* @__PURE__ */ new Set();
+  const variants = /* @__PURE__ */ new Map(), missing = /* @__PURE__ */ new WeakMap(), missingOther = /* @__PURE__ */ new WeakMap(), longNotes = /* @__PURE__ */ new Set();
   const reasons = /* @__PURE__ */ new Map();
   let skipped = parseErrors;
   for (const [index, row] of rows.entries()) {
@@ -3257,10 +3311,14 @@ function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
       continue;
     }
     if (incoming.has(row.dt)) skipped++;
-    const expected = calculateBMI(row.wt, typeof heightCm === "function" ? heightCm(row.dt) : heightCm);
+    const height = typeof heightCm === "function" ? heightCm(row.dt) : heightCm;
+    const expected = calculateBMI(row.wt, height);
     const bmi = validBMI(row.wt, row.bmi);
     const mismatch = row.bmi != null && (!bmi || expected && Math.abs(expected - bmi) > 0.11);
-    if (mismatch) bmiWarnings.push(row.dt);
+    const other = extras.alternate;
+    const otherMismatch = other && row.alternate.bmi != null && (!other.bmi || calculateBMI(other.wt, height) && Math.abs(calculateBMI(other.wt, height) - other.bmi) > 0.11);
+    if (otherMismatch) other.bmi = null;
+    if (mismatch || otherMismatch) bmiWarnings.push(row.dt);
     const record = {
       ...extras,
       dt: row.dt,
@@ -3273,9 +3331,10 @@ function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
       createdAt: typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) ? row.createdAt : null
     };
     if (typeof row.editedAt === "string" && Number.isFinite(Date.parse(row.editedAt))) record.editedAt = row.editedAt;
-    if (row.note?.length > 100) longNotes.add(row.dt);
-    const absent = ["bf", "note", "imageName", "source", "createdAt", "period", "alternate", "tags", "pinned", "measured", "scale"].filter((k) => !Object.prototype.hasOwnProperty.call(row, k));
+    if (row.note?.length > 100 || row.alternate?.note?.length > 100) longNotes.add(row.dt);
+    const absent = ["bf", "note", "imageName", "source", "createdAt", "period", "alternate", "tags", "pinned", "measured", "scale"].filter((k) => !has(row, k));
     missing.set(record, absent);
+    missingOther.set(record, row.alternate ? READING_KEYS.filter((k) => k !== "bmi" && !has(row.alternate, k)) : []);
     if (!variants.has(row.dt)) variants.set(row.dt, []);
     variants.get(row.dt).push(record);
     incoming.set(row.dt, record);
@@ -3295,13 +3354,7 @@ function planImport(current, rows, today, parseErrors = 0, heightCm = null) {
       for (const [date, row] of incoming) {
         if (!replace && result.has(date)) continue;
         const chosen = variants.get(date)[selections.get(date)] || row;
-        const next = { ...chosen };
-        if (preserveMissing && local.has(date)) {
-          for (const key of missing.get(chosen)) {
-            if (Object.prototype.hasOwnProperty.call(local.get(date), key)) next[key] = local.get(date)[key];
-          }
-        }
-        result.set(date, next);
+        result.set(date, preserveMissing && local.has(date) ? keepMissing(chosen, local.get(date), missing.get(chosen), missingOther.get(chosen)) : { ...chosen });
       }
       return [...result.values()].sort((a, b) => a.dt.localeCompare(b.dt));
     }
@@ -3897,6 +3950,11 @@ var translations = {
     "export.header.bodyFat": "\u4F53\u8102\u80AA\u7387 (%)",
     "export.header.source": "\u5165\u529B\u65B9\u6CD5",
     "export.header.note": "\u30E1\u30E2",
+    "export.header.period": "\u6642\u9593\u5E2F",
+    "export.header.daily": "\u4EE3\u8868\u5024",
+    "export.period.am": "\u671D",
+    "export.period.pm": "\u591C",
+    "export.daily.yes": "\u25CB",
     "bodyFat.stats": "\u4F53\u8102\u80AA\u7387\u306E\u63A8\u79FB",
     "bodyFat.latest": "\u6700\u65B0",
     "bodyFat.change": "\u5909\u5316",
@@ -4580,6 +4638,11 @@ var translations = {
     "export.header.bodyFat": "Body Fat (%)",
     "export.header.source": "Source",
     "export.header.note": "Note",
+    "export.header.period": "Time of day",
+    "export.header.daily": "Daily value",
+    "export.period.am": "Morning",
+    "export.period.pm": "Evening",
+    "export.daily.yes": "Yes",
     "bodyFat.stats": "Body Fat Trend",
     "bodyFat.latest": "Latest",
     "bodyFat.change": "Change",
@@ -8601,16 +8664,16 @@ function previewImport(rows, errors = [], profile, settings, format = "JSON", al
       <button class="chip" type="button" id="restrictDates">${lang("\u518D\u96C6\u8A08", "Recount")}</button></details>
     <details><summary>${lang("\u53D6\u8FBC\u5019\u88DC\u306E\u5148\u982D5\u884C\u3068\u91CD\u8907\u65E5\u306E\u6BD4\u8F03", "First five rows and duplicate comparisons")}</summary>
       <div class="scroll7"><table><thead><tr><th>${t("entry.date")}</th><th>kg</th><th>%</th><th>${t("entry.note")}</th></tr></thead><tbody>
-      ${rows.slice(0, 5).filter((r) => r && typeof r.dt === "string" && typeof r.wt === "number").map((r) => `<tr><td>${format === "CSV" && r.original ? escapeAttr(r.original) + " \u2192 " : ""}${escapeAttr(r.dt)}</td><td>${r.wt}</td><td>${escapeAttr(r.bf ?? "\u2014")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
+      ${readingRows(rows.slice(0, 5).filter(Boolean)).filter((r) => typeof r.dt === "string" && typeof r.wt === "number").map((r) => `<tr><td>${format === "CSV" && r.original ? escapeAttr(r.original) + " \u2192 " : ""}${escapeAttr(r.dt)}${r.period === "am" ? lang(" \u671D", " AM") : r.period === "pm" ? lang(" \u591C", " PM") : ""}</td><td>${r.wt}</td><td>${escapeAttr(r.bf ?? "\u2014")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
       </tbody></table></div>
-      ${[...plan.variants].filter(([dt]) => local.has(dt)).map(([dt, list]) => `<p>${escapeAttr(detailsText(local.get(dt)))} \u2192 ${escapeAttr(detailsText(list.at(-1)))}</p>`).join("")}
+      ${[...plan.variants].filter(([dt]) => local.has(dt)).map(([dt, list]) => `<p>${escapeAttr(dayText(local.get(dt)))} \u2192 ${escapeAttr(dayText(list.at(-1)))}</p>`).join("")}
     </details>
     ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
     ${plan.bmiWarnings.length ? `<p>${lang("BMI\u4E0D\u6574\u5408\u306E\u305F\u3081\u7A7A\u6B04\u306B\u3057\u307E\u3059", "Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0, 5).join(", ")}</p>` : ""}
     ${plan.longNotes.size ? `<p>${lang("\u30E1\u30E2\u306F100\u6587\u5B57\u307E\u3067\u3067\u3059\u3002\u4E2D\u6B62\u3057\u3066\u30D5\u30A1\u30A4\u30EB\u3092\u4FEE\u6B63\u3067\u304D\u307E\u3059\u3002", "Notes over 100 characters will be shortened. Cancel to edit the file.")} ${[...plan.longNotes].slice(0, 6).join(", ")} (${plan.longNotes.size})</p>` : ""}
     ${plan.skipped ? `<p>${lang("\u7121\u52B9\u884C", "Invalid")} ${plan.skipped - plan.repeated} \xB7 ${lang("\u30D5\u30A1\u30A4\u30EB\u5185\u91CD\u8907", "Repeated rows")} ${plan.repeated}</p>` : ""}
     ${repeated.map(([date, list]) => `<details><summary>${date} \xB7 ${lang("\u63A1\u7528\u3059\u308B\u8A18\u9332", "Choose entry")}</summary>
-      ${list.map((r, i) => `<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i === list.length - 1 ? "checked" : ""}>${r.wt}kg \xB7 ${r.bf ?? "\u2014"}% ${escapeAttr(r.note)}</label>`).join("")}</details>`).join("")}
+      ${list.map((r, i) => `<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i === list.length - 1 ? "checked" : ""}>${r.alternate ? escapeAttr(dayText(r)) : `${r.wt}kg \xB7 ${r.bf ?? "\u2014"}% ${escapeAttr(r.note)}`}</label>`).join("")}</details>`).join("")}
     ${plan.duplicates ? choice("replace", t("import.replace")) + `<label class="replace-option"><input type="checkbox" name="preserve" checked>${lang("\u30D5\u30A1\u30A4\u30EB\u306B\u306A\u3044\u9805\u76EE\u306F\u7AEF\u672B\u306E\u5024\u3092\u6B8B\u3059", "Keep existing values for omitted fields")}</label>` : ""}
     ${restored ? choice("profile", lang("\u30D7\u30ED\u30D5\u30A3\u30FC\u30EB\u3092\u5FA9\u5143 ", "Restore profile ") + [restored.name, restored.heightCm && restored.heightCm + "cm", restored.age].filter(Boolean).join(" \xB7 ")) : ""}
     ${profileFields.length ? `<details><summary>${lang("\u500B\u5225\u306B\u5FA9\u5143\uFF08\u4E0A\u306E\u4E00\u62EC\u9078\u629E\u3092\u5916\u3059\uFF09", "Restore individual fields (leave full restore off)")}</summary>
@@ -10015,6 +10078,9 @@ function bindOptions() {
 function detailsText(r) {
   return [r.dt, r.wt + "kg", r.bf == null ? "" : r.bf + "%", r.note].filter(Boolean).join(" \xB7 ");
 }
+function dayText(r) {
+  return readingRows([r]).map((row) => [row.period === "pm" ? lang("\u591C", "PM") : row.period === "am" ? lang("\u671D", "AM") : "", detailsText(row)].filter(Boolean).join(" ")).join(" / ");
+}
 function historyTools() {
   return `<details class="options7" id="bulk"><summary>${lang(
     "\u9078\u629E\u30FB\u6BD4\u8F03\u30FB\u4E00\u62EC\u64CD\u4F5C",
@@ -10578,6 +10644,10 @@ function fileControls() {
       "export.header." + k
     )}</label>`
   ).join("")}
+    <p class="helper">${lang(
+    "\u671D\u3068\u591C\u3092\u5206\u3051\u305F\u8A18\u9332\u304C\u3042\u308B\u3068\u3001\u671D\u3068\u591C\u3092\u5225\u306E\u884C\u306B\u3057\u3066\u300C\u6642\u9593\u5E2F\u300D\u3068\u300C\u4EE3\u8868\u5024\u300D\u306E\u5217\u3092\u4ED8\u3051\u307E\u3059\u3002\u4EE3\u8868\u5024\u306F\u30B0\u30E9\u30D5\u306B\u4F7F\u3046\u8A18\u9332\u3067\u3059\u3002",
+    "Morning and evening readings are written as separate rows, with Time of day and Daily value columns. The daily value is the reading used for charts."
+  )}</p>
     <label>${lang("\u898B\u51FA\u3057", "Headers")}<select id="fileLang">${renderOption(
     "ja",
     state.settings.language,
@@ -10632,11 +10702,16 @@ function exportTable(records) {
   const local = createTranslator(app.querySelector("#fileLang").value);
   const fields = Array.from(app.querySelectorAll("[data-column]:checked"), (el) => el.dataset.column);
   const keys = { date: "dt", weight: "wt", bodyFat: "bf", bmi: "bmi", note: "note", source: "source" };
+  if (records.some((r) => r.period)) fields.push("period", "daily");
   const headers = fields.map((k) => local("export.header." + k));
   const japanese = app.querySelector("#fileDate").value;
-  const ordered = app.querySelector("#newFirst").checked ? [...records].reverse() : records;
+  const readings = readingRows(records);
+  const ordered = app.querySelector("#newFirst").checked ? readings.reverse() : readings;
   const rows = ordered.map(
     (r) => fields.map((k) => {
+      if (k === "weight") return Math.round(r.wt * 100) / 100;
+      if (k === "period") return r.period ? local("export.period." + r.period) : "";
+      if (k === "daily") return r.daily ? local("export.daily.yes") : "";
       if (k === "date" && japanese) return r.dt.replace("-", "\u5E74").replace("-", "\u6708") + "\u65E5";
       return r[keys[k]] ?? (k === "source" ? "manual" : "");
     })
@@ -11069,8 +11144,8 @@ function dailyReadings(day) {
   openSheet(
     day,
     `<p>${lang(
-      "\u6642\u523B\u672A\u8A2D\u5B9A\u306E\u8A18\u9332\u306F\u671D\u6B04\u306B\u8868\u793A\u3057\u307E\u3059\u3002\u65E5\u4ED8\u3054\u3068\u306B\u4EE3\u8868\u5024\u30921\u4EF6\u9078\u3073\u307E\u3059\u3002CSV\u30FBExcel\u306B\u306F\u4EE3\u8868\u5024\u3060\u3051\u3092\u66F8\u304D\u51FA\u3057\u307E\u3059\u3002",
-      "Unassigned entries start in the morning field. Choose one daily reading for charts, CSV and Excel."
+      "\u6642\u523B\u672A\u8A2D\u5B9A\u306E\u8A18\u9332\u306F\u671D\u6B04\u306B\u8868\u793A\u3057\u307E\u3059\u3002\u30B0\u30E9\u30D5\u3068\u96C6\u8A08\u306B\u4F7F\u3046\u4EE3\u8868\u5024\u3092\u65E5\u4ED8\u3054\u3068\u306B1\u4EF6\u9078\u3073\u307E\u3059\u3002CSV\u30FBExcel\u306B\u306F\u671D\u3068\u591C\u306E\u4E21\u65B9\u3092\u66F8\u304D\u51FA\u3057\u307E\u3059\u3002",
+      "Unassigned entries start in the morning field. Choose one daily reading for charts and totals. CSV and Excel include both."
     )}</p>` + fields("am", lang("\u671D", "Morning"), am) + fields("pm", lang("\u591C", "Evening"), pm),
     t("records.update"),
     (data) => {
@@ -11573,8 +11648,8 @@ function previewDelimited(text, options, kind = "CSV") {
   if (!Array.isArray(header) || header.length > 128) return setStatus(t("import.invalid"), "error");
   const previous = state.settings.columnPreset;
   const match = previous && JSON.stringify(previous.header) === JSON.stringify(header);
-  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note"];
-  const labels = ["date", "weight", "bmi", "bodyfat", "source", "note"];
+  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note", "period", "daily"];
+  const labels = fields.map((k) => k.toLowerCase());
   const all = header.map((h, i) => {
     const selected = match ? previous.mapping[i] : labels.find((v, j) => v === h.toLowerCase() || t("export.header." + fields[j]) === h);
     return `<label>${i + 1} \xB7 ${escapeAttr(h)}<select name="map">${renderOption(

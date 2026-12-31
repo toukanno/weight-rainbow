@@ -1,4 +1,4 @@
-import datetime as dt, json, os
+import datetime as dt, io, json, os, re, zipfile
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as browser:
@@ -241,6 +241,78 @@ with sync_playwright() as browser:
       act('[data-quick-adj="-0.1"]');act('[data-action=quick-save]');
       if(text()===before||JSON.parse(text()).at(-1).source!=='quick')throw Error('quick save with ambiguous photo');
     }""")
+    # Both readings of a day must survive CSV and Excel, and older files must still load.
+    reading=lambda wt,note,**more:dict(dict(wt=wt,bmi=None,bf=None,note=note,source="manual",imageName="",createdAt=None),**more)
+    paired=[dict(reading(64,"one reading"),dt=dates[0]),
+        dict(reading(65.1,"morning, main",bf=20.5),dt=dates[1],period="am",alternate=reading(66.2,"evening",source="voice")),
+        dict(reading(66.4,"evening\nmain"),dt=dates[2],period="pm",alternate=reading(65.3,"morning",bf=21)),
+        dict(reading(66,""),dt=dates[3],period="pm")]
+    files=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
+    files.on("pageerror",lambda e: errors.append(str(e)))
+    files.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
+    def start(records,lang):
+        files.evaluate("""([records,language])=>{
+          localStorage.clear();
+          for(const [key,value] of Object.entries({firstLaunchDone:1,records,settings:{language}}))
+            localStorage.setItem('weightRainbow.'+key,JSON.stringify(value));
+        }""",[records,lang])
+        files.reload()
+        files.click("[data-tab=records]")
+    stored=lambda:files.evaluate("JSON.parse(localStorage.getItem('weightRainbow.records'))")
+    def download(action):
+        with files.expect_download() as file:
+            files.click("[data-action="+action+"]")
+        return file.value.path().read_bytes()
+    def load(selector,name,content):
+        files.set_input_files(selector,dict(name=name,mimeType="application/octet-stream",buffer=content))
+        if name.endswith("xlsx"):
+            files.click("dialog [type=submit]")
+        files.wait_for_selector("dialog #backupBefore")
+        files.evaluate("document.querySelectorAll('dialog [name=replace]').forEach(el=>el.checked=true)")
+        files.evaluate("document.querySelectorAll('dialog details').forEach(el=>el.open=true)")
+        text=files.inner_text("dialog")
+        files.click("dialog [type=submit]")
+        files.wait_for_selector("dialog",state="detached")
+        return text
+    for lang,newest in [("ja",False),("en",False),("ja",True)]:
+        start(paired,lang)
+        if newest:
+            files.evaluate("document.querySelector('#newFirst').checked=true")
+        exported={"pairs.csv":download("export-csv"),"pairs.xlsx":download("export-excel")}
+        lines=exported["pairs.csv"].decode("utf-8-sig").split("\r\n")
+        assert lines[0].endswith("時間帯,代表値" if lang=="ja" else "Time of day,Daily value"),lines[0]
+        assert len(lines)==7,lines
+        for name,content in exported.items():
+            start([],lang)
+            text=load("#book7" if name.endswith("xlsx") else "#csvImportInput",name,content)
+            assert "66.2" in text and "65.1" in text,text
+            assert stored()==paired,(lang,newest,name,stored())
+    # Excel adds furigana to typed Japanese text. It must not become part of the value.
+    typed=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(exported["pairs.xlsx"])) as source,zipfile.ZipFile(typed,"w") as target:
+        for item in source.namelist():
+            text=source.read(item)
+            if item=="xl/worksheets/sheet1.xml":
+                text,count=re.subn('<c r="([A-Z]+[0-9]+)"[^>]*>(?:(?!</c>).)*朝(?:(?!</c>).)*</c>',
+                    r'<c r="\1" t="inlineStr"><is><t>朝</t><rPh sb="0" eb="1"><t>アサ</t></rPh></is></c>',text.decode())
+                assert count==2,count
+                text=text.encode()
+            target.writestr(item,text)
+    start([],"ja")
+    load("#book7","typed.xlsx",typed.getvalue())
+    assert stored()==paired,stored()
+    # A legacy sum must not make its row unreadable.
+    start([dict(paired[1],wt=78.80000000000001)],"ja")
+    legacy=download("export-csv")
+    start([],"ja")
+    load("#csvImportInput","legacy.csv",legacy)
+    assert stored()[0]["wt"]==78.8 and stored()[0]["alternate"]["wt"]==66.2,stored()
+    start(paired,"ja")
+    old="日付,体重 (kg),BMI,体脂肪率 (%),入力方法,メモ\r\n"+dates[1]+",65,,,manual,old file"
+    load("#csvImportInput","old.csv",old.encode("utf-8-sig"))
+    assert stored()[1]["wt"]==65 and stored()[1]["alternate"]["wt"]==66.2,stored()[1]
+    start([{k:v for k,v in r.items() if k not in ("period","alternate")} for r in paired],"ja")
+    assert download("export-csv").decode("utf-8-sig").split("\r\n")[0].endswith("入力方法,メモ"),"unchanged columns"
     assert not errors,errors
-    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore and photo fallback passed")
+    print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore, photo fallback and morning/evening CSV and Excel round trips passed")
     chromium.close()
