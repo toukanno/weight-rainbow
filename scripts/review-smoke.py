@@ -12,7 +12,7 @@ with sync_playwright() as browser:
     dates=[str(dt.date.today()-dt.timedelta(days=i)) for i in reversed(range(15))]
     rows=[dict(dt=d,wt=65+i/10,bf=18,note="one #walk",source="manual") for i,d in enumerate(dates)]
     page.evaluate("""rows=>{
-      for (const [key,val] of Object.entries({firstLaunchDone:1,records:rows,settings:{language:"ja"}}))
+      for (const [key,val] of Object.entries({firstLaunchDone:1,records:rows,settings:{language:"ja",cards:{3:"pin",4:"hide"}}}))
         localStorage.setItem("weightRainbow."+key,JSON.stringify(val));
     }""",rows)
     page.reload()
@@ -125,6 +125,16 @@ with sync_playwright() as browser:
       check(!document.querySelector("#insight-0")&&!document.querySelector("[data-report]"),"log only");
       tab("settings");act("[data-pref=logOnly]");
     }""")
+    page.evaluate("""()=>{
+      tab("graph");
+      check(!document.querySelector('[data-card="3"]')&&!document.querySelector('#insight-3'),'calorie card removed');
+      check(document.querySelector('[data-card="4"]').value==='hide'&&!document.querySelector('#insight-4'),'saved card positions');
+      check(document.querySelectorAll('.card-choice').length===38,'other cards stay');
+      tab("settings");
+      check(document.querySelector('#privacyInfo a').href.endsWith('/docs/privacy-policy.html'),'privacy policy link');
+      check(document.querySelector('#healthInfo').textContent.includes('医師に相談'),'doctor note');
+      check(document.querySelectorAll('#healthInfo a[href*="who.int"]').length===2,'BMI sources');
+    }""")
     voice=chromium.new_page(viewport={"width":375,"height":812},reduced_motion="reduce")
     voice.on("pageerror",lambda e: errors.append(str(e)))
     voice.on("dialog",lambda d:d.accept())
@@ -189,6 +199,8 @@ with sync_playwright() as browser:
       if(s.goalWeight!==60||s.goalBase!==70||s.goalStart!==day||s.weekNotes[day]!=='week note'||s.heights.length!==2||s.events7[0].name!=='trip')
         throw Error('restored settings: '+JSON.stringify(s));
       if(saved.at(-1).bmi!==22.5)throw Error('current height BMI: '+saved.at(-1).bmi);
+      document.querySelector('[data-tab=records]').click();
+      if(!document.querySelector('.records-panel .bmi-note a[href*="who.int"]'))throw Error('BMI source next to records');
     }""",dates[0])
     voice.evaluate("""()=>{
       document.querySelector('[data-tab=input]').click();
