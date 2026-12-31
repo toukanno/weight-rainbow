@@ -5,13 +5,36 @@ on:
 permissions:
   contents: read
 jobs:
+  bundles:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ref: 586c8debd48f3f305a8eb2d70f22fea2e1e7c57a, label: deps }
+          - { ref: ccdc0530dac049a9e8e2c0476bbf2be275f35f24, label: emoji }
+    name: bundles-${{ matrix.label }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ matrix.ref }}", persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run prepare:web
+      - name: Print the generated files
+        run: |
+          cp web/app.bundle.js web/excel.js ios/App/App/public/
+          git diff --stat
+          sha256sum web/app.bundle.js web/excel.js
+          for f in app.bundle.js excel.js; do echo "BEGIN $f"; xz -9e -c "web/$f" | base64 -w 4000 | sed 's/^/DATA /'; echo "END $f"; done
+      - run: npm run check
   launch:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { ref: claude/uiscene-migration, runner: xcode-27, label: after-xcode27 }
-          - { ref: claude/uiscene-migration, runner: macos-26, label: after-xcode26 }
+          - { runner: xcode-27, label: after-xcode27 }
+          - { runner: macos-26, label: after-xcode26 }
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -19,7 +42,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@v7
-        with: { path: app, ref: "${{ matrix.ref }}", persist-credentials: false }
+        with: { path: app, ref: ccdc0530dac049a9e8e2c0476bbf2be275f35f24, persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Prepare
@@ -33,6 +56,3 @@ jobs:
       - name: Build and launch
         working-directory: app
         run: bash ../tools/launch.sh "${{ matrix.label }}"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "${{ matrix.label }}", path: "${{ runner.temp }}/out" }
