@@ -21,6 +21,7 @@ import {
   createDefaultSettings,
   extractWeightCandidates,
   getBMIStatus,
+  isUnderweight,
   calcBMIZoneWeights,
   pickWeightCandidate,
   parseVoiceWeight,
@@ -42,6 +43,7 @@ import {
   calcDayOfWeekAvg,
   calcWeightStability,
   detectMilestone,
+  readingRows,
   csvEscape,
   parseCSVImport,
   calcBodyFatStats,
@@ -64,7 +66,6 @@ import {
   calcWeightVariance,
   calcWeightPlateau,
   calcRecordGaps,
-  calcCalorieEstimate,
   calcMomentumScore,
   calcNextMilestones,
   calcSeasonality,
@@ -95,6 +96,13 @@ import { NativeSpeechRecognition, RainbowDevice } from "./native-speech.js";
 
 
 const app = document.getElementById("app");
+// The same page as in docs/app-store-connect-metadata.md. It covers Apple Health and the app lock.
+const PRIVACY_POLICY_URL = "https://toukanno.github.io/weight-rainbow/docs/privacy-policy.html";
+// Both pages give the adult cut-offs that the app uses (18.5, 25, 30).
+const BMI_SOURCES = [
+  ["bmi.source.categories", "https://apps.who.int/nutrition/landscape/help.aspx?menu=0&helpid=420"],
+  ["bmi.source.obesity", "https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight"],
+];
 const APP_VERSION = typeof __RAINBOW_VERSION__ === "undefined" ? "dev" : __RAINBOW_VERSION__;
 
 // Inline HTML escape for error handlers (escapeAttr may not be available yet)
@@ -414,8 +422,8 @@ function showFirstLaunchModal() {
         <p class="helper">日付と体重を入力して保存し、履歴で確認。記録は端末内に残ります。設定からJSONで退避できます。<br>Enter date and weight, save, then check History. Data stays on this device. Export JSON in Settings.</p>
         <details><summary>機種変更 / Move devices</summary><p>旧端末の設定でJSONを保存し、新端末の設定から読み込み、履歴の件数と期間を確認します。<br>Export JSON in Settings on the old device. Import on the new device, then check history counts and dates.</p></details>
         <div class="lang-modal-buttons">
-          <button type="button" data-lang="ja">🇯🇵 日本語</button>
-          <button type="button" data-lang="en">🇬🇧 English</button>
+          <button type="button" data-lang="ja"><span class="lang-badge" aria-hidden="true">あ</span><span class="lang-flag" aria-hidden="true">🇯🇵 </span>日本語</button>
+          <button type="button" data-lang="en"><span class="lang-badge" aria-hidden="true">A</span><span class="lang-flag" aria-hidden="true">🇬🇧 </span>English</button>
         </div>
       </div>
     </div>
@@ -540,6 +548,19 @@ function formatWeight(weight) {
   return Number(weight).toFixed(Number.isInteger(Number(weight)*10)?1:2)+"kg";
 }
 
+function latestIsUnderweight() {
+  const latest = state.records.at(-1);
+  return Boolean(latest) && isUnderweight(latest.wt, heightFor(latest.dt), latest.bmi);
+}
+
+function renderBMINote() {
+  return `
+    <div class="bmi-note">
+      <p>${t("hero.disclaimer")}</p>
+      <p>${t("bmi.source.label")} ${BMI_SOURCES.map(([key, url]) => `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${t(key)}</a>`).join(" ")}</p>
+    </div>`;
+}
+
 function formatBMI(bmi) {
   return bmi ? bmi.toFixed(1) : t("chart.none");
 }
@@ -555,9 +576,10 @@ function formatNote(note) {
 
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
-  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
+  const praiseLoss = !latestIsUnderweight();
+  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2 && (praiseLoss || state.settings.goalWeight > records.at(-1).wt)) return t("motivation.goalClose");
   const lossGoal = state.settings.goalMode!=="maintain" && state.settings.goalWeight != null && state.settings.goalWeight < goalRows()[0]?.wt;
-  if (lossGoal && records.length >= 2) {
+  if (praiseLoss && lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
     const allTimeMin = Math.min(...weights.slice(0, -1));
@@ -567,7 +589,7 @@ function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (streak >= 14) return t("motivation.streak14");
   if (streak >= 7) return t("motivation.streak7");
   if (streak >= 3) return t("motivation.streak3");
-  if (lossGoal && trend === "down") return t("motivation.trendDown");
+  if (praiseLoss && lossGoal && trend === "down") return t("motivation.trendDown");
   return "";
 }
 
@@ -608,6 +630,7 @@ function chartPanel(plotted) {
             ${renderStat(t("chart.max"), chartStats ? formatWeight(chartStats.maxWeight) : "--")}
             ${renderStat(t("chart.avg"), chartStats ? formatWeight(chartStats.avgWeight) : "--")}
           </div>
+          ${plotted.length && state.profile.heightCm && !state.settings.logOnly ? `<p class="helper">${t("chart.bmiZones")}</p>${renderBMINote()}` : ""}
         </section>`;
 }
 
@@ -821,6 +844,7 @@ function render() {
             <div class="save-meta">
               <div class="helper"></div>
             </div>
+            ${state.profile.heightCm || state.settings.heights?.length ? renderBMINote() : ""}
 
             <div class="chart-tools">
               ${state.records.length ? `<button type="button" class="chip" data-action="copy-last">${lang("前回からコピー","Copy last entry")}</button>` : ""}
@@ -854,7 +878,7 @@ function render() {
           <div class="progress-bar-track${state.settings.ring?" ring7":""}" style="--progress:${goalProgress.percent}%" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -977,10 +1001,10 @@ function render() {
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
             ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${
-              goalPrediction.achieved ? t("goal.predictionAchieved")
+              goalPrediction.achieved ? t(latestIsUnderweight() ? "goal.reached" : "goal.predictionAchieved")
               : goalPrediction.insufficient ? t("goal.predictionInsufficient")
               : goalPrediction.noTrend ? t("goal.predictionNoTrend")
               : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`
@@ -1071,6 +1095,21 @@ function render() {
 
         ${deviceControls()}
         ${displayOptions()}
+        <!-- Health information -->
+        <section class="panel" id="healthInfo">
+          <h2>${t("health.info.title")}</h2>
+          <p class="info-text">${t("health.info.categories")}</p>
+          ${renderBMINote()}
+          <p class="info-text">${t("health.info.consult")}</p>
+        </section>
+
+        <!-- Privacy -->
+        <section class="panel" id="privacyInfo">
+          <h2>${t("privacy.title")}</h2>
+          <p class="info-text">${t("privacy.body")}</p>
+          <p class="info-text"><a href="${escapeAttr(PRIVACY_POLICY_URL)}" target="_blank" rel="noopener noreferrer">${t("privacy.policy")}</a></p>
+        </section>
+
         <!-- Data management -->
         <section class="panel">
           ${backupInfo()}
@@ -1132,6 +1171,7 @@ function render() {
           </div>` : ""}
           ${state.records.length?historyTools():""}
           <div class="record-list"></div>
+          ${state.records.some((r) => r.bmi) ? renderBMINote() : ""}
           ${renderSourceBreakdown()}
           <p class="helper" id="exportCount"></p>
           ${fileControls()}
@@ -1707,35 +1747,9 @@ function renderRecordGaps() {
   `;
 }
 
-function renderCalorieEstimate() {
-  const c = calcCalorieEstimate(state.records);
-  if (!c) return "";
-  const renderPeriod = (data, labelKey) => {
-    if (!data) return "";
-    const status = data.dailyKcal > 50 ? "surplus" : data.dailyKcal < -50 ? "deficit" : "balanced";
-    const color = status === "deficit" ? "var(--ok, #10b981)" : status === "surplus" ? "var(--warn, #f59e0b)" : "var(--text)";
-    return `
-      <div class="calorie-card">
-        <div class="calorie-label">${t("calorie." + labelKey)} · ${data.days}${lang("日間"," days")}</div>
-        <div class="calorie-status" style="color:${color};font-weight:600;">${t("calorie." + status)}</div>
-        <div class="calorie-value">${t("calorie.daily").replace("{kcal}", Math.abs(data.dailyKcal))}</div>
-        <div class="calorie-total">${t("calorie.total").replace("{kcal}", Math.abs(data.totalKcal))}</div>
-      </div>`;
-  };
-  return `
-    <div class="calorie-section">
-      <div class="helper">${t("calorie.title")}</div>
-      <div class="calorie-cards">
-        ${renderPeriod(c.week, "week")}
-        ${renderPeriod(c.month, "month")}
-      </div>
-      <div class="helper hint-small">${t("calorie.hint")}</div>
-    </div>
-  `;
-}
-
 function renderMomentumScore() {
   if(state.settings.goalMode==="maintain"||state.settings.quiet)return "";
+  if (latestIsUnderweight()) return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
   if (!m) return "";
   const color = m.level === "great" ? "var(--ok, #10b981)" : m.level === "good" ? "var(--accent)" : m.level === "fair" ? "var(--warn, #f59e0b)" : "var(--error, #ef4444)";
@@ -1759,6 +1773,7 @@ function renderMomentumScore() {
 
 function renderNextMilestones() {
   if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
+  if (latestIsUnderweight()) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -1929,6 +1944,7 @@ function renderBMIHistory() {
         <span>${t("bmiHist.avg").replace("{avg}", bh.avg)}</span>
       </div>
       ${bh.improving ? `<div class="bmi-hist-improving">${t("bmiHist.improving")}</div>` : ""}
+      ${renderBMINote()}
       <div class="helper hint-small">${t("bmiHist.hint")}</div>
     </div>
   `;
@@ -2073,6 +2089,7 @@ function renderBMIDistribution() {
       <div class="bmi-dist-bar" role="img" aria-label="${zones.map((z) => `${t("bmiDist." + z.key)}: ${dist[z.key].pct}%`).join(", ")}">${bars}</div>
       <div class="bmi-dist-legend">${legend}</div>
       <div class="helper hint-small" style="margin-top:4px;">${t("bmiDist.total").replace("{count}", dist.total)}</div>
+      ${renderBMINote()}
     </div>
   `;
 }
@@ -2242,7 +2259,7 @@ function renderGoalCountdown() {
   if (!data) return "";
 
   if (data.reached) {
-    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t("gcd.reached")}</div></div>`;
+    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t(latestIsUnderweight() ? "goal.reached" : "gcd.reached")}</div></div>`;
   }
 
   const arrow = data.direction === "lose" ? "↓" : "↑";
@@ -2299,14 +2316,15 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
+  const status = data.status === "losing_fast" && latestIsUnderweight() ? "losing" : data.status;
   const icons = { losing_fast: "📉", losing: "📉", stable: "⚖️", gaining: "📈", gaining_fast: "📈", insufficient: "📊" };
-  const icon = icons[data.status] || "";
-  const msg = t(`trs.${data.status}`);
+  const icon = icons[status] || "";
+  const msg = t(`trs.${status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
   return `
     <div class="trs-section">
       <div class="helper">${t("trs.title")}</div>
-      <div class="trs-card trs-${data.status}">
+      <div class="trs-card trs-${status}">
         <span class="trs-icon">${icon}</span>
         <div class="trs-text">
           <div class="trs-msg">${msg}</div>
@@ -2407,7 +2425,7 @@ function renderPersonalBest() {
     <div class="pb-section">
       <div class="helper">${t("pb.title")}</div>
       <div class="pb-card">
-        ${data.isNewLow ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
+        ${data.isNewLow && !latestIsUnderweight() ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
         <div class="pb-row"><span>${t("pb.low")}</span><span class="pb-val">${data.allTimeLow}kg <span class="pb-dt">(${data.lowDt})</span></span></div>
         <div class="pb-row"><span>${t("pb.high")}</span><span class="pb-val">${data.allTimeHigh}kg</span></div>
         ${!data.isNewLow ? `<div class="pb-dist">${t("pb.from")}: +${data.distFromLow}kg</div>` : ""}
@@ -3018,6 +3036,7 @@ function checkRainbow(newWeight, previous) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
+  if (newWeight < previous.at(-1).wt && latestIsUnderweight()) return;
   const lastRecord = previous.at(-1);
   if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
@@ -3656,16 +3675,16 @@ function previewImport(rows, errors = [], profile, settings, format="JSON", allR
       <button class="chip" type="button" id="restrictDates">${lang("再集計","Recount")}</button></details>
     <details><summary>${lang("取込候補の先頭5行と重複日の比較","First five rows and duplicate comparisons")}</summary>
       <div class="scroll7"><table><thead><tr><th>${t("entry.date")}</th><th>kg</th><th>%</th><th>${t("entry.note")}</th></tr></thead><tbody>
-      ${rows.slice(0,5).filter(r=>r&&typeof r.dt==="string"&&typeof r.wt==="number").map(r=>`<tr><td>${format==="CSV"&&r.original?escapeAttr(r.original)+" → ":""}${escapeAttr(r.dt)}</td><td>${r.wt}</td><td>${escapeAttr(r.bf??"—")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
+      ${readingRows(rows.slice(0,5).filter(Boolean)).filter(r=>typeof r.dt==="string"&&typeof r.wt==="number").map(r=>`<tr><td>${format==="CSV"&&r.original?escapeAttr(r.original)+" → ":""}${escapeAttr(r.dt)}${r.period==="am"?lang(" 朝"," AM"):r.period==="pm"?lang(" 夜"," PM"):""}</td><td>${r.wt}</td><td>${escapeAttr(r.bf??"—")}</td><td>${escapeAttr(r.note)}</td></tr>`).join("")}
       </tbody></table></div>
-      ${[...plan.variants].filter(([dt])=>local.has(dt)).map(([dt,list])=>`<p>${escapeAttr(detailsText(local.get(dt)))} → ${escapeAttr(detailsText(list.at(-1)))}</p>`).join("")}
+      ${[...plan.variants].filter(([dt])=>local.has(dt)).map(([dt,list])=>`<p>${escapeAttr(dayText(local.get(dt)))} → ${escapeAttr(dayText(list.at(-1)))}</p>`).join("")}
     </details>
     ${plan.skipped ? `<p class="helper">${t("import.skipped")} ${escapeAttr(warning)}</p>` : ""}
     ${plan.bmiWarnings.length ? `<p>${lang("BMI不整合のため空欄にします","Inconsistent BMI will be omitted")} (${plan.bmiWarnings.length}) ${plan.bmiWarnings.slice(0,5).join(", ")}</p>` : ""}
     ${plan.longNotes.size ? `<p>${lang("メモは100文字までです。中止してファイルを修正できます。","Notes over 100 characters will be shortened. Cancel to edit the file.")} ${[...plan.longNotes].slice(0,6).join(", ")} (${plan.longNotes.size})</p>` : ""}
     ${plan.skipped ? `<p>${lang("無効行","Invalid")} ${plan.skipped-plan.repeated} · ${lang("ファイル内重複","Repeated rows")} ${plan.repeated}</p>` : ""}
     ${repeated.map(([date,list])=>`<details><summary>${date} · ${lang("採用する記録","Choose entry")}</summary>
-      ${list.map((r,i)=>`<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i===list.length-1?"checked":""}>${r.wt}kg · ${r.bf ?? "—"}% ${escapeAttr(r.note)}</label>`).join("")}</details>`).join("")}
+      ${list.map((r,i)=>`<label class="replace-option"><input type="radio" name="${date}" value="${i}" ${i===list.length-1?"checked":""}>${r.alternate?escapeAttr(dayText(r)):`${r.wt}kg · ${r.bf ?? "—"}% ${escapeAttr(r.note)}`}</label>`).join("")}</details>`).join("")}
     ${plan.duplicates ? choice("replace", t("import.replace")) + `<label class="replace-option"><input type="checkbox" name="preserve" checked>${lang("ファイルにない項目は端末の値を残す","Keep existing values for omitted fields")}</label>` : ""}
     ${restored ? choice("profile", lang("プロフィールを復元 ", "Restore profile ") + [restored.name,restored.heightCm && restored.heightCm+"cm",restored.age].filter(Boolean).join(" · ")) : ""}
     ${profileFields.length ? `<details><summary>${lang("個別に復元（上の一括選択を外す）","Restore individual fields (leave full restore off)")}</summary>
@@ -5102,6 +5121,13 @@ function bindOptions() {
 function detailsText(r) {
   return [r.dt, r.wt + "kg", r.bf == null ? "" : r.bf + "%", r.note].filter(Boolean).join(" · ");
 }
+// Show both readings when a day has them, so an import can be checked before saving.
+function dayText(r) {
+  return readingRows([r])
+    .map((row) => [row.period === "pm" ? lang("夜", "PM") : row.period === "am" ? lang("朝", "AM") : "", detailsText(row)]
+      .filter(Boolean).join(" "))
+    .join(" / ");
+}
 function historyTools() {
   return `<details class="options7" id="bulk"><summary>${lang(
     "選択・比較・一括操作",
@@ -5634,12 +5660,13 @@ function bindBodyCharts(section) {
   );
   slider.oninput();
 }
+// Saved layouts refer to cards by position, so a removed card leaves an empty slot.
 function insightCards() {
   return [
     [lang("勢い", "Momentum Score"), renderMomentumScore, 0],
     [lang("継続バッジ", "Streak Rewards"), renderStreakRewards, 0],
     [lang("変化ペース", "Weight Velocity"), renderWeightVelocity, 0],
-    [lang("推定収支", "Calorie Estimate"), renderCalorieEstimate, 0],
+    [],
     [lang("体脂肪率", "Body Fat Stats"), renderBodyFatStats, 0],
     [lang("共有", "Share Progress"), renderShareProgress, 0],
     [lang("月別件数", "Entry Count By Month"), renderEntryCountByMonth, 0],
@@ -5690,7 +5717,7 @@ function insights(section) {
       ${cmd("resetCards", "初期表示に戻す", "Restore defaults")}
       ${cards
         .map(
-          ([name, fn, detail], i) => `<div class="card-choice">
+          ([name, fn, detail], i) => fn ? `<div class="card-choice">
       <button type="button" data-jump="${i}" class="chip">${name}${needed(i)}</button>
       <select aria-label="${name}" data-card="${i}">${[
             ["", "標準", "Default"],
@@ -5698,13 +5725,13 @@ function insights(section) {
             ["hide", "非表示", "Hide"],
           ]
             .map(([k, j, e]) => renderOption(k, prefs[i] || "", lang(j, e)))
-            .join("")}</select></div>`
+            .join("")}</select></div>` : ""
         )
         .join("")}</details>`;
   }
   return cards
     .map(([name, fn, detail], i) => {
-      if (prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
+      if (!fn || prefs[i] === "hide" || section !== (prefs[i] === "pin" ? "top" : detail ? "detail" : "main")) return "";
       if (state.settings.noForecast && [2, 8, 10, 12, 36].includes(i)) return "";
       const html = fn();
       return html ? `<div id="insight-${i}" tabindex="-1">${html}${cardGuide(i)}</div>` : "";
@@ -5783,6 +5810,10 @@ function fileControls() {
           )}</label>`
       )
       .join("")}
+    <p class="helper">${lang(
+      "朝と夜を分けた記録があると、朝と夜を別の行にして「時間帯」と「代表値」の列を付けます。代表値はグラフに使う記録です。",
+      "Morning and evening readings are written as separate rows, with Time of day and Daily value columns. The daily value is the reading used for charts."
+    )}</p>
     <label>${lang("見出し", "Headers")}<select id="fileLang">${renderOption(
     "ja",
     state.settings.language,
@@ -5837,11 +5868,18 @@ function exportTable(records) {
   const local = createTranslator(app.querySelector("#fileLang").value);
   const fields = Array.from(app.querySelectorAll("[data-column]:checked"), (el) => el.dataset.column);
   const keys = { date: "dt", weight: "wt", bodyFat: "bf", bmi: "bmi", note: "note", source: "source" };
+  // Keep the usual columns unless a day in this file has a period.
+  if (records.some((r) => r.period)) fields.push("period", "daily");
   const headers = fields.map((k) => local("export.header." + k));
   const japanese = app.querySelector("#fileDate").value;
-  const ordered = app.querySelector("#newFirst").checked ? [...records].reverse() : records;
+  const readings = readingRows(records);
+  const ordered = app.querySelector("#newFirst").checked ? readings.reverse() : readings;
   const rows = ordered.map((r) =>
     fields.map((k) => {
+      // Old sums can be stored as 78.80000000000001, which an import would reject.
+      if (k === "weight") return Math.round(r.wt * 100) / 100;
+      if (k === "period") return r.period ? local("export.period." + r.period) : "";
+      if (k === "daily") return r.daily ? local("export.daily.yes") : "";
       if (k === "date" && japanese) return r.dt.replace("-", "年").replace("-", "月") + "日";
       return r[keys[k]] ?? (k === "source" ? "manual" : "");
     })
@@ -6374,8 +6412,8 @@ function dailyReadings(day) {
   openSheet(
     day,
     `<p>${lang(
-      "時刻未設定の記録は朝欄に表示します。日付ごとに代表値を1件選びます。CSV・Excelには代表値だけを書き出します。",
-      "Unassigned entries start in the morning field. Choose one daily reading for charts, CSV and Excel."
+      "時刻未設定の記録は朝欄に表示します。グラフと集計に使う代表値を日付ごとに1件選びます。CSV・Excelには朝と夜の両方を書き出します。",
+      "Unassigned entries start in the morning field. Choose one daily reading for charts and totals. CSV and Excel include both."
     )}</p>` +
       fields("am", lang("朝", "Morning"), am) +
       fields("pm", lang("夜", "Evening"), pm),
@@ -7016,8 +7054,8 @@ function previewDelimited(text, options, kind = "CSV") {
   if (!Array.isArray(header) || header.length > 128) return setStatus(t("import.invalid"), "error");
   const previous = state.settings.columnPreset;
   const match = previous && JSON.stringify(previous.header) === JSON.stringify(header);
-  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note"];
-  const labels = ["date", "weight", "bmi", "bodyfat", "source", "note"];
+  const fields = ["date", "weight", "bmi", "bodyFat", "source", "note", "period", "daily"];
+  const labels = fields.map((k) => k.toLowerCase());
   const all = header
     .map((h, i) => {
       const selected = match
