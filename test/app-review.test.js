@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { translations } from "../src/i18n.js";
-import { calcBMIHistory } from "../src/logic.js";
+import { calcBMIHistory, isUnderweight } from "../src/logic.js";
 
 const read = (path) => readFileSync(path, "utf8");
 const app = read("src/app.js");
@@ -60,4 +60,12 @@ it("does not mention a browser in messages that the iOS app shows", () => {
   }
   expect(app).toContain('const supportsTextDetection = isNativePlatform ||');
   expect(app).not.toContain('t("reminder.denied")');
+});
+
+it("uses the height first and the saved BMI as a fallback to find low weight", () => {
+  expect(isUnderweight(50, 170)).toBe(true);
+  expect(isUnderweight(60, "170", 17)).toBe(false);
+  expect(isUnderweight(53.5, 170)).toBe(false);
+  expect(isUnderweight(50, "", 17.3)).toBe(true);
+  expect(isUnderweight(50, "", null)).toBe(false);
 });

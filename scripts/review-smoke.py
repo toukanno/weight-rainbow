@@ -217,6 +217,30 @@ with sync_playwright() as browser:
       act('[data-quick-adj="-0.1"]');act('[data-action=quick-save]');
       if(text()===before||JSON.parse(text()).at(-1).source!=='quick')throw Error('quick save with ambiguous photo');
     }""")
+    # Losing weight below BMI 18.5 must not be praised. The same loss above it still is.
+    for height,praised in [(180,False),(160,True)]:
+        low=chromium.new_page(viewport={"width":375,"height":812})
+        low.on("pageerror",lambda e: errors.append(str(e)))
+        low.goto("http://127.0.0.1:"+os.environ.get("SMOKE_PORT","8946"))
+        low.evaluate("""([days,height])=>{
+          const records=days.map((dt,i)=>({dt,wt:59-i*0.3,source:"manual"}));
+          for (const [key,val] of Object.entries({firstLaunchDone:1,records,profile:{heightCm:height},settings:{language:"ja",goalWeight:50}}))
+            localStorage.setItem("weightRainbow."+key,JSON.stringify(val));
+        }""",[dates[:-1],height])
+        low.reload()
+        low.wait_for_selector("#entryNote")
+        found=low.evaluate("""()=>{
+          const has=text=>document.querySelector('#app').textContent.includes(text);
+          const field=document.querySelector('#numberWeight');
+          field.value='54.5';field.dispatchEvent(new Event('input',{bubbles:true}));
+          document.querySelector('[data-action=save-record]').click();
+          const rainbow=Boolean(document.querySelector('#rainbowOverlay')),lowest=has('新しい最低体重を記録！');
+          document.querySelector('[data-tab=graph]').click();
+          return {saved:JSON.parse(localStorage.getItem('weightRainbow.records')).at(-1).wt,rainbow,lowest,
+            best:has('自己ベスト更新！'),score:has('モメンタムスコア'),fast:has('順調に減量中！')};
+        }""")
+        assert found==dict(saved=54.5,rainbow=praised,lowest=praised,best=praised,score=praised,fast=praised),(height,found)
+        low.close()
     assert not errors,errors
     print("Draft, graphs, card preferences, selection, edits, undo, range import, voice fallback, chart touch, dated BMI restore and photo fallback passed")
     chromium.close()

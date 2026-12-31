@@ -21,6 +21,7 @@ import {
   createDefaultSettings,
   extractWeightCandidates,
   getBMIStatus,
+  isUnderweight,
   calcBMIZoneWeights,
   pickWeightCandidate,
   parseVoiceWeight,
@@ -546,6 +547,11 @@ function formatWeight(weight) {
   return Number(weight).toFixed(Number.isInteger(Number(weight)*10)?1:2)+"kg";
 }
 
+function latestIsUnderweight() {
+  const latest = state.records.at(-1);
+  return Boolean(latest) && isUnderweight(latest.wt, heightFor(latest.dt), latest.bmi);
+}
+
 function renderBMINote() {
   return `
     <div class="bmi-note">
@@ -569,9 +575,10 @@ function formatNote(note) {
 
 function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (records.length === 1) return t("motivation.firstRecord");
-  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2) return t("motivation.goalClose");
+  const praiseLoss = !latestIsUnderweight();
+  if (goalProgress && goalProgress.remaining > 0 && goalProgress.remaining <= 2 && (praiseLoss || state.settings.goalWeight > records.at(-1).wt)) return t("motivation.goalClose");
   const lossGoal = state.settings.goalMode!=="maintain" && state.settings.goalWeight != null && state.settings.goalWeight < goalRows()[0]?.wt;
-  if (lossGoal && records.length >= 2) {
+  if (praiseLoss && lossGoal && records.length >= 2) {
     const weights = records.map((r) => r.wt);
     const latest = weights[weights.length - 1];
     const allTimeMin = Math.min(...weights.slice(0, -1));
@@ -581,7 +588,7 @@ function getMotivationalMessage(streak, trend, records, goalProgress) {
   if (streak >= 14) return t("motivation.streak14");
   if (streak >= 7) return t("motivation.streak7");
   if (streak >= 3) return t("motivation.streak3");
-  if (lossGoal && trend === "down") return t("motivation.trendDown");
+  if (praiseLoss && lossGoal && trend === "down") return t("motivation.trendDown");
   return "";
 }
 
@@ -870,7 +877,7 @@ function render() {
           <div class="progress-bar-track${state.settings.ring?" ring7":""}" style="--progress:${goalProgress.percent}%" role="progressbar" aria-label="${t("goal.title")}" aria-valuenow="${goalProgress.percent}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-bar-fill" style="width: ${goalProgress.percent}%"></div>
           </div>
-          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
+          <div class="goal-mini-text">${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg (${goalProgress.percent}%)`}</div>
         </div>
         ` : ""}
       </div>
@@ -993,10 +1000,10 @@ function render() {
             </div>
             <div class="progress-text">
               <span>${t("goal.progress")}</span>
-              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t("goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
+              <span>${goalProgress.delta ? lang("目標との差 ", "Difference ") + (goalProgress.delta > 0 ? "+" : "") + goalProgress.delta + "kg" : goalProgress.remaining <= 0 ? t(latestIsUnderweight() ? "goal.reached" : "goal.achieved") : `${t("goal.remaining")}: ${goalProgress.remaining.toFixed(1)}kg`}</span>
             </div>
             ${goalPrediction ? `<div class="prediction-text">${t("goal.prediction")}: ${
-              goalPrediction.achieved ? t("goal.predictionAchieved")
+              goalPrediction.achieved ? t(latestIsUnderweight() ? "goal.reached" : "goal.predictionAchieved")
               : goalPrediction.insufficient ? t("goal.predictionInsufficient")
               : goalPrediction.noTrend ? t("goal.predictionNoTrend")
               : `${t("goal.predictionDays").replace("{days}", goalPrediction.days)} (${goalPrediction.predictedDate})`
@@ -1741,6 +1748,7 @@ function renderRecordGaps() {
 
 function renderMomentumScore() {
   if(state.settings.goalMode==="maintain"||state.settings.quiet)return "";
+  if (latestIsUnderweight()) return "";
   const m = calcMomentumScore(state.records, state.settings.goalWeight);
   if (!m) return "";
   const color = m.level === "great" ? "var(--ok, #10b981)" : m.level === "good" ? "var(--accent)" : m.level === "fair" ? "var(--warn, #f59e0b)" : "var(--error, #ef4444)";
@@ -1764,6 +1772,7 @@ function renderMomentumScore() {
 
 function renderNextMilestones() {
   if (!state.settings.goalWeight || state.settings.goalWeight >= state.records.at(-1)?.wt) return "";
+  if (latestIsUnderweight()) return "";
   const ms = calcNextMilestones(state.records, state.profile.heightCm);
   if (!ms) return "";
   const items = ms.map((m) => {
@@ -2249,7 +2258,7 @@ function renderGoalCountdown() {
   if (!data) return "";
 
   if (data.reached) {
-    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t("gcd.reached")}</div></div>`;
+    return `<div class="gcd-section"><div class="helper">${t("gcd.title")}</div><div class="gcd-reached">${t(latestIsUnderweight() ? "goal.reached" : "gcd.reached")}</div></div>`;
   }
 
   const arrow = data.direction === "lose" ? "↓" : "↑";
@@ -2306,14 +2315,15 @@ function renderWeekOverWeek() {
 function renderTrendSummary() {
   const data = calcTrendSummary(state.records);
   if (!data) return "";
+  const status = data.status === "losing_fast" && latestIsUnderweight() ? "losing" : data.status;
   const icons = { losing_fast: "📉", losing: "📉", stable: "⚖️", gaining: "📈", gaining_fast: "📈", insufficient: "📊" };
-  const icon = icons[data.status] || "";
-  const msg = t(`trs.${data.status}`);
+  const icon = icons[status] || "";
+  const msg = t(`trs.${status}`);
   const detail = data.status !== "insufficient" ? `${t("trs.in")}${data.days}${t("trs.days")}: ${data.changeKg > 0 ? "+" : ""}${data.changeKg}kg` : "";
   return `
     <div class="trs-section">
       <div class="helper">${t("trs.title")}</div>
-      <div class="trs-card trs-${data.status}">
+      <div class="trs-card trs-${status}">
         <span class="trs-icon">${icon}</span>
         <div class="trs-text">
           <div class="trs-msg">${msg}</div>
@@ -2414,7 +2424,7 @@ function renderPersonalBest() {
     <div class="pb-section">
       <div class="helper">${t("pb.title")}</div>
       <div class="pb-card">
-        ${data.isNewLow ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
+        ${data.isNewLow && !latestIsUnderweight() ? `<div class="pb-new">${t("pb.newlow")}</div>` : ""}
         <div class="pb-row"><span>${t("pb.low")}</span><span class="pb-val">${data.allTimeLow}kg <span class="pb-dt">(${data.lowDt})</span></span></div>
         <div class="pb-row"><span>${t("pb.high")}</span><span class="pb-val">${data.allTimeHigh}kg</span></div>
         ${!data.isNewLow ? `<div class="pb-dist">${t("pb.from")}: +${data.distFromLow}kg</div>` : ""}
@@ -3025,6 +3035,7 @@ function checkRainbow(newWeight, previous) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   const goal = validateWeight(state.settings.goalWeight).weight;
   if (!goal || !previous.length || Math.abs(newWeight - goal) >= Math.abs(previous.at(-1).wt - goal)) return;
+  if (newWeight < previous.at(-1).wt && latestIsUnderweight()) return;
   const lastRecord = previous.at(-1);
   if (lastRecord && newWeight !== lastRecord.wt) {
     const diff = Math.round((lastRecord.wt - newWeight) * 10) / 10;
